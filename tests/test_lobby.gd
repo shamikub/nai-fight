@@ -291,8 +291,10 @@ func run() -> void:
 	await until(func(): return not c.invite().is_empty())
 	c.net.answer_invite.rpc_id(1, c.invite().serial, true)
 	await until(func(): return server.matches.size() == 2)
+	server.hold_ms = 500  # 斷線重連本身在 test_rejoin.gd
 	c.net.leave()
-	check(await until(func(): return b.ends.size() == 1) and b.ends[0] == [0, "對手離線"], "對戰中對手離線判勝")
+	check(await until(func(): return b.ends.size() == 1) and b.ends[0] == [0, "對手斷線超過時間，判你勝"], "對戰中對手沒回來判勝")
+	server.hold_ms = 10000
 	check(await until(func(): return server.matches.is_empty() and b.sees("丙")[0] == fake.id()), "比賽清掉，名單只剩在線的人")
 
 	# 狂送指令不會放大成廣播

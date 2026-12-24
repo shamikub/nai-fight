@@ -54,9 +54,10 @@ func poll() -> void:
 	if _port > 0:
 		_resolve()
 
-func state(id: int, names: Array, stage: int, sim: RefCounted) -> void:
+# hold：暫停中是 [斷線的人, 剩幾毫秒]，倒數恢復中是 [0, 剩幾毫秒]，平常是 []
+func state(id: int, names: Array, stage: int, sim: RefCounted, hold := []) -> void:
 	if _ready_to_send:
-		_udp.put_packet(message(id, names, stage, sim, sim.winner).to_utf8_buffer())
+		_udp.put_packet(message(id, names, stage, sim, sim.winner, null, hold).to_utf8_buffer())
 
 # winner 另外給，因為離線判勝時模擬裡還沒有勝方
 func end(id: int, names: Array, stage: int, sim: RefCounted, winner: int, reason: String) -> void:
@@ -65,7 +66,7 @@ func end(id: int, names: Array, stage: int, sim: RefCounted, winner: int, reason
 
 # 內容等於 sim.snapshot() 去掉用不到的欄位（tests/test_net.gd 檢查）。
 # 每場每秒要做 30 次；JSON.stringify 整包很慢，所以欄位固定的部分直接填進範本。
-static func message(id: int, names: Array, stage: int, sim: RefCounted, winner: int, reason: Variant = null) -> String:
+static func message(id: int, names: Array, stage: int, sim: RefCounted, winner: int, reason: Variant = null, hold := []) -> String:
 	var fighters := []
 	for i in 2:
 		var f: Dictionary = sim.fighters[i]
@@ -80,7 +81,7 @@ static func message(id: int, names: Array, stage: int, sim: RefCounted, winner: 
 	return '{"m":%d,"names":%s,"stage":%d,"s":{"chars":%s,"teams":%s,"f":[%s,%s],"time":%d,"winner":%d,"round":%d,"freeze":%d,"pause":%d,"need":%d}%s}' % [
 		id, JSON.stringify(names), stage, JSON.stringify(sim.chars), JSON.stringify(sim.teams), fighters[0], fighters[1],
 		sim.time_left, winner, sim.round_no, sim.freeze, sim.pause, sim.rounds_to_win,
-		"" if reason == null else ',"end":' + JSON.stringify(reason)]
+		("" if hold.is_empty() else ',"hold":[%d,%d]' % hold) + ("" if reason == null else ',"end":' + JSON.stringify(reason))]
 
 static var _template := _make_template()
 

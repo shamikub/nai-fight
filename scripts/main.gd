@@ -5,7 +5,7 @@ const Net := preload("res://scripts/net.gd")
 const Arena := preload("res://scripts/arena.gd")
 const Pad := preload("res://scripts/pad.gd")
 const Sim := preload("res://scripts/sim.gd")
-const Rollback := preload("res://scripts/rollback.gd")
+const ClientMatch := preload("res://scripts/client_match.gd")
 const Identity := preload("res://scripts/auth/identity.gd")
 const Kit := preload("res://scripts/ui/kit.gd")
 const Home := preload("res://scripts/ui/home.gd")
@@ -16,6 +16,7 @@ const Invite := preload("res://scripts/ui/invite.gd")
 const Hud := preload("res://scripts/ui/hud.gd")
 const Warmup := preload("res://scripts/ui/warmup.gd")
 const Result := preload("res://scripts/ui/result.gd")
+const Hold := preload("res://scripts/ui/hold.gd")
 const PerfMeter := preload("res://scripts/ui/perf_meter.gd")
 const SpriteAtlas := preload("res://scripts/sprite_atlas.gd")
 const Audio := preload("res://scripts/audio.gd")
@@ -30,10 +31,11 @@ var pad: Control
 var pages := {}       # home、settings、dojo、lobby
 var popup: Control
 var result: Control   # 勝負演出
+var hold: Control     # 斷線暫停畫面
 var meter: Control    # 流暢度顯示
 var show_fps := false
 var screen := ""      # pages 的其中一頁，或 match、result
-var session: RefCounted  # 對戰中的 Rollback；null 代表不在對戰
+var live: RefCounted     # 對戰中的 ClientMatch；null 代表不在對戰
 var side := 0
 var character := "wa"
 var partner := "xiao"    # 雙人換角的第二隻，不會和 character 相同
@@ -79,6 +81,8 @@ func _ready() -> void:
 	net.inputs_received.connect(_on_inputs)
 	net.state_corrected.connect(_on_corrected)
 	net.match_ended.connect(_on_ended)
+	net.match_suspended.connect(_on_suspended)
+	net.match_resumed.connect(_on_resumed)
 	net.connection_lost.connect(_on_lost)
 	net.refused.connect(_on_refused)
 	net.lobby_changed.connect(_on_lobby)
@@ -189,6 +193,8 @@ func _build_ui() -> void:
 	add_child(hud)
 	pad = Pad.new()
 	add_child(pad)
+	hold = Hold.new()
+	add_child(hold)
 	pages = {"home": Home.new(), "settings": Settings.new(), "dojo": Dojo.new(), "lobby": Lobby.new()}
 	for key in pages:
 		pages[key].visible = false
@@ -250,7 +256,9 @@ func _open(page: String) -> void:
 	if screen == "lobby" and page != "lobby" and net.online:
 		net.find_match.rpc_id(1, false, "solo")  # 離開大廳就取消排隊，但保持上線
 	screen = page
-	session = null
+	live = null
+	net.match_live = false
+	hold.reset()
 	if page != "match":  # 對戰的曲子等知道場景再放（_on_started）
 		music.play("lobby" if page == "lobby" else "home")
 	if page != "lobby":
@@ -356,18 +364,23 @@ func _join() -> void:
 	net.character = character
 	if net.join(address, port) != OK:
 		net.leave()
-		_on_refused("伺服器位址格式錯誤")
+		if live == null:  # 重連中（例如剛好沒有網路）稍後再試就好
+			_on_refused("伺服器位址格式錯誤")
 		return
 	_refresh_home()
 
 # 開著 App 就保持上線，別人才看得到、邀得到；改了位址或暱稱就用新的重連
 func _stay_online() -> void:
-	if bot or _refused or session != null or _server.is_empty() or net.identity.nickname.is_empty():
+	if bot or _refused or live != null or _server.is_empty() or net.identity.nickname.is_empty():
 		return
 	if _linked != _link_key():
 		_join()
 
 func _on_lobby(players: Array, me: Dictionary) -> void:
+	if live != null and live.lost_at != 0:  # 連回來了但沒有座位：那一場已經結束
+		_open("lobby")
+		if pages.lobby._notice.is_empty():  # 伺服器沒有說原因（例如重開過）
+			pages.lobby.show_notice("這場對戰已經結束")
 	pages.lobby.update(players, me)
 	pages.home.others = maxi(players.size() - 1, 0)
 	popup.show_invite(me.invite)
@@ -389,6 +402,13 @@ func _on_lobby(players: Array, me: Dictionary) -> void:
 func _on_lost(text: String) -> void:
 	_linked = ""
 	popup.show_invite({})
+	if live != null and screen == "match":  # 對戰中：停在原地重連，不回首頁
+		live.lose(Time.get_ticks_msec())
+		pad.clear()
+		hold.show_state(live)
+		if bot:
+			print("test: lost link")
+		return
 	_retry_at = Time.get_ticks_msec() + RETRY_MS
 	_offline(text + "，稍後自動重連")
 
@@ -410,7 +430,11 @@ func _offline(text: String) -> void:
 # ---- 對戰 ----
 
 func _on_started(s: int, chars: Array, stage: int) -> void:
-	var names: Array = hud.names
+	_enter_match(s, chars, stage, hud.names)
+	_show(live.session.sim.snapshot())
+	print("test: started side=%d" % s)
+
+func _enter_match(s: int, chars: Array, stage: int, names: Array) -> void:
 	_open("match")
 	Kit.keep_portraits(chars[0] + chars[1] if chars[0] is Array else chars)
 	_round += 1
@@ -421,17 +445,36 @@ func _on_started(s: int, chars: Array, stage: int) -> void:
 	arena.stage = stage
 	arena.visible = true
 	music.play(Music.STAGES[stage % Music.STAGES.size()])
-	var sim := Sim.new(chars)
-	sim.freeze = Sim.INTRO_TICKS
-	pad.duo = sim.duo()
+	live = ClientMatch.new(s, chars)
+	pad.duo = live.session.sim.duo()
 	pad.swap_ready = 1.0
 	hud.side = s
 	hud.names = names
 	hud.visible = true
 	pad.visible = true
-	session = Rollback.new(sim, s)
-	_show(sim.snapshot())
-	print("test: started side=%d" % s)
+
+func _on_suspended(away: int, left_ms: int, chances: Array) -> void:
+	if live == null:
+		return
+	live.suspend(away, left_ms, chances, Time.get_ticks_msec())
+	pad.clear()
+	hold.show_state(live)
+	if bot:
+		print("test: suspended away=%d" % away)
+
+# 接回對戰。畫面還在就原地繼續；App 重開過（人在首頁）就整個重建
+func _on_resumed(info: Dictionary) -> void:
+	if live == null or screen != "match":
+		_enter_match(info.side, info.chars, info.stage, info.names)
+	hud.names = info.names
+	live.resume(info, Time.get_ticks_msec())
+	pad.clear()
+	_show(live.session.sim.snapshot())
+	hold.names = info.names
+	hold.chars = arena.snap.chars
+	hold.show_state(live)
+	if bot:
+		print("test: resumed frame=%d countdown=%d sum=%d" % [info.frame, info.countdown_ms, live.session.sim.checksum()])
 
 func _show(shot: Dictionary) -> void:
 	if bot and arena.snap.has("f"):
@@ -442,12 +485,12 @@ func _show(shot: Dictionary) -> void:
 	hud.show_state(shot)
 
 func _on_inputs(first: int, inputs: PackedByteArray, has: int, advantage: int) -> void:
-	if session != null:
-		session.receive(first, inputs, has, advantage)
+	if live != null:
+		live.session.receive(first, inputs, has, advantage)
 
 func _on_corrected(at: int, state: Dictionary) -> void:
-	if session != null:
-		session.resync(at, state)
+	if live != null:
+		live.session.resync(at, state)
 
 func _on_ended(winner: int, reason: String, state: Dictionary) -> void:
 	if not state.is_empty() and screen == "match":  # 最後畫面以伺服器為準
@@ -460,15 +503,16 @@ func _on_ended(winner: int, reason: String, state: Dictionary) -> void:
 		if pad.duo and not state.is_empty():  # 輸家兩隻都倒過 = 中間換上過一次
 			var loser: Dictionary = state.f[1 - winner] if winner >= 0 else state.f[0]
 			print("test: duo swaps=%d ko=%d" % [_bot_swaps, int(loser.hp == 0 and loser.bench_hp == 0)])
-		if session != null:
-			print("test: side=%d ping=%dms frame=%d %s" % [side, net.ping_ms, session.frame, session.stats()])
+		if live != null:
+			print("test: side=%d ping=%dms frame=%d %s" % [side, net.ping_ms, live.session.frame, live.session.stats()])
 		if _bot_invite.is_empty() and not _bot_accept:
 			_quit()
 			return
 	if screen != "match":
 		return
 	screen = "result"
-	session = null
+	live = null
+	hold.reset()
 	music.play("")  # 讓勝負的聲音聽得清楚
 	pad.visible = false
 	pad.clear()
@@ -511,18 +555,28 @@ func _physics_process(_delta: float) -> void:
 		_stay_online()
 	hud.ping_ms = net.ping_ms
 	pages.lobby.ping_ms = net.ping_ms
-	if session == null:
+	if live == null:
 		return
 	multiplayer.poll()  # 先收對手的輸入再模擬，少一個 frame 的延遲
-	if session == null:  # poll 期間比賽可能結束了
+	if live == null:  # poll 期間比賽可能結束了
+		return
+	var now := Time.get_ticks_msec()
+	hold.chars = arena.snap.chars
+	hold.names = hud.names
+	if live.lost_at != 0:
+		_reconnect(now)
 		return
 	var bits: int = pad.bits()
 	if bot:
 		bits = _bot_input()
 	pad.queue_redraw()
-	session.tick(bits)
-	var out: Array = session.outgoing()  # 停下來等對手時也要送，對方才收得到
-	net.send_input.rpc_id(1, out[0], out[1], out[2], out[3])
+	var was_paused: bool = live.paused()
+	live.tick(bits, now)
+	if was_paused and not live.paused():
+		arena.sfx.play("go")
+	hold.show_state(live)
+	var session: RefCounted = live.session
+	net.send(session.outgoing())  # 停下來等對手或暫停時也要送，伺服器才知道人還在
 	var report: Array = session.checksum_report()
 	if not report.is_empty():
 		net.report_checksum.rpc_id(1, report[0], report[1])
@@ -534,6 +588,17 @@ func _physics_process(_delta: float) -> void:
 	pad.cooldown = float(shot.f[side].cd) / cd
 	if pad.duo:
 		pad.swap_ready = 0.0 if shot.f[side].bench_hp <= 0 else 1.0 - float(shot.f[side].swap_cd) / Sim.SWAP_CD
+
+func _reconnect(now: int) -> void:
+	hold.show_state(live)
+	if live.gave_up(now):
+		live = null
+		net.leave()
+		_linked = ""
+		_offline("連線中斷，這場沒能接回")
+	elif live.should_try(now):
+		net.leave()
+		_join()
 
 # ---- 自動化測試 ----
 
@@ -560,12 +625,12 @@ func _bot_lobby(players: Array, me: Dictionary) -> void:
 
 # 0 號走近後連續出招（會用到大招），1 號站著偶爾防禦；雙人模式雙方偶爾換人
 func _bot_input() -> int:
-	if pad.duo and session.frame % 400 >= 300 and session.frame % 400 < 303:
+	if pad.duo and live.session.frame % 400 >= 300 and live.session.frame % 400 < 303:
 		return Sim.SWAP
 	if side != 0:
-		return Sim.RIGHT if session.frame % 90 < 12 else 0
+		return Sim.RIGHT if live.session.frame % 90 < 12 else 0
 	if absf(arena.snap.f[1].x - arena.snap.f[0].x) > 150.0:
 		return Sim.RIGHT
-	if arena.snap.f[0].meter >= Sim.METER_STOCK and session.frame % 20 < 3:
+	if arena.snap.f[0].meter >= Sim.METER_STOCK and live.session.frame % 20 < 3:
 		return Sim.ULT
-	return Sim.KICK if session.frame % 40 < 6 else 0
+	return Sim.KICK if live.session.frame % 40 < 6 else 0

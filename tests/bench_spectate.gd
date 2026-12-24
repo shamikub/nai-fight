@@ -63,7 +63,7 @@ func run() -> void:
 			var first := maxi(2, next[i] - 7)
 			var bits := PackedByteArray()
 			bits.resize(next[i] - first + 1)
-			nets[i].send_input.rpc_id(1, first, bits, got[i], 0)
+			nets[i].send_input.rpc_id(1, 0, first, bits, got[i], 0)
 			nets[i].flush()
 			next[i] += 1
 	lat.sort()
