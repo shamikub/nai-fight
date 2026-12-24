@@ -1,8 +1,12 @@
-# 連線訊息（協定版本 9）
+# 連線訊息（協定版本 10）
 
 手機和瀏覽器連同一台遊戲伺服器、進同一個大廳。**兩種傳輸走同一套訊息、同一套身分驗證**，差別只在最底層。
 程式：`scripts/net.gd`（訊息）、`scripts/auth/gate.gd`（驗證）、`scripts/server_peer.gd`（伺服器同時收兩種傳輸）。
 改訊息的名稱、參數或意義時，要把 `net.gd` 的 `PROTOCOL` 加一，並更新這份文件；手機、網頁、伺服器要一起換版。
+
+Godot 用「方法名稱排序後的位置」當 RPC 編號。**`net.gd` 新增訊息的名稱要排在 `refuse` 後面**，
+舊版的 `enter_lobby`（4）和 `refuse`（11）編號才不會變，舊 App 連上來看得到「請更新」。`tests/test_rejoin.gd` 會檢查。
+（舊版連新伺服器時 log 會多一行 `The rpc node checksum failed`，這是預期的。）
 
 ## 傳輸
 
@@ -11,7 +15,7 @@
 | 傳輸 | ENet / UDP，預設埠 7777 | WebSocket，`wss://<網頁的主機>/ws` |
 | 路徑 | 直接連遊戲伺服器 | `play` 服務解開 HTTPS，再以 `ws://` 轉給遊戲伺服器的 7780（不對外開） |
 | `unreliable` 訊息 | 掉了就算了 | TCP 一定會送達、照順序；對方收太慢（積超過 4 KB）時伺服器直接丟掉 |
-| 斷線偵測 | ENet 逾時，3～8 秒 | 伺服器每 3 秒 ping；瀏覽器端 8 秒沒收到 `pong` 就算斷線 |
+| 斷線偵測 | ENet 逾時，3～8 秒 | 伺服器每 3 秒 ping；瀏覽器端選單中 8 秒沒收到 `pong` 就算斷線 |
 | 加密 | 無 | 有（到 `play` 為止） |
 | 連線上限（防灌爆） | 256 | 256 |
 
@@ -57,7 +61,7 @@
 | `answer_invite(serial: int, yes: bool)` | reliable | 回覆指定編號的邀請；接受就立刻開打 |
 | `cancel_invite(serial: int)` | reliable | 取消自己送出的邀請 |
 | `find_match(on: bool, mode: String)` | reliable | 快速配對排隊／取消，只配同一模式 |
-| `send_input(first, bits, ack, advantage)` | unreliable | 對戰輸入，每 tick 一次，見下 |
+| `send_input(epoch, first, bits, ack, advantage)` | unreliable | 對戰輸入，每 tick 一次（暫停中也要送，代表人還在），見下 |
 | `report_checksum(frame: int, sum: int)` | reliable | 某個 frame 算完的 checksum |
 | `ping(sent: int)` | unreliable | 每 0.5 秒一次；`sent` 是自己的時間，伺服器原樣送回 |
 
@@ -70,10 +74,12 @@
 | `refuse(text)` | reliable | 不讓上線（版本不符、伺服器已滿、同一身分在別處上線）；客戶端不要自動重連 |
 | `Gate._receive_names(names)` | reliable | 開打前送雙方暱稱，依 side 順序 |
 | `started(side: int, chars: Array, stage: int)` | reliable | 開打。邀請者是 side 0。單挑 `["xiao","wa"]`；雙人換角 `[["xiao","wa"],["dan","shu"]]` |
-| `relay(first, bits, has, advantage)` | unreliable | 對手的輸入，伺服器收到就轉 |
+| `relay(epoch, first, bits, has, advantage)` | unreliable | 對手的輸入，伺服器收到就轉 |
 | `corrected(frame: int, state: Dictionary)` | reliable | checksum 不一致時，下發該 frame 的完整狀態 |
 | `ended(winner: int, reason: String, state: Dictionary)` | reliable | 結束。`winner` 是 0、1 或 -1（平手）；`reason` 空字串代表正常打完 |
 | `pong(sent: int)` | unreliable | 回應 `ping` |
+| `suspend_match(away: int, left_ms: int, chances: Array)` | reliable | 暫停。`away` 的 bit 0/1 是哪一方不在；`chances` 是雙方各還能斷線幾次 |
+| `resume_match(info: Dictionary)` | reliable | 接回。`info`：`side, chars, stage, names, epoch, frame, state, countdown_ms` |
 
 `players`：`[[peer id, 暱稱, 玩家 ID 前 6 碼, 對戰中, 頭貼], …]`，包含自己。
 
@@ -87,10 +93,23 @@
 
 `send_input` 和 `relay` 的欄位：
 
+- `epoch`：這一場第幾次接回（開打是 0）。和目前不同的封包一律丟掉
 - `first`：`bits` 第一個 byte 是第幾個 frame
 - `bits`：連續幾個 frame 的輸入。會重複帶對方還沒確認的 frame，所以掉包不用重傳
 - `ack` / `has`：`send_input` 是「已收到對手幾個 frame」；`relay` 是「伺服器已收到你幾個 frame」
 - `advantage`：自己領先對手幾個 frame，用來讓跑太快的一方等一下
 
 自己的輸入延遲 2 frame 生效，對手的輸入先預測、收到後回滾重算，最多 8 frame。伺服器收過的 frame 不能再改。
-伺服器同時跑一份權威模擬，勝負以它為準。對戰中 10 秒沒收到某一方的輸入，判該方離線。
+伺服器同時跑一份權威模擬，勝負以它為準。
+
+## 5. 斷線重連
+
+- **暫停**：連線斷了，或 2 秒沒收到某一方的輸入（開打、接回後的第一個輸入寬限 8 秒），伺服器停止轉發與模擬，雙方收到 `suspend_match`。
+- **座位**：綁玩家 ID（金鑰）。同一把金鑰重新驗證、`enter_lobby` 後就拿回原本的位置；暱稱相同、金鑰不同拿不到。暫停中的場仍佔場數上限。
+- **接回**：雙方都在了，伺服器丟掉還沒模擬到的輸入，`epoch` 加一，雙方收到 `resume_match`：載入同一份 `state`，從 `frame` 重新開始
+  （`frame`、`frame+1` 的輸入是 0），倒數 `countdown_ms`（3 秒）後一起動。只回來一方時 `countdown_ms` 是 0，接著送 `suspend_match` 繼續等。
+  App 重開過的人只靠 `info` 就能重建整場。
+- **上限**：一次最多等 10 秒；每人每場 3 次、合計 20 秒。超過就判輸（`ended` 的 `reason` 說明原因）；雙方同時超時是平手。
+  判決時不在線上的人，60 秒內連回來會收到 `notify_text`。
+- **客戶端**：對戰中 3 秒沒收到 `pong` 或 `relay` 就放棄這條連線重連（換網路時舊連線不會自己好）；15 秒連不回來回首頁。
+- 觀戰快照暫停中多一欄 `hold: [away, 剩餘毫秒]`，恢復倒數是 `[0, 剩餘毫秒]`。
