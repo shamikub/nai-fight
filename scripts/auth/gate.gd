@@ -3,7 +3,10 @@
 #
 # 伺服器 -> "C" + 32 bytes 隨機挑戰
 # 手機   -> {"key": 公鑰 PEM, "name": 暱稱, "sig": 簽章}
-# 伺服器 -> "OK" 或 "NO" + 原因
+# 伺服器 -> 通過就完成 auth；否則 "NO" + 原因
+#
+# 手機送出回覆後立刻 complete_auth，讓兩個封包一起到伺服器。若等伺服器回覆才完成，
+# 掉包時手機的其他封包可能比「完成」先到，被伺服器丟掉並印錯誤。
 extends Node
 
 const Identity := preload("res://scripts/auth/identity.gd")
@@ -58,7 +61,6 @@ func _server_receive(id: int, data: PackedByteArray) -> void:
 		return
 	players[id] = player
 	store.remember(player.id, player.name)
-	_mp.send_auth(id, "OK".to_ascii_buffer())
 	_mp.complete_auth(id)
 	print("identity: peer %d = %s %s" % [id, player.id.left(12), player.name])
 
@@ -111,8 +113,7 @@ func attach_client(mp: MultiplayerAPI, identity: RefCounted, on_rejected: Callab
 func _client_receive(id: int, data: PackedByteArray) -> void:
 	if data.size() == CHALLENGE_BYTES + 1 and data[0] == "C".unicode_at(0):
 		_mp.send_auth(id, _identity.respond(data.slice(1)))
-	elif data.get_string_from_ascii() == "OK":
-		_mp.complete_auth(id)
+		_mp.complete_auth(id)  # 連上與否仍由伺服器決定
 	elif data.slice(0, 2).get_string_from_ascii() == "NO":
 		# 不能在 multiplayer poll 途中關閉連線
 		_on_rejected.call_deferred(data.slice(2).get_string_from_utf8())

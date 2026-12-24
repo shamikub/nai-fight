@@ -27,24 +27,22 @@ func attempt(answer: Callable) -> bool:
 	client.auth_callback = func(id: int, data: PackedByteArray):
 		if data[0] == "C".unicode_at(0):
 			client.send_auth(id, answer.call(data.slice(1)))
+			client.complete_auth(id)
 		else:
-			result.ok = data.get_string_from_ascii() == "OK"
-			if result.ok:
-				client.complete_auth(id)
+			result.rejected = data.slice(0, 2).get_string_from_ascii() == "NO"
 	var peer := ENetMultiplayerPeer.new()
 	peer.create_client("127.0.0.1", port)
 	client.multiplayer_peer = peer
 	var deadline := Time.get_ticks_msec() + 5000
-	var connected := {}
-	client.connected_to_server.connect(func(): connected.yes = true)
+	client.connected_to_server.connect(func(): result.connected = true)
 	while Time.get_ticks_msec() < deadline:
 		client.poll()
 		server.poll()
-		if result.has("ok") and (not result.ok or connected.has("yes")):
+		if not result.is_empty():
 			break
 		await process_frame
-	check(result.has("ok"), "伺服器有回應")
-	var passed: bool = result.get("ok", false) and connected.has("yes") and not server.get_peers().is_empty()
+	check(not result.is_empty(), "伺服器有回應")
+	var passed: bool = result.has("connected") and not server.get_peers().is_empty()
 	peer.close()
 	for i in 10:
 		server.poll()
