@@ -3,9 +3,10 @@ extends "res://scripts/ui/screen.gd"
 
 const Sim := preload("res://scripts/sim.gd")
 
-signal character_picked(code: String)
+signal character_picked(code: String)  # 單挑：出戰角色
+signal team_picked(code: String)       # 雙人換角：點了哪一隻
 signal invite_requested(peer: int, mode: String)
-signal quick_match(on: bool)
+signal quick_match(on: bool, mode: String)
 
 const MODES := [["solo", "單挑", "一對一，三戰兩勝", "swords"], ["duo", "雙人換角", "各帶兩隻，輪流上場", "team"]]
 
@@ -17,6 +18,7 @@ var _quick: Button
 var _frame: Control
 var _players := 0
 var _char := "wa"
+var _partner := "xiao"
 var _waiting := false
 var _notice := ""
 var _notice_t := 0.0
@@ -83,10 +85,14 @@ func _ready() -> void:
 			b.add_theme_stylebox_override(state, StyleBoxEmpty.new())
 		b.position = Vector2(50 + k * 87, 438)
 		b.size = Vector2(84, 116)
-		b.pressed.connect(func(): character_picked.emit(code))
+		b.pressed.connect(func():
+			if mode == "duo":
+				team_picked.emit(code)
+			else:
+				character_picked.emit(code))
 		add_child(b)
 	_quick = button("快速配對", "solid", Rect2(36, 596, 372, 88), Kit.HOT, "ult", 32)
-	_quick.pressed.connect(func(): quick_match.emit(not _waiting))
+	_quick.pressed.connect(func(): quick_match.emit(not _waiting, mode))
 	var scroll := ScrollContainer.new()
 	scroll.position = Vector2(464, 208)
 	scroll.size = Vector2(756, 456)
@@ -98,12 +104,15 @@ func _ready() -> void:
 
 func _pick_mode(which: String) -> void:
 	if which in open_modes:
+		if _waiting and which != mode:  # 換模式就取消排隊，免得配到另一種
+			quick_match.emit(false, mode)
 		mode = which
+		_label_rows()
 	else:
 		show_notice("這個模式還沒開放")
 
 func reset() -> void:
-	update([], {"id": 0, "char": _char, "waiting": false, "invite": {}})
+	update([], {"id": 0, "char": _char, "partner": _partner, "waiting": false, "invite": {}})
 	_notice = ""
 
 func show_notice(text: String) -> void:
@@ -114,6 +123,7 @@ func show_notice(text: String) -> void:
 func update(players: Array, me: Dictionary) -> void:
 	_waiting = me.waiting
 	_char = me.char if me.char in Kit.NAMES else _char
+	_partner = me.partner if me.get("partner", "") in Kit.NAMES else _partner
 	var seen := {}
 	for p in players:
 		var id: int = p[0]
@@ -131,15 +141,19 @@ func update(players: Array, me: Dictionary) -> void:
 		row.busy = p[3]
 		row.face = p[4] if p.size() > 4 and p[4] in Kit.NAMES else ""
 		row.button.disabled = p[3] or not me.invite.is_empty()
-		row.button.label = "對戰中" if p[3] else "單挑"
 		row.queue_redraw()
 	for id in _rows.keys():
 		if not seen.has(id):
 			_rows[id].queue_free()
 			_rows.erase(id)
 	_players = seen.size()
+	_label_rows()
 	_quick.label = "取消配對" if _waiting else "快速配對"
 	_quick.accent = Kit.GOLD.darkened(0.35) if _waiting else Kit.HOT
+
+func _label_rows() -> void:
+	for row in _rows.values():
+		row.button.label = "對戰中" if row.busy else ("換角戰" if mode == "duo" else "單挑")
 
 func _process(delta: float) -> void:
 	super(delta)
@@ -166,9 +180,15 @@ func _draw_frame() -> void:
 		if locked:
 			Kit.icon(c, "lock", r.position + Vector2(334, 52), 17, Kit.DIM)
 	Kit.panel(c, Rect2(36, 384, 372, 190), Kit.COLORS[_char])
-	Kit.heading(c, "出戰角色", Vector2(56, 424), Kit.COLORS[_char], 22)
+	var duo := mode == "duo"
+	Kit.heading(c, "出戰兩隻" if duo else "出戰角色", Vector2(56, 424), Kit.COLORS[_char], 22)
+	if duo:
+		Kit.text(c, "點「接替」可換成先發", Vector2(198, 422), 15, Kit.DIM, 192, HORIZONTAL_ALIGNMENT_RIGHT)
 	for k in Sim.CHARS.size():
 		var code: String = Sim.CHARS[k]
+		if duo:
+			Kit.team_cell(c, code, Vector2(92 + k * 87, 488), _char, _partner)
+			continue
 		var on := code == _char
 		var at := Vector2(92 + k * 87, 488)
 		Kit.avatar(c, code, at, 38 if on else 32, Kit.COLORS[code] if on else Color(0.32, 0.42, 0.58))

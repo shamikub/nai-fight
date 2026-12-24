@@ -164,6 +164,17 @@ func _init() -> void:
 	report("實際對戰規則", r)
 	check(consistent(r) and r.clients[0].resyncs + r.clients[1].resyncs == 0, "用 sim.gd 打完，三方狀態一致")
 
+	# 雙人換角：多局亂數輸入（含換人），掉包與回滾下三方仍一致
+	var swaps := 0
+	for k in 3:
+		var net_case: String = ["台灣寬頻 15ms", "行動網路 40ms", "很差 100ms 掉 20%"][k]
+		r = simulate(cases[net_case], 31 + k, func(): return Sim.new([["xiao", "wa"], ["dan", "shu"]]))
+		report("雙人換角 " + net_case, r)
+		check(consistent(r) and r.clients[0].resyncs + r.clients[1].resyncs == 0, "雙人換角（%s）：三方狀態一致" % net_case)
+		for f in r.reference.fighters:
+			swaps += int(f.slot == 1 or f.swap_cd > 0 or f.bench_hp < Sim.MAX_HP)
+	check(swaps > 0, "雙人換角的局裡真的換過人")
+
 	var m := Match.new(HashSim.new())
 	m.receive(0, 2, PackedByteArray([5, 5]), 2, 0)
 	m.receive(0, 2, PackedByteArray([9, 9, 6]), 2, 0)
