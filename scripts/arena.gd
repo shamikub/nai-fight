@@ -5,19 +5,20 @@ const Sim := preload("res://scripts/sim.gd")
 const Kit := preload("res://scripts/ui/kit.gd")
 const Fx := preload("res://scripts/fx.gd")
 const Sfx := preload("res://scripts/sfx.gd")
+const SpriteAtlas := preload("res://scripts/sprite_atlas.gd")
 const FLOOR := 600.0
 const CHAR_NAMES := Kit.NAMES
 const COLORS := Kit.COLORS
 const STAGE_FILES := ["bg_hangar", "bg_reactor", "bg_rooftop"]
 const CYAN := Color(0.25, 0.9, 1.0)
+const LAND_TIME := 0.1
+const TURN_TIME := 0.12
 
 var snap: Dictionary = {}
 var side := 0
 var stage := 0
 var show_marker := true
 var sfx: Node
-var sprites := {}     # 代號 -> Texture2D
-var fronts := {}
 var stages: Array = []
 
 var _prev: Dictionary = {}
@@ -26,9 +27,12 @@ var _under: Node2D    # 角色後面的特效
 var _fx: Node2D       # 角色前面的特效
 var _over: Node2D     # 招式光效
 var _marker: Node2D
+var _tongue: Node2D   # 奶蛙的舌頭，要蓋在兩隻角色上面
 var _shake := 0.0
 var _clock := 0.0
 var _hurt_flash := [0.0, 0.0]
+var _land := [0.0, 0.0]   # 剛落地：蹲一下
+var _turn := [0.0, 0.0]   # 剛轉向：播轉身
 var _zoom := 1.0      # 鏡頭：兩人靠近時拉近
 var _cam_x := 640.0
 var _end_t := 0.0     # 整場結束後經過的時間（此時對戰狀態已停格）
@@ -45,9 +49,6 @@ class Layer extends Node2D:
 		painter.call(self)
 
 func _ready() -> void:
-	for c in Sim.CHARS:
-		sprites[c] = load("res://assets/chars/%s_side.png" % c)
-		fronts[c] = load("res://assets/chars/%s_front.png" % c)
 	for s in STAGE_FILES:
 		stages.append(load("res://assets/stages/%s.jpg" % s))
 	sfx = Sfx.new()
@@ -58,6 +59,8 @@ func _ready() -> void:
 		var n := Layer.new(_draw_fighter.bind(i))
 		_fighters.append(n)
 		add_child(n)
+	_tongue = Layer.new(_draw_tongues)
+	add_child(_tongue)
 	_over = Layer.new(_draw_over, true)
 	add_child(_over)
 	_fx = Fx.new()
@@ -74,6 +77,8 @@ func reset() -> void:
 	_zoom = 1.0
 	_end_t = 0.0
 	_cam_x = 640.0
+	_land = [0.0, 0.0]
+	_turn = [0.0, 0.0]
 	_fx.clear()
 
 # ---- 事件：比較前後兩格狀態 ----
@@ -82,6 +87,10 @@ func show_state(new_snap: Dictionary) -> void:
 	_prev = snap
 	snap = new_snap
 	if _prev.is_empty():
+		var cast: Array = snap.chars if snap.teams.is_empty() else snap.teams[0] + snap.teams[1]
+		SpriteAtlas.keep(cast)
+		for code in cast:  # 開打前的倒數期間先載好，換人時才不會頓
+			SpriteAtlas.of(code)
 		queue_redraw()
 		return
 	for i in 2:
@@ -92,7 +101,10 @@ func show_state(new_snap: Dictionary) -> void:
 		if f.slot != p.slot:  # 換人上場：血量和招式是另一隻的，不和上一格比
 			sfx.play("jump")
 			_fx.add("ring", Vector2(f.x, FLOOR - 110), COLORS[snap.chars[i]], 220.0, 0.45)
+			_turn[i] = 0.0
 			continue
+		if f.face != p.face:
+			_turn[i] = TURN_TIME
 		if f.hp < p.hp:
 			var lost: int = p.hp - f.hp
 			if f.act == "block":
@@ -127,6 +139,7 @@ func show_state(new_snap: Dictionary) -> void:
 			_dust(f.x)
 		elif p.y < 0 and f.y == 0:
 			_dust(f.x)
+			_land[i] = LAND_TIME
 		if Sim.stocks(f.meter) > Sim.stocks(p.meter):  # 又集滿一格
 			_fx.add("ring", at, CYAN, 200.0, 0.5)
 			sfx.play("go")
@@ -147,6 +160,8 @@ func _process(delta: float) -> void:
 	_end_t = _end_t + delta if not snap.is_empty() and snap.winner != -2 else 0.0
 	for i in 2:
 		_hurt_flash[i] = maxf(_hurt_flash[i] - delta, 0.0)
+		_land[i] = maxf(_land[i] - delta, 0.0)
+		_turn[i] = maxf(_turn[i] - delta, 0.0)
 	_shake = maxf(_shake - delta * 60.0, 0.0)
 	if not snap.is_empty():
 		var gap := absf(snap.f[0].x - snap.f[1].x)
@@ -160,7 +175,7 @@ func _process(delta: float) -> void:
 	position = Vector2(640.0 - cx * _zoom, FLOOR * (1.0 - _zoom)) + Vector2(randf_range(-1, 1), randf_range(-1, 1)) * _shake * 0.6
 	if not _fighters.is_empty():
 		queue_redraw()
-		for n in [_under, _over, _marker]:
+		for n in [_under, _tongue, _over, _marker]:
 			n.queue_redraw()
 		for n in _fighters:
 			n.queue_redraw()
@@ -208,7 +223,7 @@ func _draw_under(c: CanvasItem) -> void:
 				var x: float = f.x + sin(k * 2.4) * 62.0
 				c.draw_line(Vector2(x, FLOOR + f.y - h), Vector2(x, FLOOR + f.y - h - 26), Color(col, 0.7 * (1.0 - h / 220.0)), 4)
 
-# ---- 角色：用整張圖做位移、縮放、旋轉 ----
+# ---- 角色：每個動作播自己的圖，格子來自 assets/chars 的圖集 ----
 
 func _phase(f: Dictionary, mv: Dictionary) -> Array:
 	var t: float = f.move_t
@@ -218,49 +233,72 @@ func _phase(f: Dictionary, mv: Dictionary) -> Array:
 		return [1, (t - mv.startup) / mv.active]
 	return [2, (t - mv.startup - mv.active) / maxf(mv.recovery, 1)]
 
-func _pose(i: int) -> Dictionary:
+# 這一刻該播哪一格
+func _frame(i: int, atlas: RefCounted) -> String:
+	var f: Dictionary = snap.f[i]
+	if f.move != "":
+		var mv: Dictionary = Sim.character(snap.chars[i]).moves[f.move]
+		var ph := _phase(f, mv)
+		# 招式的圖分三段：起手 <招式>_s、打擊 <招式>_a、收招 <招式>_r
+		var act: String = f.move + ["_s", "_a", "_r"][ph[0]]
+		if atlas.has(act):
+			return atlas.at(act, ph[1])
+		return "jump_2" if mv.stance == "air" else "idle_0"
+	match f.act:
+		"walk":
+			return atlas.loop("walk", _clock * 13.0 * signf(f.vx * f.face if f.vx != 0 else 1.0))
+		"jump":
+			if f.vx != 0 and absf(f.vy) < 1100:  # 往前後跳：在最高點附近空翻
+				var u: float = (f.vy + 1100.0) / 2200.0
+				return atlas.at("flip", u if f.vx * f.face > 0 else 1.0 - u)
+			if f.vy < -1500:
+				return "jump_0"
+			return "jump_1" if f.vy < -500 else ("jump_2" if f.vy < 500 else "fall_0")
+		"guard", "block":
+			return f.act + "_0"
+		"broken":
+			return atlas.loop("broken", f.t / 7.0)
+		"hurt":
+			return "hurt_0" if f.stun > 7 else "hurt_1"
+		"knockdown":
+			if snap.winner != -2:  # 最後一擊：倒地動作由畫面自己演完
+				return "knockdown_0" if _end_t < 0.1 else ("knockdown_1" if _end_t < 0.25 else "lie_0")
+			if f.y < 0 or f.t < 5:
+				return "knockdown_0"
+			if f.t < 11:
+				return "knockdown_1"
+			return "rise_0" if f.hp > 0 and f.stun < 9 else "lie_0"
+		"swap", "enter":  # 從上方落下，落地蹲一下
+			var u: float = f.t / (Sim.SWAP_TICKS * 0.6)
+			return "fall_0" if u < 1.0 else ("crouch_0" if u < 1.45 else "idle_0")
+		"win":
+			return "win_%d" % [0, 1, 2, 2, 2, 1][int(_hop(i) * 6.0)]
+	if _turn[i] > 0.0:
+		return "turn_1" if _turn[i] > TURN_TIME / 2.0 else "turn_0"
+	if _land[i] > 0.0:
+		return "crouch_0"
+	return atlas.loop("idle", _clock * 5.0 + i * 2)
+
+func _hop(i: int) -> float:
+	return fposmod(_clock * 1.7 + i * 0.3, 1.0)
+
+# 圖以外的位移：落下、勝利跳、受擊抖動。招式還沒有自己的圖時，才用整張圖傾斜代替。
+func _pose(i: int, drawn: bool) -> Dictionary:
 	var f: Dictionary = snap.f[i]
 	var d: float = f.face
 	var o := {"off": Vector2.ZERO, "scale": Vector2.ONE, "rot": 0.0, "pivot": 0.0}
 	match f.act:
-		"idle":
-			var b := sin(_clock * 5.0 + i * 2.0)
-			o.scale = Vector2(1.0 - 0.018 * b, 1.0 + 0.025 * b)
-		"walk":
-			o.off.y = -absf(sin(_clock * 13.0)) * 12.0
-			o.rot = d * (0.05 + 0.07 * sin(_clock * 13.0))
-		"jump":
-			o.scale = Vector2(0.94, 1.08)
-			o.rot = d * 0.1
-		"guard", "block":
-			o.rot = -d * 0.1
-			o.off.x = -d * 8.0
-			o.scale = Vector2(1.06, 0.94)
-		"broken":
-			o.rot = d * 0.16 * sin(_clock * 9.0)
-			o.scale = Vector2(1.08, 0.9)
 		"hurt":
-			var k := clampf(1.0 - f.t / 18.0, 0.0, 1.0)
-			o.rot = -d * (0.1 + 0.3 * k)
-			o.off.x = sin(f.t * 2.6) * 7.0 * k
-			o.scale = Vector2(1.0 + 0.1 * k, 1.0 - 0.1 * k)
+			o.off.x = sin(f.t * 2.6) * 7.0 * clampf(1.0 - f.t / 18.0, 0.0, 1.0)
 		"knockdown":
-			var k := clampf(f.t / 12.0, 0.0, 1.0)
-			if snap.winner != -2:  # 最後一擊：倒地動作由畫面自己演完
-				k = clampf(_end_t * 4.0, 0.0, 1.0)
-				o.off.y = -f.y * k
-			o.rot = -d * 1.5 * k
-			o.off.y += -30.0 * k
-			o.pivot = 60.0 * k
-		"swap", "enter":  # 從上方落下，落地壓扁一下
+			if snap.winner != -2:
+				o.off.y = -f.y * clampf(_end_t * 4.0, 0.0, 1.0)
+		"swap", "enter":
 			var k := clampf(f.t / (Sim.SWAP_TICKS * 0.6), 0.0, 1.0)
 			o.off.y = -300.0 * (1.0 - k * k)
-			var squash := clampf(1.0 - absf(f.t - Sim.SWAP_TICKS * 0.6) / 6.0, 0.0, 1.0)
-			o.scale = Vector2(0.92, 1.12) if k < 1.0 else Vector2(1.0 + 0.14 * squash, 1.0 - 0.14 * squash)
 		"win":
-			o.off.y = -absf(sin(_clock * 7.0)) * 40.0
-			o.rot = 0.1 * sin(_clock * 7.0)
-	if f.move == "":
+			o.off.y = -sin(clampf((_hop(i) - 0.16) / 0.68, 0.0, 1.0) * PI) * 46.0
+	if f.move == "" or drawn:
 		return o
 	var mv: Dictionary = Sim.character(snap.chars[i]).moves[f.move]
 	var ph := _phase(f, mv)
@@ -293,15 +331,16 @@ func _draw_fighter(c: CanvasItem, i: int) -> void:
 		return
 	var f: Dictionary = snap.f[i]
 	var code: String = snap.chars[i]
-	var front: bool = f.act == "win"
-	var tex: Texture2D = fronts[code] if front else sprites[code]
-	var o := _pose(i)
+	var atlas := SpriteAtlas.of(code)
+	var name := _frame(i, atlas)
+	var part: Array = atlas.frames[name]
+	var o := _pose(i, f.move != "" and name.begins_with(f.move + "_"))
 	var d: float = f.face
-	var flip := Vector2(1.0 if front else d, 1.0)
+	var flip := Vector2(1.0 if f.act == "win" else d, 1.0)
 	var pivot: float = o.pivot
 	var origin: Vector2 = Vector2(f.x, FLOOR + f.y - pivot) + o.off
-	# 素材是 1.5 倍大小，768x768、腳底在 (384, 720)
-	var rect := Rect2(Vector2(-256, -480 + pivot), Vector2(512, 512))
+	var rect: Rect2 = part[1]
+	rect.position.y += pivot
 	var tint := Color.WHITE
 	if _hurt_flash[i] > 0.0:
 		tint = Color(2.2, 0.9, 0.9)
@@ -312,10 +351,50 @@ func _draw_fighter(c: CanvasItem, i: int) -> void:
 	if f.move in ["sk1", "ult", "sk2"]:  # 殘影
 		for k in [2, 1]:
 			c.draw_set_transform(origin + Vector2(-d * 30 * k, 0), o.rot, o.scale * flip)
-			c.draw_texture_rect(tex, rect, false, Color(COLORS[code], 0.22 / k))
+			c.draw_texture_rect_region(atlas.texture, rect, part[0], Color(COLORS[code], 0.22 / k))
 	c.draw_set_transform(origin, o.rot, o.scale * flip)
-	c.draw_texture_rect(tex, rect, false, tint)
+	c.draw_texture_rect_region(atlas.texture, rect, part[0], tint)
 	c.draw_set_transform(Vector2.ZERO)
+
+# 奶蛙的舌頭：從嘴巴伸到判定框前端
+func _draw_tongues(c: CanvasItem) -> void:
+	if snap.is_empty():
+		return
+	for i in 2:
+		var f: Dictionary = snap.f[i]
+		if snap.chars[i] == "wa" and f.move in ["sk1", "ult"]:
+			var atlas := SpriteAtlas.of("wa")
+			var mouth: Vector2 = atlas.frames[_frame(i, atlas)][2]
+			_draw_tongue(c, f, Vector2(f.x, FLOOR + f.y) + mouth * Vector2(f.face, 1.0))
+
+func _draw_tongue(c: CanvasItem, f: Dictionary, mouth: Vector2) -> void:
+	var mv: Dictionary = Sim.character("wa").moves[f.move]
+	var ph := _phase(f, mv)
+	var out: float = minf(1.0, 0.5 + ph[1] * 2.0) if ph[0] == 1 else (1.0 - ph[1] * 3.0 if ph[0] == 2 else 0.0)
+	if out <= 0.0:
+		return
+	var box: Array = mv.hitbox
+	var tip := Vector2(f.x + f.face * (box[0] + box[2]), FLOOR + f.y + box[1] + box[3] / 2.0)
+	var bend := Vector2(0, -40)
+	if f.move == "ult":  # 橫掃：由上往下甩
+		tip.y += lerpf(-box[3], box[3], ph[1] if ph[0] == 1 else 1.0) * 0.5
+		bend.y = -90.0
+	tip = mouth.lerp(tip, out)
+	var top := PackedVector2Array()
+	var low := PackedVector2Array()
+	var mid := PackedVector2Array()
+	for k in 17:
+		var u := k / 16.0
+		var p := mouth.lerp(tip, u) + bend * out * sin(u * PI) * (1.0 - u)
+		var half := lerpf(8.0, 5.5, u) + 7.0 * smoothstep(0.82, 0.97, u)
+		if k == 16:
+			half = 6.0
+		mid.append(p)
+		top.append(p - Vector2(0, half))
+		low.insert(0, p + Vector2(0, half))
+	c.draw_colored_polygon(top + low, Color(0.9, 0.42, 0.48))
+	c.draw_circle(tip, 9.0, Color(0.9, 0.42, 0.48))
+	c.draw_polyline(mid, Color(1.0, 0.68, 0.7, 0.8), 3.0, true)
 
 # ---- 招式光效：位置直接取自判定框，看到的範圍就是打得到的範圍 ----
 
@@ -367,6 +446,8 @@ func _draw_over(c: CanvasItem) -> void:
 		var reach: float = minf(1.0, 0.45 + ph[1] * 2.0) if ph[0] == 1 else 1.0
 		var tip := near.lerp(far, reach)
 		match f.move:
+			"ult" when snap.chars[i] == "wa":
+				_impact_head(c, tip, d, 60, col, a)
 			"ult":
 				var h: float = box[3] / 2.0 * (0.94 + 0.06 * sin(_clock * 60.0))
 				Kit.glow(c, tip, Vector2(h * 2.1, h * 2.1), Color(col, 0.9 * a))
@@ -383,6 +464,9 @@ func _draw_over(c: CanvasItem) -> void:
 					_bolt(c, near, tip + Vector2(0, randf_range(-h, h)), Color(col, a), 2.5, 24)
 			"sk1":
 				var h: float = box[3] / 2.0
+				if snap.chars[i] == "wa":  # 舌頭畫在角色上，這裡只留前端的光
+					_impact_head(c, tip, d, 30, col, a)
+					continue
 				_beam(c, near - Vector2(d * 60, 0), tip, h * 0.15, h * 0.9, col, 0.8 * a)
 				_bolt(c, near, tip, Color(col, a), 5, 10)
 				_impact_head(c, tip, d, 46, col, a)
