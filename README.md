@@ -10,18 +10,21 @@ Android 1v1 線上格鬥（Godot 4.8）。使用 rollback netcode：手機立即
     docker compose up -d --build
 
 雲端主機的防火牆要開 **UDP 7777**。
+玩家 ID 和暱稱存在 volume `players`（`docker compose down -v` 會一併刪掉）。
+不用 Docker 時，用環境變數 `NAIJIA_DATA` 指定存檔位置。
 
 ## 手機
 
-安裝 APK，輸入伺服器 IP（或 `IP:port`），按「線上對戰」。第二個人連上就開打。
+安裝 APK，第一次先輸入暱稱（之後可改），再輸入伺服器 IP（或 `IP:port`）、按「線上對戰」。第二個人連上就開打。
 電腦測試按鍵：A/D 移動、W 跳、S 蹲、U 輕拳、I 重拳、J 輕腳、K 重腳。
 按住後方向為防禦（下＋後為蹲防）。招式數值在 `data/moves/*.json`（依招式表匯入）。
 
 ## 測試
 
     GODOT=/path/to/godot tests/run.sh
+    GODOT=/path/to/godot tests/test_identity.sh
 
-包含模擬延遲、抖動、掉包的測試，以及實際走 UDP 打兩場（爛網路那場需要 `python3`）。
+`run.sh` 包含模擬延遲、抖動、掉包的測試，以及實際走 UDP 打兩場（爛網路那場需要 `python3`）。
 
 ## 打包 APK
 
@@ -31,7 +34,10 @@ Android 1v1 線上格鬥（Godot 4.8）。使用 rollback netcode：手機立即
 
 ## 目前限制
 
-- 沒有登入：知道伺服器位址的人都能加入。Google 登入尚未做。
+- 不用帳號：知道伺服器位址的人都能取暱稱加入；暱稱可以重複。
+- 身分綁在手機上，移除 App 或清除資料就會變成新玩家，也無法換手機帶走。
+- 遊戲連線沒有加密：驗證只保證私鑰持有人在連線當下在場，不防能竄改網路封包的人，
+  也不防惡意伺服器把挑戰轉給別台伺服器。
 - 依連線順序兩兩配對，不能指定對手。
 - 兩支手機之間（經伺服器）單程超過約 160ms 時，畫面會停下來等對手。
 - 對戰中 10 秒沒收到某一方的按鍵，判該方離線。
