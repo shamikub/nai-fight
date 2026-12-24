@@ -7,8 +7,14 @@ const MODE_NAMES := {"solo": "單挑", "duo": "雙人換角"}
 
 signal answered(serial: int, yes: bool)
 signal cancelled(serial: int)
+signal team_picked(code: String)  # 收到雙人換角邀請時，接受前可以換人選
+
+const Sim := preload("res://scripts/sim.gd")
 
 var my_avatar := "wa"
+var my_lead := "wa"
+var my_partner := "xiao"
+var _cells: Array[Button] = []
 var _invite := {}
 var _deadline := 0
 var _total := 30.0
@@ -23,6 +29,17 @@ func _init() -> void:
 	mouse_filter = MOUSE_FILTER_STOP
 
 func _ready() -> void:
+	for k in Sim.CHARS.size():
+		var code: String = Sim.CHARS[k]
+		var b := Button.new()
+		b.focus_mode = FOCUS_NONE
+		for state in ["normal", "hover", "pressed", "hover_pressed"]:
+			b.add_theme_stylebox_override(state, StyleBoxEmpty.new())
+		b.position = Vector2(466 + k * 116 - 44, 502)
+		b.size = Vector2(88, 108)
+		b.pressed.connect(func(): team_picked.emit(code))
+		add_child(b)
+		_cells.append(b)
 	_yes = _button("接受挑戰", "solid", Kit.HOT, "swords")
 	_no = _button("拒絕", "ghost", Kit.CYAN, "")
 	_yes.pressed.connect(func(): answered.emit(_invite.serial, true))
@@ -51,8 +68,15 @@ func show_invite(invite: Dictionary) -> void:
 	_deadline = Time.get_ticks_msec() + int(invite.left_ms)
 	_yes.visible = invite.incoming
 	_no.label = "拒絕" if invite.incoming else "取消邀請"
-	_yes.position = Vector2(656, 474)
-	_no.position = Vector2(344 if invite.incoming else 500, 474)
+	var pick := _picking()
+	for b in _cells:
+		b.visible = pick
+	var y := 624 if pick else 474
+	_yes.position = Vector2(656, y)
+	_no.position = Vector2(344 if invite.incoming else 500, y)
+
+func _picking() -> bool:
+	return not _invite.is_empty() and _invite.incoming and _invite.get("mode") == "duo"
 
 func _process(delta: float) -> void:
 	if visible:
@@ -67,7 +91,7 @@ func _draw() -> void:
 	var pop := 1.0 - pow(1.0 - minf(_t * 4.0, 1.0), 3.0)
 	var col := Kit.HOT if _invite.incoming else Kit.CYAN
 	Kit.glow(self, Vector2(640, 350), Vector2(640, 380), Color(col, 0.3 * pop))
-	var r := Rect2(290, 134, 700, 456)
+	var r := Rect2(290, 134, 700, 582 if _picking() else 456)
 	Kit.panel(self, r, col, true)
 	Kit.text(self, "收到挑戰！" if _invite.incoming else "已送出邀請", Vector2(290, 200), 42, Color.WHITE, 700, HORIZONTAL_ALIGNMENT_CENTER, 900, true, 10)
 	var mode: String = MODE_NAMES.get(_invite.get("mode", "solo"), "單挑")
@@ -78,6 +102,10 @@ func _draw() -> void:
 	var foe: String = _invite.get("avatar", "")
 	_face(foe, Vector2(440 - shift, 332), str(_invite.name), "#" + str(_invite.tag), Kit.HOT)
 	_face(my_avatar, Vector2(840 + shift, 332), "你", "", Kit.CYAN)
+	if _picking():
+		Kit.text(self, "你的出戰兩隻（點「接替」換成先發）", Vector2(290, 488), 18, Kit.DIM, 700, HORIZONTAL_ALIGNMENT_CENTER)
+		for k in Sim.CHARS.size():
+			Kit.team_cell(self, Sim.CHARS[k], Vector2(466 + k * 116, 542), my_lead, my_partner)
 	var left := maxf(_deadline - Time.get_ticks_msec(), 0) / 1000.0
 	draw_arc(Vector2(640, 336), 52, 0, TAU, 64, Color(1, 1, 1, 0.12), 8, true)
 	draw_arc(Vector2(640, 336), 52, -PI / 2, -PI / 2 + TAU * clampf(left / _total, 0.0, 1.0), 64, col, 8, true)

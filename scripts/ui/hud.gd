@@ -56,7 +56,7 @@ func banner(text: String, seconds: float, palette := "gold") -> void:
 func show_state(new_snap: Dictionary) -> void:
 	var prev := snap
 	snap = new_snap
-	if prev.is_empty() or prev.chars != snap.chars or prev.round != snap.round:
+	if prev.is_empty() or prev.round != snap.round:
 		if snap.freeze > 0:
 			banner("ROUND %d" % snap.round, 1.1, "ice")
 		_combo_damage = [0, 0]
@@ -64,6 +64,13 @@ func show_state(new_snap: Dictionary) -> void:
 	for i in 2:
 		var f: Dictionary = snap.f[i]
 		var p: Dictionary = prev.f[i]
+		if f.slot != p.slot:  # 換人上場：血條直接換成新角色的
+			_shown[i] = float(f.hp) / Sim.MAX_HP
+			_ghost[i] = _shown[i]
+			_combo_damage[1 - i] = 0
+			continue
+		if f.down > 0 and p.down == 0:
+			banner("K.O.", 0.8, "pink")
 		if f.hp < p.hp:
 			_hit[i] = 1.0
 			if f.combo <= 1:
@@ -82,7 +89,8 @@ func show_state(new_snap: Dictionary) -> void:
 	if snap.freeze == 0 and prev.freeze > 0:
 		banner("FIGHT!", 0.8)
 	if snap.pause > 0 and prev.pause == 0 or snap.winner != -2 and prev.winner == -2:
-		banner("K.O." if mini(snap.f[0].hp, snap.f[1].hp) <= 0 else "TIME UP", 2.2, "pink")
+		var out: bool = mini(snap.f[0].hp + snap.f[0].bench_hp, snap.f[1].hp + snap.f[1].bench_hp) <= 0
+		banner("K.O." if out else "TIME UP", 2.2, "pink")
 
 func _process(delta: float) -> void:
 	if not is_visible_in_tree() or snap.is_empty():
@@ -181,6 +189,8 @@ func _draw_side(i: int) -> void:
 	Kit.avatar(self, code, Vector2(64 if left else 1216, 66), 52, Kit.HOT if danger else col, not left)
 	draw_set_transform(Vector2.ZERO)
 	_draw_meter(i, f, left)
+	if not snap.teams.is_empty():
+		_draw_bench(i, f, left)
 	# 連段
 	if _combo_t[i] > 0.0:
 		var age: float = 1.5 - _combo_t[i]
@@ -197,6 +207,26 @@ func _draw_side(i: int) -> void:
 		Kit.text(self, "連擊", Vector2(dw + 12 if left else -92, 14), 40, Color(1, 1, 1, a), -1, HORIZONTAL_ALIGNMENT_LEFT, 900, true, 10)
 		Kit.text(self, "傷害 %d" % _combo_damage[i], Vector2(ox, 50), 23, Color(1.0, 0.85, 0.7, a), 320, align, 700, false, 7)
 		draw_set_transform(Vector2.ZERO)
+
+# 雙人換角：場下隊友的頭像、剩下的血和換人冷卻
+func _draw_bench(i: int, f: Dictionary, left: bool) -> void:
+	var code: String = snap.teams[i][1 - f.slot]
+	var gone: bool = f.bench_hp <= 0
+	var col: Color = Color(0.4, 0.45, 0.55) if gone else Kit.COLORS[code]
+	var at := Vector2(62 if left else 1218, 164)
+	Kit.avatar(self, code, at, 27, col, not left)
+	if gone:
+		draw_colored_polygon(Kit.hexagon(at, 27, PI / 6), Color(0, 0, 0.02, 0.62))
+		for s in [-1.0, 1.0]:
+			draw_line(at + Vector2(-13, -13 * s), at + Vector2(13, 13 * s), Kit.HOT, 4.0, true)
+	elif f.swap_cd > 0:
+		draw_arc(at, 37, -PI / 2, -PI / 2 + TAU * (1.0 - float(f.swap_cd) / Sim.SWAP_CD), 40, Color.WHITE, 3.0, true)
+	var r := Rect2(108 if left else 1022, 166, 150, 10)
+	draw_colored_polygon(Kit.slant(r.grow(3), 6), Color(0, 0.01, 0.04, 0.85))
+	Kit.bar(self, r, float(f.bench_hp) / Sim.MAX_HP, Color(0.1, 0.85, 0.5), not left, 6)
+	var label: String = Kit.NAMES[code] + ("　倒下" if gone else "")
+	Kit.text(self, label, Vector2(r.position.x, 158), 16, col.lerp(Color.WHITE, 0.55), r.size.x,
+		HORIZONTAL_ALIGNMENT_LEFT if left else HORIZONTAL_ALIGNMENT_RIGHT, 700, false, 5)
 
 func _you(at: Vector2) -> void:
 	var r := Rect2(at, Vector2(42, 22))
@@ -217,7 +247,7 @@ func _draw_meter(i: int, f: Dictionary, left: bool) -> void:
 				Kit.glow(self, r.get_center(), Vector2(66, 26), Color(Kit.PINK, 0.35 + (0.25 * sin(_t * 8.0 + k) if full else 0.0)))
 			Kit.bar(self, r, part, col, not left, 8)
 		Kit.outline(self, Kit.slant(r.grow(2), 9), Color(1.0, 0.7, 0.85, 0.9) if part >= 1.0 else Color(0.5, 0.6, 0.78, 0.55), 1.5)
-	Kit.icon(self, "ult", Vector2(110 if left else 1170, 120), 12, Kit.PINK if f.meter >= Sim.METER_STOCK else Color(0.5, 0.6, 0.78))
+	Kit.icon(self, "ult", Vector2(104 if left else 1176, 120), 11, Kit.PINK if f.meter >= Sim.METER_STOCK else Color(0.5, 0.6, 0.78))
 	if full:
 		Kit.text(self, "MAX", Vector2(408 if left else 812, 127), 20, Kit.PINK.lerp(Color.WHITE, 0.5 + 0.5 * sin(_t * 9.0)), 60, HORIZONTAL_ALIGNMENT_LEFT if left else HORIZONTAL_ALIGNMENT_RIGHT, 900, true, 6)
 
@@ -229,7 +259,8 @@ func _draw_clock() -> void:
 	Kit.glow(self, at, Vector2(90, 80), Color(col, 0.28))
 	Kit.gradient(self, Kit.hexagon(at, 58), Color(0.75, 0.84, 0.95), Color(0.2, 0.28, 0.4))
 	Kit.gradient(self, Kit.hexagon(at, 53), Color(0.07, 0.13, 0.24), Color(0.01, 0.02, 0.06))
-	draw_arc(at, 41, -PI / 2, -PI / 2 + TAU * float(snap.time) / Sim.ROUND_TICKS, 48, col, 4.0, true)
+	var full: int = Sim.ROUND_TICKS if snap.teams.is_empty() else Sim.DUO_TICKS
+	draw_arc(at, 41, -PI / 2, -PI / 2 + TAU * float(snap.time) / full, 48, col, 4.0, true)
 	var pop := 1.0 + (0.16 * (1.0 - fmod(float(snap.time) / Sim.TICKS, 1.0)) if hurry else 0.0)
 	Kit.text(self, str(left_s), at + Vector2(-60, 17), int(44 * pop), Color(1, 0.75, 0.6) if hurry else Color.WHITE, 120, HORIZONTAL_ALIGNMENT_CENTER, 900, true, 8)
 	if ping_ms >= 0:

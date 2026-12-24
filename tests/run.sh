@@ -75,6 +75,20 @@ for f in a b; do
 done
 ! grep -E 'SCRIPT ERROR|^ERROR' "$log/server" "$log/a" "$log/b"
 
+# 雙人換角走完整流程：邀請、換人、倒一隻自動進場、兩隻都倒才結束
+timeout 200 "$G" --headless --path . -- --test-client "127.0.0.1:$PORT" --name 受邀 --accept --home >"$log/a" 2>&1 &
+a=$!
+timeout 200 "$G" --headless --path . -- --test-client "127.0.0.1:$PORT" --name 邀請 --invite 受邀 --mode duo >"$log/b" 2>&1
+wait $a
+echo "== 雙人換角"
+grep -h -E '^test:' "$log/a" "$log/b"
+for f in a b; do
+	grep -q 'test: ended winner=0' "$log/$f"
+	grep -q 'test: duo swaps=[1-9].* ko=1' "$log/$f"
+	grep -q 'test: back in lobby' "$log/$f"
+done
+! grep -E 'SCRIPT ERROR|^ERROR' "$log/server" "$log/a" "$log/b"
+
 grep -E '^(match|resync|server)' "$log/server"
 ! grep -q '^resync' "$log/server"
 echo "network test OK"

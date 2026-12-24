@@ -1,9 +1,9 @@
-# 觸控按鍵（支援多指）：左邊八方向（按住下 = 格擋），右邊拳、腳、遠程、技1、技2、必殺。電腦上也可用鍵盤。
+# 觸控按鍵（支援多指）：左邊八方向（按住下 = 格擋），右邊拳、腳、遠程、技1、技2、必殺（雙人換角多一顆換人）。電腦上也可用鍵盤。
 extends Control
 
 const Sim := preload("res://scripts/sim.gd")
 const PadSkin := preload("res://scripts/ui/pad_skin.gd")
-const ICONS := {Sim.PUNCH: "fist", Sim.KICK: "kick", Sim.SHOT: "shot", Sim.SK1: "sk1", Sim.SK2: "sk2", Sim.ULT: "ult"}
+const ICONS := {Sim.SWAP: "team", Sim.PUNCH: "fist", Sim.KICK: "kick", Sim.SHOT: "shot", Sim.SK1: "sk1", Sim.SK2: "sk2", Sim.ULT: "ult"}
 const STICK := Vector2(180, 540)
 const STICK_R := 130.0
 const DEAD_ZONE := 32.0
@@ -15,10 +15,11 @@ const BUTTONS := [
 	[Sim.SK1, "技1", Vector2(930, 640), 50.0, Color(1.0, 0.75, 0.2)],
 	[Sim.SK2, "技2", Vector2(980, 522), 50.0, Color(1.0, 0.75, 0.2)],
 	[Sim.ULT, "必殺", Vector2(1082, 428), 56.0, Color(1.0, 0.3, 0.55)],
+	[Sim.SWAP, "換人", Vector2(1210, 348), 48.0, Color(0.72, 0.55, 1.0)],  # 只有雙人換角顯示
 ]
 const KEYS := {KEY_A: Sim.LEFT, KEY_D: Sim.RIGHT, KEY_W: Sim.UP, KEY_S: Sim.DOWN,
 	KEY_J: Sim.PUNCH, KEY_K: Sim.KICK, KEY_L: Sim.SHOT,
-	KEY_U: Sim.SK1, KEY_I: Sim.SK2, KEY_O: Sim.ULT, KEY_SPACE: Sim.ULT}
+	KEY_H: Sim.SWAP, KEY_U: Sim.SK1, KEY_I: Sim.SK2, KEY_O: Sim.ULT, KEY_SPACE: Sim.ULT}
 # 從正右方起順時針每 45 度一格
 const SECTORS := [Sim.RIGHT, Sim.RIGHT | Sim.DOWN, Sim.DOWN, Sim.LEFT | Sim.DOWN,
 	Sim.LEFT, Sim.LEFT | Sim.UP, Sim.UP, Sim.RIGHT | Sim.UP]
@@ -26,6 +27,8 @@ const SECTORS := [Sim.RIGHT, Sim.RIGHT | Sim.DOWN, Sim.DOWN, Sim.LEFT | Sim.DOWN
 var stocks := 0      # 可用的怒氣格數
 var cooldown := 0.0  # 遠程剩下的冷卻比例（0 = 可用）
 var margin := 0.0    # 寬螢幕時搖桿往左、按鍵往右移多少
+var duo := false     # 雙人換角才有換人鍵
+var swap_ready := 1.0  # 換人冷卻進度（1 = 可用，隊友倒下後是 0）
 var _touches := {}
 var _stick_finger := -1  # 控制方向的手指，滑出圓圈仍然算方向
 
@@ -64,6 +67,8 @@ static func combine(held: Array) -> int:
 	var all := 0
 	for b in held:
 		all |= b
+	if held.has(Sim.SWAP) and all & (Sim.PUNCH | Sim.KICK | Sim.SHOT):
+		all &= ~Sim.SPECIAL  # 換人和攻擊鍵一起按：只出招，不能湊成技能
 	for skill in [Sim.ULT, Sim.SK2, Sim.SK1]:
 		if held.has(skill):
 			return (all & ~Sim.BUTTON_MASK) | skill
@@ -95,7 +100,7 @@ func clear() -> void:
 
 func _draw() -> void:
 	draw_set_transform(Vector2(-margin, 0))
-	PadSkin.stick(self, STICK, STICK_R, bits() & 15)
+	PadSkin.stick(self, STICK, STICK_R, bits() & 15, -margin)
 	draw_set_transform(Vector2(margin, 0))
 	var pressed := {}
 	for finger in _touches:
@@ -105,6 +110,11 @@ func _draw() -> void:
 	if keys:
 		pressed[keys] = true
 	for btn in BUTTONS:
+		if btn[0] == Sim.SWAP:
+			if duo:
+				PadSkin.button(self, btn[2], btn[3], btn[1], ICONS[btn[0]], btn[4], pressed.has(btn[0]), swap_ready, -1, margin)
+			PadSkin.shown(self, ICONS[btn[0]], duo)
+			continue
 		var ult: bool = btn[0] == Sim.ULT
 		var ready_part := 1.0 - cooldown if btn[0] == Sim.SHOT else (1.0 if not ult or stocks > 0 else 0.0)
-		PadSkin.button(self, btn[2], btn[3], btn[1], ICONS[btn[0]], btn[4], pressed.has(btn[0]), ready_part, stocks if ult else -1)
+		PadSkin.button(self, btn[2], btn[3], btn[1], ICONS[btn[0]], btn[4], pressed.has(btn[0]), ready_part, stocks if ult else -1, margin)

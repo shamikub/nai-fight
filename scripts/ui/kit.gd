@@ -195,39 +195,31 @@ static func avatar(c: CanvasItem, code: String, at: Vector2, r: float, accent: C
 	outline(c, shape, accent, 3.0)
 	outline(c, hexagon(at, r + 6, PI / 6), Color(accent, 0.35), 1.5)
 
+# 雙人換角的選角格：四個頭像，選到的兩隻標上「先發」「接替」
+static func team_cell(c: CanvasItem, code: String, at: Vector2, lead: String, partner: String) -> void:
+	var on := code == lead or code == partner
+	avatar(c, code, at, 36 if on else 30, COLORS[code] if on else Color(0.32, 0.42, 0.58))
+	if on:
+		var tag := "先發" if code == lead else "接替"
+		var w := text_width(tag, 15, 700) + 24
+		draw_tag(c, tag, at + Vector2(-w / 2, 18), GOLD if code == lead else CYAN)
+	text(c, NAMES[code], Vector2(at.x - 43, at.y + 64), 17, COLORS[code] if on else DIM, 86, HORIZONTAL_ALIGNMENT_CENTER, 900 if on else 500)
+
+# 壓在圖上的小牌（底色不透明）
+static func draw_tag(c: CanvasItem, s: String, at: Vector2, accent: Color, size := 15) -> void:
+	var w := text_width(s, size, 700) + 24
+	var r := Rect2(at, Vector2(w, size + 9))
+	c.draw_colored_polygon(slant(r, 6), Color(accent.darkened(0.62), 0.98))
+	outline(c, slant(r, 6), accent, 1.5)
+	text(c, s, at + Vector2(0, size + 2), size, Color.WHITE, w, HORIZONTAL_ALIGNMENT_CENTER, 700)
+
 # ---- 圖示：以 at 為中心，s 約為半徑 ----
 
 static func icon(c: CanvasItem, kind: String, at: Vector2, s: float, col := Color.WHITE) -> void:
 	var w := maxf(s * 0.15, 2.0)
 	match kind:
-		"fist":  # 側面拳頭：四指、拇指、護腕
-			c.draw_colored_polygon(_round(Rect2(at + Vector2(-0.42, -0.62) * s, Vector2(1.18, 1.06) * s), s * 0.3), col)
-			var line := col.darkened(0.6)
-			for k in 3:
-				c.draw_line(at + Vector2(0.24, -0.36 + k * 0.26) * s, at + Vector2(0.74, -0.36 + k * 0.26) * s, line, maxf(s * 0.07, 1.5))
-			c.draw_colored_polygon(_round(Rect2(at + Vector2(-0.24, -0.08) * s, Vector2(0.62, 0.3) * s), s * 0.15), line)
-			c.draw_colored_polygon(_round(Rect2(at + Vector2(-0.24, -0.12) * s, Vector2(0.56, 0.24) * s), s * 0.12), col)
-			c.draw_colored_polygon(_round(Rect2(at + Vector2(-0.94, -0.46) * s, Vector2(0.4, 0.76) * s), s * 0.1), col)
-		"kick":
-			c.draw_colored_polygon(PackedVector2Array([at + Vector2(-0.5, -0.85) * s, at + Vector2(0.02, -0.85) * s,
-				at + Vector2(0.06, 0.02) * s, at + Vector2(0.72, 0.2) * s, at + Vector2(0.85, 0.52) * s, at + Vector2(-0.5, 0.52) * s]), col)
-			c.draw_line(at + Vector2(-0.56, 0.74) * s, at + Vector2(0.88, 0.74) * s, col, w)
-		"shot":
-			c.draw_circle(at + Vector2(0.34, 0) * s, 0.44 * s, col)
-			for k in 3:
-				var y := (-0.34 + k * 0.34) * s
-				c.draw_line(at + Vector2(-0.88 + absf(k - 1) * 0.24, 0) * s + Vector2(0, y), at + Vector2(-0.2, 0) * s + Vector2(0, y), col, w)
-		"sk1":  # 衝刺
-			for k in 2:
-				var x := (-0.55 + k * 0.62) * s
-				c.draw_polyline(PackedVector2Array([at + Vector2(x, -0.6 * s), at + Vector2(x + 0.55 * s, 0), at + Vector2(x, 0.6 * s)]), col, w * 1.6, true)
-		"sk2":  # 升龍
-			for k in 2:
-				var y := (0.6 - k * 0.62) * s
-				c.draw_polyline(PackedVector2Array([at + Vector2(-0.6 * s, y), at + Vector2(0, y - 0.55 * s), at + Vector2(0.6 * s, y)]), col, w * 1.6, true)
-		"ult":
-			c.draw_colored_polygon(PackedVector2Array([at + Vector2(0.2, -1.0) * s, at + Vector2(-0.58, 0.16) * s, at + Vector2(-0.06, 0.16) * s,
-				at + Vector2(-0.22, 1.0) * s, at + Vector2(0.6, -0.24) * s, at + Vector2(0.08, -0.24) * s]), col)
+		"fist", "kick", "shot", "sk1", "sk2", "ult":  # 向量圖，來源見 assets/icons/LICENSE.txt
+			c.draw_texture_rect(image("res://assets/icons/%s.svg" % kind), Rect2(at - Vector2.ONE * s * 1.1, Vector2.ONE * s * 2.2), false, col)
 		"gear":
 			for k in 8:
 				var v := Vector2.from_angle(k * TAU / 8.0)

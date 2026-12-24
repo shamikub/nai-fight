@@ -3,10 +3,11 @@
 extends RefCounted
 
 enum { LEFT = 1, RIGHT = 2, UP = 4, DOWN = 8, PUNCH = 16, KICK = 32, SHOT = 64, SPECIAL = 128 }
-# 技能鍵和必殺鍵同時送兩個位元（SPECIAL 不會單獨出現），輸入維持 1 byte
+# 技能鍵和必殺鍵同時送兩個位元；SPECIAL 單獨出現 = 換人（雙人模式），輸入維持 1 byte
 const SK1 := SPECIAL | PUNCH
 const SK2 := SPECIAL | KICK
 const ULT := SPECIAL | SHOT
+const SWAP := SPECIAL
 const JUMP := UP
 const INPUT_MASK := 255
 const BUTTON_MASK := 240
@@ -20,6 +21,12 @@ const MAX_METER := 3 * METER_STOCK
 const ROUNDS_TO_WIN := 2        # 三戰兩勝
 const ROUND_PAUSE := 150        # KO 後停多久換下一回合
 const INTRO_TICKS := 90         # 回合開始前的倒數，期間不能動
+# 雙人換角：每人兩隻、一場定勝負、怒氣整隊共用
+const DUO_TICKS := 150 * TICKS  # 要打倒兩隻，時間比單挑長
+const SWAP_CD := 5 * TICKS      # 換人後多久才能再換
+const SWAP_TICKS := 30          # 主動換人的進場動作：不能動，但打得到
+const ENTER_TICKS := 40         # 隊友倒下後自動進場：不能動，也打不到
+const KO_TICKS := 60            # 倒下到下一隻進場
 const SUB := 100
 const MIN_X := 80 * SUB
 const MAX_X := 1200 * SUB
@@ -46,13 +53,15 @@ const COMBOS := {
 # 受擊框寬高（像素），依角色體型
 const BODY := {"xiao": [120, 170], "wa": [96, 228], "dan": [140, 190], "shu": [112, 205]}
 const FIGHTER_KEYS := ["x", "y", "vx", "vy", "push", "recoil", "hp", "face", "act", "t", "stun", "hit",
-	"air_used", "prev", "buf", "age", "combo", "meter", "wins", "guard", "cd", "shot", "shot_x", "shot_t", "shot_dir"]
+	"air_used", "prev", "buf", "age", "combo", "meter", "wins", "guard", "cd", "shot", "shot_by", "shot_x", "shot_t", "shot_dir",
+	"slot", "bench_hp", "bench_guard", "bench_cd", "swap_cd", "down"]
 const NEUTRAL := ["idle", "walk", "guard"]
 const GUARDABLE := ["idle", "walk", "guard", "block"]
 
 static var _data := {}  # 角色代號 -> {"walk": int, "moves": {id: move}}
 
-var chars: Array = []
+var chars: Array = []   # 雙方場上的角色
+var teams: Array = []   # 雙人換角：[[代號, 代號], [代號, 代號]]；單挑是空陣列
 var fighters: Array = []
 var time_left := ROUND_TICKS
 var winner := -2  # 整場比賽：-2 進行中，-1 平手，0/1 勝方
@@ -61,18 +70,29 @@ var round_no := 1
 var freeze := 0    # 倒數中，雙方不能動
 var pause := 0     # 回合結束後的停頓
 
+# 單挑給兩個代號；雙人換角給兩隊，例如 [["xiao", "wa"], ["dan", "shu"]]（前面那隻先上場）
 func _init(characters: Array = ["xiao", "wa"]) -> void:
-	chars = characters.duplicate()
-	for c in chars:
+	if characters[0] is Array:
+		teams = characters.duplicate(true)
+		chars = [teams[0][0], teams[1][0]]
+		rounds_to_win = 1
+		time_left = DUO_TICKS
+	else:
+		chars = characters.duplicate()
+	for c in (teams[0] + teams[1] if duo() else chars):
 		character(c)
 	for i in 2:
 		fighters.append(_fresh(i))
+
+func duo() -> bool:
+	return not teams.is_empty()
 
 func _fresh(i: int) -> Dictionary:
 	return {"x": (360 if i == 0 else 920) * SUB, "y": 0, "vx": 0, "vy": 0, "push": 0,
 		"hp": MAX_HP, "face": 1 if i == 0 else -1, "act": "idle", "t": 0, "stun": 0, "hit": false,
 		"air_used": false, "recoil": false, "prev": 0, "buf": 0, "age": 0, "combo": 0, "meter": 0, "wins": 0,
-		"guard": GUARD_MAX, "cd": 0, "shot": "", "shot_x": 0, "shot_t": 0, "shot_dir": 1}
+		"guard": GUARD_MAX, "cd": 0, "shot": "", "shot_by": "", "shot_x": 0, "shot_t": 0, "shot_dir": 1,
+		"slot": 0, "bench_hp": MAX_HP if duo() else 0, "bench_guard": GUARD_MAX, "bench_cd": 0, "swap_cd": 0, "down": 0}
 
 func _next_round() -> void:
 	for i in 2:
@@ -183,8 +203,11 @@ func step(inputs: Array) -> void:
 			_clear_shot(fighters[i])
 			_apply_hit(i, shots[i], dir, false)
 	time_left -= 1
-	var a: int = fighters[0].hp
-	var b: int = fighters[1].hp
+	for f in fighters:
+		if f.hp <= 0 and f.bench_hp > 0 and f.down == 0:
+			_knock_out(f)
+	var a: int = fighters[0].hp + fighters[0].bench_hp  # 全隊剩下的血
+	var b: int = fighters[1].hp + fighters[1].bench_hp
 	if a <= 0 or b <= 0 or time_left <= 0:
 		_end_round(-1 if a == b else (0 if a > b else 1))
 
@@ -211,12 +234,24 @@ func _end_round(who: int) -> void:
 
 func _control(i: int, input: int, other_x: int) -> void:
 	var f: Dictionary = fighters[i]
+	if f.down > 0:  # 已倒下，等隊友進場
+		f.prev = input
+		f.t += 1
+		f.down -= 1
+		if f.down == 0:
+			_change_fighter(i)
+			f.stun = ENTER_TICKS
+			_set_act(f, "enter")
+		return
 	var pressed: int = input & ~int(f.prev) & BUTTON_MASK
 	# 按著拳再按技能鍵：SPECIAL 是新按的，拳那個位元也要算進來
 	if pressed and input & SPECIAL:
 		pressed = input & BUTTON_MASK
 	f.prev = input
 	f.cd = maxi(f.cd - 1, 0)
+	f.swap_cd = maxi(f.swap_cd - 1, 0)
+	f.bench_cd = maxi(f.bench_cd - 1, 0)
+	f.bench_guard = mini(f.bench_guard + GUARD_REGEN, GUARD_MAX)
 	_advance(i)
 	if f.act in NEUTRAL and f.y == 0:
 		f.face = 1 if other_x >= f.x else -1
@@ -231,7 +266,13 @@ func _control(i: int, input: int, other_x: int) -> void:
 		if f.age > BUFFER:
 			_clear_buffer(f)
 
-	if f.buf:
+	if f.buf == SWAP and can_swap(i):
+		_clear_buffer(f)
+		_change_fighter(i)
+		f.swap_cd = SWAP_CD
+		f.stun = SWAP_TICKS
+		_set_act(f, "swap")
+	elif f.buf:
 		var id := _pick(i)
 		if id != "" and _can_start(i, id):
 			var mv := move(i, id)
@@ -257,6 +298,37 @@ func _control(i: int, input: int, other_x: int) -> void:
 	if not f.act in ["guard", "block", "broken"]:
 		f.guard = mini(f.guard + GUARD_REGEN, GUARD_MAX)
 
+# 受擊、出招中、空中、冷卻中、隊友已倒下時都不能換
+func can_swap(i: int) -> bool:
+	var f: Dictionary = fighters[i]
+	return f.bench_hp > 0 and f.swap_cd == 0 and f.y == 0 and f.act in NEUTRAL
+
+# 場上和場下的角色對調；血量、格擋耐久、遠程冷卻跟著各自的角色，怒氣整隊共用
+func _change_fighter(i: int) -> void:
+	var f: Dictionary = fighters[i]
+	f.slot = 1 - f.slot
+	chars[i] = teams[i][f.slot]
+	for key in ["hp", "guard", "cd"]:
+		var keep: int = f[key]
+		f[key] = f["bench_" + key]
+		f["bench_" + key] = keep
+	f.combo = 0
+	f.air_used = false
+	f.recoil = false
+	f.y = 0
+	f.vx = 0
+	f.vy = 0
+	f.push = 0
+	_clear_buffer(f)
+
+# 場上那隻倒下但隊友還在：倒地一下再換下一隻
+func _knock_out(f: Dictionary) -> void:
+	f.down = KO_TICKS
+	f.stun = KO_TICKS
+	_clear_shot(f)
+	_clear_buffer(f)
+	_set_act(f, "knockdown")
+
 # 推進目前動作的時間，結束就回到待機
 func _advance(i: int) -> void:
 	var f: Dictionary = fighters[i]
@@ -265,6 +337,7 @@ func _advance(i: int) -> void:
 	if not mv.is_empty():
 		if mv.speed > 0 and f.t == mv.startup:
 			f.shot = mv.id
+			f.shot_by = chars[i]  # 換人後飛行道具照原本的招式繼續飛
 			f.shot_x = f.x
 			f.shot_dir = f.face
 			f.shot_t = mv.life
@@ -275,7 +348,7 @@ func _advance(i: int) -> void:
 			var o: Dictionary = fighters[1 - i]
 			if (o.x - f.x) * f.face > BODY_W or o.y < -100 * SUB:
 				f.x = clampi(f.x + f.face * mv.dash * SUB, MIN_X, MAX_X)
-	elif f.act in ["hurt", "block", "broken"] or (f.act == "knockdown" and f.y == 0):
+	elif f.act in ["hurt", "block", "broken", "swap", "enter"] or (f.act == "knockdown" and f.y == 0):
 		f.stun -= 1
 		if f.stun <= 0:
 			if f.act == "broken":
@@ -367,7 +440,7 @@ static func _rect(f: Dictionary, box: Array) -> Rect2i:
 # 目前的受擊框；倒地時沒有（無敵）
 func hurtbox(i: int) -> Rect2i:
 	var f: Dictionary = fighters[i]
-	if f.act == "knockdown":
+	if f.act in ["knockdown", "enter"]:
 		return Rect2i()
 	var body: Array = BODY[chars[i]]
 	var w: int = body[0]
@@ -389,10 +462,14 @@ func shotbox(i: int) -> Rect2i:
 	var f: Dictionary = fighters[i]
 	if f.shot_t <= 0:
 		return Rect2i()
-	return _rect({"x": f.shot_x, "y": 0, "face": f.shot_dir}, move(i, f.shot).hitbox)
+	return _rect({"x": f.shot_x, "y": 0, "face": f.shot_dir}, _shot_move(f).hitbox)
+
+func _shot_move(f: Dictionary) -> Dictionary:
+	return character(f.shot_by).moves.get(f.shot, {})
 
 func _clear_shot(f: Dictionary) -> void:
 	f.shot = ""
+	f.shot_by = ""
 	f.shot_x = 0
 	f.shot_t = 0
 	f.shot_dir = 1
@@ -401,7 +478,7 @@ func _fly(i: int) -> void:
 	var f: Dictionary = fighters[i]
 	if f.shot_t <= 0:
 		return
-	f.shot_x += f.shot_dir * move(i, f.shot).speed * SUB
+	f.shot_x += f.shot_dir * _shot_move(f).speed * SUB
 	f.shot_t -= 1
 	if f.shot_t <= 0 or f.shot_x < 0 or f.shot_x > MAX_X + MIN_X:
 		_clear_shot(f)
@@ -426,7 +503,7 @@ func _shot_contact(i: int) -> Dictionary:
 	var target := hurtbox(1 - i)
 	if not box.has_area() or not target.has_area() or not box.intersects(target):
 		return {}
-	return move(i, fighters[i].shot)
+	return _shot_move(fighters[i])
 
 func _guards(f: Dictionary) -> bool:
 	return f.y == 0 and f.act in GUARDABLE and f.prev & DOWN != 0
@@ -494,11 +571,12 @@ func _clear_buffer(f: Dictionary) -> void:
 # ---- 狀態 ----
 
 func save_state() -> Dictionary:
-	return {"chars": chars.duplicate(), "f": fighters.duplicate(true), "time": time_left, "winner": winner,
+	return {"chars": chars.duplicate(), "teams": teams.duplicate(true), "f": fighters.duplicate(true), "time": time_left, "winner": winner,
 		"round": round_no, "freeze": freeze, "pause": pause, "need": rounds_to_win}
 
 func load_state(d: Dictionary) -> void:
 	chars = d.chars.duplicate()
+	teams = d.teams.duplicate(true)
 	fighters = d.f.duplicate(true)
 	time_left = d.time
 	winner = d.winner
@@ -509,7 +587,7 @@ func load_state(d: Dictionary) -> void:
 
 # 32 位元 FNV-1a；欄位順序固定，不受 Dictionary 的插入順序影響
 func checksum() -> int:
-	var values: Array = [chars, time_left, winner, round_no, freeze, pause, rounds_to_win]
+	var values: Array = [chars, teams, time_left, winner, round_no, freeze, pause, rounds_to_win]
 	for f in fighters:
 		for key in FIGHTER_KEYS:
 			values.append(f[key])

@@ -100,12 +100,16 @@ func _caption(colour: Color, weight: int, edge: int) -> void:
 	Kit.text(self, label, Vector2(x + glyph * 2.0 + gap, size.y / 2.0 + font_px * 0.36), font_px, colour, -1, HORIZONTAL_ALIGNMENT_LEFT, weight, false, edge)
 
 # 斜光掃過
-func _sweep(r: Rect2, a: float) -> void:
+# 斜邊按鈕傳 clip，光才不會跑出邊框
+func _sweep(r: Rect2, a: float, clip := PackedVector2Array()) -> void:
 	var x := fmod(_t * 0.45, 1.6) * (r.size.x + 160.0) - 120.0
 	var lo := clampf(x, 14, r.size.x - 14)
 	var hi := clampf(x + 60, 14, r.size.x - 14)
 	if hi - lo > 6.0:
-		draw_colored_polygon(PackedVector2Array([Vector2(lo, 2), Vector2(hi, 2), Vector2(maxf(hi - 24, 14), r.size.y - 2), Vector2(maxf(lo - 24, 14) - 0.5, r.size.y - 2)]), Color(1, 1, 1, 0.2 * a))
+		var band := PackedVector2Array([Vector2(lo, 2), Vector2(hi, 2), Vector2(maxf(hi - 24, 14), r.size.y - 2), Vector2(maxf(lo - 24, 14) - 0.5, r.size.y - 2)])
+		for part in ([band] if clip.is_empty() else Geometry2D.intersect_polygons(band, clip)):
+			if not Geometry2D.triangulate_polygon(part).is_empty():
+				draw_colored_polygon(part, Color(1, 1, 1, 0.2 * a))
 
 func _draw_hero(r: Rect2) -> void:
 	var pulse := 0.5 + 0.5 * sin(_t * 2.6)
@@ -122,7 +126,7 @@ func _draw_hero(r: Rect2) -> void:
 	draw_colored_polygon(_plate(Rect2(r.position + Vector2(0, 10), r.size)), Color(0, 0, 0, 0.5))
 	Kit.gradient(self, shape, Color(1.0, 0.5, 0.14), Color(0.62, 0.04, 0.16))
 	Kit.gradient(self, _plate(Rect2(r.position + Vector2(9, 7), Vector2(r.size.x - 18, r.size.y * 0.42))), Color(1, 0.95, 0.7, 0.5), Color(1, 0.8, 0.4, 0.03))
-	_sweep(r.grow_individual(-30, 0, -30, 0), 1.6)
+	_sweep(r, 1.6, _plate(r.grow(-6)))
 	Kit.outline(self, shape, Color(0.25, 0.02, 0.05), 9.0)
 	Kit.outline(self, shape, Kit.GOLD.lerp(Color.WHITE, 0.35 + 0.35 * pulse), 4.0)
 	Kit.outline(self, _plate(r.grow(-11)), Color(1, 0.9, 0.6, 0.45), 1.5)

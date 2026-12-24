@@ -178,7 +178,7 @@ func run() -> void:
 	a.net.invite_player.rpc_id(1, c.id(), "solo")
 	a.net.find_match.rpc_id(1, true)
 	await settle()
-	check(c.invite().is_empty() and server.waiting == 0, "對戰中不能邀請或配對")
+	check(c.invite().is_empty() and server.waiting.is_empty(), "對戰中不能邀請或配對")
 	await finish_matches()
 	check(a.ends.size() == 1 and b.ends.size() == 1 and not c.sees("甲")[3], "打完回到閒置")
 
@@ -233,11 +233,46 @@ func run() -> void:
 
 	check(e1.refusals == ["這個身分在別的地方上線了"] and not e1.net.online, "舊連線收到原因並下線")
 	c.notices.clear()
-	c.net.invite_player.rpc_id(1, b.id(), "duo")
-	check(await until(func(): return c.notices.has("雙人換角尚未開放")) and b.invite().is_empty(), "雙人模式先擋下")
 	c.net.invite_player.rpc_id(1, b.id(), "亂填")
 	await settle()
 	check(b.invite().is_empty() and server.invites.is_empty(), "不認得的模式不理")
+
+	# 雙人換角：選兩隻不能重複、邀請帶模式、開打拿到兩隊
+	check(c.me.char == "dan" and c.me.partner == "xiao", "預設接替角色和先發不同")
+	c.net.set_partner.rpc_id(1, "dan")
+	c.net.set_partner.rpc_id(1, "../x")
+	await settle()
+	check(c.me.partner == "xiao", "接替不能和先發重複，亂填不理")
+	c.net.set_partner.rpc_id(1, "shu")
+	await until(func(): return c.me.partner == "shu")
+	c.net.set_character.rpc_id(1, "shu")
+	check(await until(func(): return c.me.char == "shu" and c.me.partner == "dan"), "先發選到接替那隻時兩隻對調")
+	b.starts.clear()
+	c.starts.clear()
+	c.net.invite_player.rpc_id(1, b.id(), "duo")
+	check(await until(func(): return not b.invite().is_empty()) and b.invite().mode == "duo", "收到雙人換角邀請")
+	b.net.set_partner.rpc_id(1, "dan")  # 接受前還能換人選
+	await until(func(): return b.me.partner == "dan")
+	b.net.answer_invite.rpc_id(1, b.invite().serial, true)
+	check(await until(func(): return c.starts.size() == 1 and b.starts.size() == 1), "雙人換角開打")
+	var teams := [["shu", "dan"], [b.me.char, "dan"]]
+	check(c.starts == [[0, teams]] and b.starts == [[1, teams]], "雙方拿到同樣的兩隊")
+	check(server.matches.values()[0].match.sim.teams == teams, "伺服器用雙人規則")
+	await finish_matches()
+
+	# 快速配對只配同一模式
+	c.starts.clear()
+	b.starts.clear()
+	c.net.find_match.rpc_id(1, true, "duo")
+	await until(func(): return c.me.waiting)
+	b.net.find_match.rpc_id(1, true, "solo")
+	await until(func(): return b.me.waiting)
+	await settle()
+	check(c.starts.is_empty() and b.starts.is_empty() and c.me.waiting, "不同模式的快速配對不會配在一起")
+	b.net.find_match.rpc_id(1, true, "duo")
+	check(await until(func(): return c.starts.size() == 1 and b.starts.size() == 1), "同模式快速配對開打")
+	check(c.starts[0][1][0] is Array and server.waiting.is_empty(), "配到雙人換角，排隊清空")
+	await finish_matches()
 
 	# 同名不同人分得出來
 	var fake := await connect_client("丙")
@@ -254,6 +289,20 @@ func run() -> void:
 	c.net.leave()
 	check(await until(func(): return b.ends.size() == 1) and b.ends[0] == [0, "對手離線"], "對戰中對手離線判勝")
 	check(await until(func(): return server.matches.is_empty() and b.sees("丙")[0] == fake.id()), "比賽清掉，名單只剩在線的人")
+
+	# 狂送指令不會放大成廣播
+	await settle()
+	var pushes := []
+	b.net.lobby_changed.connect(func(_p, _m): pushes.append(1))
+	for k in 20:
+		fake.net.set_character.rpc_id(1, fake.me.char)
+	await settle()
+	check(pushes.is_empty(), "角色沒變就不廣播")
+	for k in 300:
+		fake.net.set_character.rpc_id(1, "wa" if k % 2 else "dan")
+	check(await until(func(): return fake.me.char == "wa" and b.sees("丙") != []), "狂換角色後狀態正確")
+	await settle()
+	check(pushes.size() >= 1 and pushes.size() <= 20, "300 次換角合併成少數幾次廣播（%d 次）" % pushes.size())
 
 	print("failures=%d" % failures)
 	quit(1 if failures else 0)

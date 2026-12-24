@@ -7,7 +7,7 @@ const DEFAULT_TARGET := "127.0.0.1:7779"
 const RESOLVE_EVERY_MS := 10000
 # 只送畫面用得到的欄位；按鍵暫存之類的內部狀態不外流
 const KEYS := ["x", "y", "hp", "face", "act", "t", "meter", "wins", "guard", "combo", "cd",
-	"shot", "shot_x", "shot_t", "shot_dir", "move", "move_t"]
+	"shot", "shot_x", "shot_t", "shot_dir", "move", "move_t", "slot", "bench_hp"]
 
 var _udp := PacketPeerUDP.new()
 var _host := ""

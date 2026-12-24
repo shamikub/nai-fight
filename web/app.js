@@ -123,14 +123,17 @@ function resetView() {
 
 function cards(msg) {
   const s = msg.s;
-  const key = JSON.stringify([msg.names, s.chars, s.round, s.f[0].wins, s.f[1].wins]);
+  // 雙人換角：場下那隻的名字和剩餘血量
+  const bench = [0, 1].map((i) => (s.teams && s.teams.length
+    ? `・替補 ${CHAR_NAMES[s.teams[i][1 - s.f[i].slot]]} ${Math.max(0, s.f[i].bench_hp)}` : ""));
+  const key = JSON.stringify([msg.names, s.chars, s.round, s.f[0].wins, s.f[1].wins, bench]);
   if (key === view.cards) return;
   view.cards = key;
   $("versus").textContent = `回合 ${s.round}　${s.f[0].wins} : ${s.f[1].wins}`;
   $("cards").replaceChildren(...[0, 1].map((i) => {
     const box = el("div", "", msg.names[i] || "？");
     box.style.borderColor = rgb(COLORS[s.chars[i]]);
-    box.append(el("span", "", `${CHAR_NAMES[s.chars[i]]}・勝 ${s.f[i].wins}`));
+    box.append(el("span", "", `${CHAR_NAMES[s.chars[i]]}・勝 ${s.f[i].wins}${bench[i]}`));
     return box;
   }));
 }
