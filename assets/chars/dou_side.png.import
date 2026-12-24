@@ -3,20 +3,22 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://buomuc7xovpmm"
-path="res://.godot/imported/dou_side.png-c0d7f07f80cf8077aa05e8f5b16e6112.ctex"
+path.bptc="res://.godot/imported/dou_side.png-c0d7f07f80cf8077aa05e8f5b16e6112.bptc.ctex"
+path.astc="res://.godot/imported/dou_side.png-c0d7f07f80cf8077aa05e8f5b16e6112.astc.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
+"vram_texture": true
 }
 
 [deps]
 
 source_file="res://assets/chars/dou_side.png"
-dest_files=["res://.godot/imported/dou_side.png-c0d7f07f80cf8077aa05e8f5b16e6112.ctex"]
+dest_files=["res://.godot/imported/dou_side.png-c0d7f07f80cf8077aa05e8f5b16e6112.bptc.ctex", "res://.godot/imported/dou_side.png-c0d7f07f80cf8077aa05e8f5b16e6112.astc.ctex"]
 
 [params]
 
-compress/mode=0
-compress/high_quality=false
+compress/mode=2
+compress/high_quality=true
 compress/high_quality_mode=0
 compress/lossy_quality=0.7
 compress/uastc_level=0

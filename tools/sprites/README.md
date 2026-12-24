@@ -39,5 +39,8 @@
 
 新角色的 `<代號>.webp.import` 從現有的複製 `[params]`（`compress/mode=2`、`compress/high_quality=true`），否則會以未壓縮格式佔用 4 倍記憶體。
 
+`<代號>_front.png` 和 `assets/result` 的拼圖也要用同樣的匯入設定。正面圖換過後，`scripts/ui/kit.gd` 的 `HEADS`（頭像裁切範圍）要跟著改。
+`tests/test_images.gd` 會檢查壓縮設定、和原圖的差距、`HEADS`，並印出正確的值；`IMAGE_DUMP=<資料夾>` 可以把解壓後的圖存出來目視比對。
+
 遊戲端讀圖集的是 `scripts/sprite_atlas.gd`，挑格子的是 `scripts/arena.gd` 的 `_frame()`。
 招式沒有自己的圖時，會退回站立圖加傾斜。檢查：`tests/test_sprites.gd`。

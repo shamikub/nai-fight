@@ -3,20 +3,22 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://bnu5tmelu7ls0"
-path="res://.godot/imported/ba_side.png-fb37cdb72853397fb52058f1ed8ab8df.ctex"
+path.bptc="res://.godot/imported/ba_side.png-fb37cdb72853397fb52058f1ed8ab8df.bptc.ctex"
+path.astc="res://.godot/imported/ba_side.png-fb37cdb72853397fb52058f1ed8ab8df.astc.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
+"vram_texture": true
 }
 
 [deps]
 
 source_file="res://assets/chars/ba_side.png"
-dest_files=["res://.godot/imported/ba_side.png-fb37cdb72853397fb52058f1ed8ab8df.ctex"]
+dest_files=["res://.godot/imported/ba_side.png-fb37cdb72853397fb52058f1ed8ab8df.bptc.ctex", "res://.godot/imported/ba_side.png-fb37cdb72853397fb52058f1ed8ab8df.astc.ctex"]
 
 [params]
 
-compress/mode=0
-compress/high_quality=false
+compress/mode=2
+compress/high_quality=true
 compress/high_quality_mode=0
 compress/lossy_quality=0.7
 compress/uastc_level=0

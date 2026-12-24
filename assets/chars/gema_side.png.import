@@ -3,20 +3,22 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://b1130lget80rf"
-path="res://.godot/imported/gema_side.png-f64e39f0b8dea28bf6e30554561e87a3.ctex"
+path.bptc="res://.godot/imported/gema_side.png-f64e39f0b8dea28bf6e30554561e87a3.bptc.ctex"
+path.astc="res://.godot/imported/gema_side.png-f64e39f0b8dea28bf6e30554561e87a3.astc.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
+"vram_texture": true
 }
 
 [deps]
 
 source_file="res://assets/chars/gema_side.png"
-dest_files=["res://.godot/imported/gema_side.png-f64e39f0b8dea28bf6e30554561e87a3.ctex"]
+dest_files=["res://.godot/imported/gema_side.png-f64e39f0b8dea28bf6e30554561e87a3.bptc.ctex", "res://.godot/imported/gema_side.png-f64e39f0b8dea28bf6e30554561e87a3.astc.ctex"]
 
 [params]
 
-compress/mode=0
-compress/high_quality=false
+compress/mode=2
+compress/high_quality=true
 compress/high_quality_mode=0
 compress/lossy_quality=0.7
 compress/uastc_level=0

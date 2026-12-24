@@ -1,12 +1,14 @@
-# 設定：暱稱、頭貼、音量、伺服器位址。
+# 設定：暱稱、頭貼、音量、伺服器位址、流暢度顯示。
 extends "res://scripts/ui/screen.gd"
 
 const Sim := preload("res://scripts/sim.gd")
 
 signal saved(nickname: String, avatar: String, address: String)
 signal volume_changed(value: float)
+signal fps_toggled(on: bool)
 
 var avatar_code := "wa"
+var show_fps := false
 var name_field := LineEdit.new()
 var address_field := LineEdit.new()
 var volume := HSlider.new()
@@ -42,6 +44,15 @@ func _ready() -> void:
 			b.add_theme_stylebox_override(state, StyleBoxEmpty.new())
 		b.pressed.connect(func(): avatar_code = code)
 		_place(b, Rect2(76 + (k % 4) * 126, 378 + (k / 4) * 96, 122, 94))
+	var fps := button("", "tab", Rect2(704, 510, 500, 54), Kit.CYAN, "", 22)
+	var show_state := func():
+		fps.on = show_fps
+		fps.label = "流暢度顯示：" + ("開" if show_fps else "關")
+	fps.pressed.connect(func():
+		show_fps = not show_fps
+		show_state.call()
+		fps_toggled.emit(show_fps))
+	show_state.call()
 	_save = button("儲存", "solid", Rect2(470, 604, 340, 80), Kit.CYAN, "", 32)
 	_save.pressed.connect(_submit)
 
