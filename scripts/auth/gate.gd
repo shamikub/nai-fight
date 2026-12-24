@@ -5,8 +5,8 @@
 # 手機   -> {"key": 公鑰 PEM, "name": 暱稱, "sig": 簽章}
 # 伺服器 -> 通過就完成 auth；否則 "NO" + 原因
 #
-# 手機送出回覆後立刻 complete_auth，讓兩個封包一起到伺服器。若等伺服器回覆才完成，
-# 掉包時手機的其他封包可能比「完成」先到，被伺服器丟掉並印錯誤。
+# 手機連上的當下，伺服器可能還沒收到手機的「完成」。unreliable 封包走另一個 ENet channel，
+# 掉包時會超車，被伺服器丟掉並印錯誤；所以要等伺服器的 admitted 通知才能送。
 extends Node
 
 const Identity := preload("res://scripts/auth/identity.gd")
@@ -19,6 +19,7 @@ const MAX_REPLY_BYTES := 4096
 signal players_announced(names: Array)
 
 var players := {}            # 伺服器：peer id -> {"id", "name"}（已通過驗證）
+var admitted := false        # 手機端：伺服器已放行，可以送 unreliable 封包
 var store := Store.new()
 var _challenges := {}        # 伺服器：peer id -> 這次發出的挑戰
 var _mp: SceneMultiplayer
@@ -40,6 +41,7 @@ func attach_server(mp: MultiplayerAPI) -> bool:
 	_mp.peer_authenticating.connect(_challenge)
 	_mp.peer_authentication_failed.connect(func(id): _challenges.erase(id))
 	_mp.peer_disconnected.connect(func(id): players.erase(id))
+	_mp.peer_connected.connect(func(id): _admit.rpc_id(id))  # 此時雙方都完成了
 	return true
 
 func _challenge(id: int) -> void:
@@ -103,8 +105,13 @@ func _receive_names(names: Array) -> void:
 
 # ---- 手機端 ----
 
+@rpc("authority", "call_remote", "reliable")
+func _admit() -> void:
+	admitted = true
+
 func attach_client(mp: MultiplayerAPI, identity: RefCounted, on_rejected: Callable) -> void:
 	_mp = mp
+	admitted = false
 	_identity = identity
 	_on_rejected = on_rejected
 	_mp.auth_timeout = TIMEOUT

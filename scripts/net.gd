@@ -159,8 +159,8 @@ func _process(_delta: float) -> void:
 		return
 	var peer := multiplayer.multiplayer_peer
 	var now := Time.get_ticks_msec()
-	# 身分驗證完成後 peers 裡才有伺服器
-	if peer is ENetMultiplayerPeer and 1 in multiplayer.get_peers() \
+	# 身分驗證期間不能送，見 auth/gate.gd
+	if peer is ENetMultiplayerPeer and gate.admitted and peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED \
 			and now - _last_ping >= PING_EVERY_MS:
 		_last_ping = now
 		ping.rpc_id(1, now)
