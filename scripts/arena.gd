@@ -11,6 +11,8 @@ const COLORS := Kit.COLORS
 const STAGE_FILES := ["bg_hangar", "bg_reactor", "bg_rooftop"]
 const CYAN := Color(0.25, 0.9, 1.0)
 
+signal struck(target: int, kind: String)  # 震動用。kind：hit、heavy、block、broken、ko
+
 var snap: Dictionary = {}
 var side := 0
 var stage := 0
@@ -98,17 +100,20 @@ func show_state(new_snap: Dictionary) -> void:
 			if f.act == "block":
 				_fx.impact(at + Vector2(f.face * 55, 0), CYAN, false)
 				sfx.play("block")
+				struck.emit(i, "block")
 				_shake = maxf(_shake, 3.0)
 			else:
 				var heavy := lost >= 10
 				_fx.impact(at + Vector2(f.face * 25, randf_range(-30, 30)), COLORS[foe], heavy)
 				_fx.add("text", at + Vector2(-20, -90), Color.WHITE, 30 + lost, 0.7, Vector2(randf_range(-40, 40), -260), lost)
 				sfx.play("heavy" if heavy else "hit")
+				struck.emit(i, "heavy" if heavy else "hit")
 				_shake = maxf(_shake, lost * 1.1)
 				_hurt_flash[i] = 0.16
 		if f.act == "broken" and p.act != "broken":  # 破防
 			_fx.impact(at + Vector2(f.face * 40, 0), Color.WHITE, true)
 			sfx.play("heavy")
+			struck.emit(i, "broken")
 			_shake = maxf(_shake, 14.0)
 		if f.shot_t == 0 and p.shot_t > 0 and f.hp == p.hp:  # 飛行道具消散（打中時另有打擊特效）
 			_fx.impact(Vector2(p.shot_x + p.shot_dir * 60, FLOOR - 100), COLORS[snap.chars[i]], false)
@@ -132,6 +137,7 @@ func show_state(new_snap: Dictionary) -> void:
 			sfx.play("go")
 	if snap.round == _prev.round and snap.pause > 0 and _prev.pause == 0 or snap.winner != -2 and _prev.winner == -2:
 		sfx.play("ko")
+		struck.emit(side, "ko")
 		_shake = 22.0
 	if snap.freeze == 0 and _prev.freeze > 0:
 		sfx.play("go")

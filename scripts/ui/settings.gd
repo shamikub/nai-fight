@@ -5,6 +5,7 @@ const Sim := preload("res://scripts/sim.gd")
 
 signal saved(nickname: String, avatar: String, address: String)
 signal volume_changed(value: float)
+signal open_controls
 
 var avatar_code := "wa"
 var name_field := LineEdit.new()
@@ -33,7 +34,7 @@ func _ready() -> void:
 	volume.max_value = 1.0
 	volume.step = 0.05
 	volume.value_changed.connect(func(v): volume_changed.emit(v))
-	_place(volume, Rect2(776, 452, 350, 48))
+	_place(volume, Rect2(776, 432, 350, 48))
 	for k in Sim.CHARS.size():
 		var code: String = Sim.CHARS[k]
 		var b := Button.new()
@@ -42,6 +43,7 @@ func _ready() -> void:
 			b.add_theme_stylebox_override(state, StyleBoxEmpty.new())
 		b.pressed.connect(func(): avatar_code = code)
 		_place(b, Rect2(76 + k * 126, 396, 122, 140))
+	button("按鍵與震動", "ghost", Rect2(704, 506, 500, 54), Kit.CYAN, "gear", 24).pressed.connect(func(): open_controls.emit())
 	_save = button("儲存", "solid", Rect2(470, 604, 340, 80), Kit.CYAN, "", 32)
 	_save.pressed.connect(_submit)
 
@@ -81,9 +83,9 @@ func _draw_panel() -> void:
 	Kit.heading(c, "頭貼", Vector2(76, 362))
 	Kit.heading(c, "伺服器位址", Vector2(704, 204))
 	Kit.text(c, "和朋友填同一個位址，才會在同一個大廳。", Vector2(704, 334), 18, Kit.DIM)
-	Kit.heading(c, "音量", Vector2(704, 420))
-	Kit.icon(c, "sound", Vector2(728, 476), 20, Kit.CYAN)
-	Kit.text(c, "%d%%" % roundi(volume.value * 100), Vector2(1130, 486), 26, Kit.TEXT, 74, HORIZONTAL_ALIGNMENT_RIGHT, 900, true)
+	Kit.heading(c, "音量", Vector2(704, 400))
+	Kit.icon(c, "sound", Vector2(728, 456), 20, Kit.CYAN)
+	Kit.text(c, "%d%%" % roundi(volume.value * 100), Vector2(1130, 466), 26, Kit.TEXT, 74, HORIZONTAL_ALIGNMENT_RIGHT, 900, true)
 	for k in Sim.CHARS.size():
 		var code: String = Sim.CHARS[k]
 		var on := code == avatar_code
