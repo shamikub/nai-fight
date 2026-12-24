@@ -50,8 +50,8 @@ func _ready() -> void:
 		b.focus_mode = FOCUS_NONE
 		for state in ["normal", "hover", "pressed", "hover_pressed"]:
 			b.add_theme_stylebox_override(state, StyleBoxEmpty.new())
-		b.position = Vector2(892 + k * 88, 4)
-		b.size = Vector2(86, 96)
+		b.position = Vector2(398 + k * 106, 4)
+		b.size = Vector2(104, 104)
 		b.pressed.connect(func(): show_character(code))
 		add_child(b)
 	for k in 2:
@@ -125,7 +125,7 @@ func play(index: int) -> void:
 # ---- 演出：和真人一樣按鍵，由對戰規則決定打不打得中 ----
 
 func _restart() -> void:
-	if arena == null or route.is_empty():
+	if arena == null or route.is_empty() or not is_visible_in_tree():  # 看不到就不讀角色圖
 		return
 	var foe := "dan" if chosen != "dan" else "wa"
 	_sim = Sim.new([chosen, foe])
@@ -134,11 +134,18 @@ func _restart() -> void:
 	if first.stance == "air":
 		gap = 150
 	elif route.size() == 1:
-		gap = {"shot": 420, "sk1": 210}.get(route[0], 140)
-		gap = mini(gap, maxi(first.hitbox[0] + first.hitbox[2] + 20, 130)) if route[0] != "shot" and not first.get("dash", 0) else gap
+		# 遠距招和位移招拉開一點才看得出效果
+		if route[0] == "shot" or first.at_foe or first.drop or first.behind:
+			gap = 300
+		elif first.dash != 0:
+			gap = 210
+		else:
+			gap = clampi(first.hitbox[0] + first.hitbox[2] - 10, 130, 170)
 	_sim.fighters[0].x = (640 - gap / 2) * Sim.SUB
 	_sim.fighters[1].x = (640 + gap / 2) * Sim.SUB
 	_sim.fighters[0].meter = Sim.METER_STOCK
+	if route.size() == 1 and first.grab:
+		_sim.fighters[1].x = (640 - gap / 2 + 120) * Sim.SUB
 	arena.reset()
 	arena.stage = 1
 	_step = 0
@@ -259,7 +266,7 @@ func _draw_frame(c: Control) -> void:
 	for k in Sim.CHARS.size():
 		var code: String = Sim.CHARS[k]
 		var on := code == chosen
-		var at := Vector2(935 + k * 88, 44)
+		var at := Vector2(450 + k * 106, 44)
 		Kit.avatar(c, code, at, 32 if on else 27, Kit.COLORS[code] if on else Color(0.32, 0.42, 0.58))
 		Kit.text(c, Kit.NAMES[code], at + Vector2(-44, 51), 15, Kit.COLORS[code] if on else Kit.DIM, 88, HORIZONTAL_ALIGNMENT_CENTER, 700)
 	Kit.panel(c, Rect2(36, 120, 832, 568), accent)

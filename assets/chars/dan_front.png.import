@@ -3,20 +3,22 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://ll0gg110a8f6"
-path="res://.godot/imported/dan_front.png-4e45e00309cd7b8a8606b5c0657c1e5f.ctex"
+path.bptc="res://.godot/imported/dan_front.png-4e45e00309cd7b8a8606b5c0657c1e5f.bptc.ctex"
+path.astc="res://.godot/imported/dan_front.png-4e45e00309cd7b8a8606b5c0657c1e5f.astc.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
+"vram_texture": true
 }
 
 [deps]
 
 source_file="res://assets/chars/dan_front.png"
-dest_files=["res://.godot/imported/dan_front.png-4e45e00309cd7b8a8606b5c0657c1e5f.ctex"]
+dest_files=["res://.godot/imported/dan_front.png-4e45e00309cd7b8a8606b5c0657c1e5f.bptc.ctex", "res://.godot/imported/dan_front.png-4e45e00309cd7b8a8606b5c0657c1e5f.astc.ctex"]
 
 [params]
 
-compress/mode=0
-compress/high_quality=false
+compress/mode=2
+compress/high_quality=true
 compress/high_quality_mode=0
 compress/lossy_quality=0.7
 compress/uastc_level=0

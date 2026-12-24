@@ -12,15 +12,22 @@ const INK := Color(0.015, 0.035, 0.08)
 const TEXT := Color(0.92, 0.97, 1.0)
 const DIM := Color(0.6, 0.73, 0.86)
 
-const NAMES := {"xiao": "小奶蛙", "wa": "奶蛙", "dan": "奶蛋", "shu": "奶鼠"}
+const NAMES := {"xiao": "小奶蛙", "wa": "奶蛙", "dan": "奶蛋", "shu": "奶鼠",
+	"ba": "奶霸", "shi": "奶屎", "gema": "奶格瑪", "dou": "奶豆"}
 const COLORS := {"xiao": Color(1.0, 0.6, 0.16), "wa": Color(0.24, 1.0, 0.58),
-	"dan": Color(1.0, 0.86, 0.25), "shu": Color(1.0, 0.36, 0.76)}
-const TYPES := {"xiao": "均衡型", "wa": "長距離型", "dan": "重擊型", "shu": "速攻型"}
+	"dan": Color(1.0, 0.86, 0.25), "shu": Color(1.0, 0.36, 0.76), "ba": Color(0.7, 0.45, 1.0),
+	"shi": Color(0.93, 0.6, 0.24), "gema": Color(0.32, 0.66, 1.0), "dou": Color(0.72, 0.95, 0.2)}
+const TYPES := {"xiao": "均衡型", "wa": "長距離型", "dan": "重擊型", "shu": "速攻型",
+	"ba": "投技型", "shi": "陷阱型", "gema": "技巧型", "dou": "彈跳型"}
 const INTRO := {
 	"xiao": "個子最小，拳腳平均、連招好上手。\n跳進來的對手用技2頂回去。",
 	"wa": "手腳最長，站遠一點也戳得到人。\n技1的舌頭會把對手拉到面前。",
 	"dan": "出手慢，但單下傷害全場最高。\n抓到對手收招的空檔就重擊。",
 	"shu": "跑得最快、出手也最快。\n貼身之後靠長連招累積傷害。",
+	"ba": "打飛撞牆、投技擋不住。\n技2架好，對手打過來就反擊。",
+	"shi": "黏拳讓人變慢，遠程留陷阱。\n技2鑽到對手背後。",
+	"gema": "光束瞬間到、掌打削耐久。\n找空檔蓄氣，必殺定住對手。",
+	"dou": "彈來彈去、一次丟三顆。\n按住拳可以連刺。",
 }
 # 招式按鍵：[按鍵名稱, 顏色]
 const KEY_INFO := {"P": ["拳", CYAN], "K": ["腳", CYAN], "S": ["遠程", GREEN], "SK1": ["技1", GOLD], "SK2": ["技2", GOLD], "ULT": ["必殺", PINK]}
@@ -169,13 +176,39 @@ static func image(path: String) -> Texture2D:
 static func portrait(code: String) -> Texture2D:
 	return image("res://assets/chars/%s_front.png" % code)
 
-# 頭部裁切範圍（正方形）
+# 只留這些角色的正面圖（進對戰時用），回選單再讀
+static func keep_portraits(codes: Array) -> void:
+	for path: String in _images.keys():
+		if path.ends_with("_front.png") and not path.get_file().trim_suffix("_front.png") in codes:
+			_images.erase(path)
+
+const HEADS := {
+	"xiao": Rect2(259.92, 434.11, 248.16, 248.16),
+	"wa": Rect2(283.42, 353.93, 201.16, 201.16),
+	"dan": Rect2(258.01, 403.94, 250.98, 250.98),
+	"shu": Rect2(253.34, 380.32, 261.32, 261.32),
+	"ba": Rect2(254.13, 325.72, 254.74, 254.74),
+	"shi": Rect2(256.25, 414.49, 258.50, 258.50),
+	"gema": Rect2(239.21, 366.69, 288.58, 288.58),
+	"dou": Rect2(262.74, 437.45, 242.52, 242.52),
+}
+
+# 頭部裁切範圍（正方形）。先算好，手機上就不用把壓縮貼圖讀回來；表裡沒有的才現算。
+# 換了正面圖要跟著改，tests/test_images.gd 會檢查並印出正確的值。
 static func head(code: String) -> Rect2:
+	if HEADS.has(code):
+		return HEADS[code]
 	if not _heads.has(code):
-		var used := Rect2(portrait(code).get_image().get_used_rect())
-		var side := used.size.x * 0.94
-		_heads[code] = Rect2(used.position.x + (used.size.x - side) / 2.0, used.position.y - side * 0.06, side, side)
+		var img := portrait(code).get_image()
+		if img.is_compressed():
+			img.decompress()
+		_heads[code] = head_of(img)
 	return _heads[code]
+
+static func head_of(img: Image) -> Rect2:
+	var used := Rect2(img.get_used_rect())
+	var side := used.size.x * 0.94
+	return Rect2(used.position.x + (used.size.x - side) / 2.0, used.position.y - side * 0.06, side, side)
 
 # 六角頭像
 static func avatar(c: CanvasItem, code: String, at: Vector2, r: float, accent: Color, flip := false) -> void:
@@ -196,14 +229,15 @@ static func avatar(c: CanvasItem, code: String, at: Vector2, r: float, accent: C
 	outline(c, hexagon(at, r + 6, PI / 6), Color(accent, 0.35), 1.5)
 
 # 雙人換角的選角格：四個頭像，選到的兩隻標上「先發」「接替」
-static func team_cell(c: CanvasItem, code: String, at: Vector2, lead: String, partner: String) -> void:
+static func team_cell(c: CanvasItem, code: String, at: Vector2, lead: String, partner: String, small := false) -> void:
 	var on := code == lead or code == partner
-	avatar(c, code, at, 36 if on else 30, COLORS[code] if on else Color(0.32, 0.42, 0.58))
+	var r := (28.0 if on else 24.0) if small else (36.0 if on else 30.0)
+	avatar(c, code, at, r, COLORS[code] if on else Color(0.32, 0.42, 0.58))
 	if on:
 		var tag := "先發" if code == lead else "接替"
 		var w := text_width(tag, 15, 700) + 24
-		draw_tag(c, tag, at + Vector2(-w / 2, 18), GOLD if code == lead else CYAN)
-	text(c, NAMES[code], Vector2(at.x - 43, at.y + 64), 17, COLORS[code] if on else DIM, 86, HORIZONTAL_ALIGNMENT_CENTER, 900 if on else 500)
+		draw_tag(c, tag, at + Vector2(-w / 2, 8 if small else 18), GOLD if code == lead else CYAN, 13 if small else 15)
+	text(c, NAMES[code], Vector2(at.x - 43, at.y + (46 if small else 64)), 15 if small else 17, COLORS[code] if on else DIM, 86, HORIZONTAL_ALIGNMENT_CENTER, 900 if on else 500)
 
 # 壓在圖上的小牌（底色不透明）
 static func draw_tag(c: CanvasItem, s: String, at: Vector2, accent: Color, size := 15) -> void:

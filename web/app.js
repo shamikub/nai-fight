@@ -7,8 +7,8 @@ const TICKS = 60, ROUND_TICKS = 5940, DUO_TICKS = 9000, SWAP_CD = 300, SWAP_TICK
 
 // 配色和 scripts/ui/kit.gd 一致
 const FLOOR = 600, CYAN = [69, 230, 255], WHITE = [255, 255, 255], GOLD = [255, 204, 82], PINK = [255, 77, 148], HOT = [255, 92, 51];
-const CHAR_NAMES = { xiao: "小奶蛙", wa: "奶蛙", dan: "奶蛋", shu: "奶鼠" };
-const COLORS = { xiao: [255, 153, 41], wa: [61, 255, 148], dan: [255, 219, 64], shu: [255, 92, 194] };
+const CHAR_NAMES = { xiao: "小奶蛙", wa: "奶蛙", dan: "奶蛋", shu: "奶鼠", ba: "奶霸", shi: "奶屎", gema: "奶格瑪", dou: "奶豆" };
+const COLORS = { xiao: [255, 153, 41], wa: [61, 255, 148], dan: [255, 219, 64], shu: [255, 92, 194], ba: [178, 115, 255], shi: [237, 153, 61], gema: [82, 168, 255], dou: [184, 242, 51] };
 const STAGES = ["bg_hangar", "bg_reactor", "bg_rooftop"];
 const FONT = '"Game", "Noto Sans CJK TC", "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif';
 const TAU = Math.PI * 2;
@@ -498,7 +498,27 @@ function drawShot(snap, i, col) {
   const f = snap.f[i];
   const mv = f.shot_t > 0 ? moveOf(f.shot_by, f.shot) : null;  // 換人後照原角色的招式飛
   if (!mv) return;
-  const box = mv.hitbox, d = f.shot_dir, x = f.shot_x + d * (box[0] + box[2] / 2), y = FLOOR + box[1] + box[3] / 2;
+  const landed = f.shot_phase === 1 && mv.arc;
+  const box = landed ? mv.burst : mv.hitbox, d = f.shot_dir;
+  const x = f.shot_x + d * (box[0] + box[2] / 2), y = FLOOR + (f.shot_y || 0) + box[1] + box[3] / 2;
+  if (landed && mv.trap > 30) {  // 陷阱：一灘貼在地上
+    c.save();
+    c.translate(x, FLOOR);
+    c.scale(1, 0.25);
+    circle(0, 0, box[2] / 2, rgb(col, 0.7));
+    arc(0, 0, box[2] / 3, 0, TAU, rgb(WHITE, 0.5), 4);
+    c.restore();
+    return;
+  }
+  if (mv.fan) {  // 扇形三顆
+    for (let k = 0; k < 3; k++) {
+      if (f.shot_mask & (1 << k)) continue;
+      const at = y + (k - 1) * mv.fan * (mv.life - f.shot_t);
+      glow(x, at, box[3], box[3], col, 0.8);
+      circle(x, at, box[3] * 0.4, rgb(col, 0.9));
+    }
+    return;
+  }
   const rx = box[2] / 2, ry = box[3] / 2;
   glow(x, y, rx * 2.4, ry * 2.4, col, 0.8);
   for (let k = 0; k < 3; k++) circle(x - d * rx * (k + 1) * 0.7, y, ry * (0.8 - k * 0.2), rgb(col, 0.3 - k * 0.08));
@@ -519,10 +539,18 @@ function drawMove(snap, i) {
     const shield = [255, 64, 51].map((v, k) => Math.round(lerp(v, CYAN[k], t)));
     poly(hexagon(fx + d * 62, fy - 100, 46, 82), rgb(shield, 0.16), rgb(shield, 0.9), 5);
   }
-  const mv = f.move === "" || f.move === "shot" ? null : moveOf(snap.chars[i], f.move);
-  if (!mv) return;
+  const mv = f.move === "" || f.move === "shot" && !(moveOf(snap.chars[i], "shot") || {}).ranged ? null : moveOf(snap.chars[i], f.move);
+  if (!mv || !mv.damage || mv.counter) return;
   const ph = phase(f, mv), box = mv.hitbox, special = ["sk1", "sk2", "ult"].includes(f.move);
   const y = fy + box[1] + box[3] / 2, near = [fx + d * box[0], y], far = [fx + d * (box[0] + box[2]), y];
+  if (mv.ranged || mv.sweep || mv.at_foe) {  // 打擊範圍不在身邊的招：直接畫判定框的位置
+    if (ph[0] !== 1) return;
+    let left = d > 0 ? fx + box[0] : fx - box[0] - box[2];
+    if (mv.at_foe) left = f.aim / 100 + box[0];
+    if (mv.sweep) left += d * mv.sweep * (f.move_t - mv.startup);
+    glow(left + box[2] / 2, y, box[2] / 2, box[3] / 2, col, 0.9);
+    return;
+  }
   if (ph[0] === 0) {
     if (special) {
       const r = (f.move === "ult" ? 90 : 50) * (1.2 - ph[1]);

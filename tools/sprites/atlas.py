@@ -25,11 +25,12 @@ for f in glob.glob(os.path.join(a.frames, "mouth_*.json")):
         mouth |= json.load(h)
 for f in sorted(glob.glob(os.path.join(a.frames, "*.png"))):
     im = Image.open(f).convert("RGBA")
-    assert im.size == (768, 768), f
+    assert im.size in ((768, 768), (1152, 768)), f  # 放不下的長招式用寬畫布，腳底在正中間
     box = im.getchannel("A").point(lambda v: 255 * (v > 3)).getbbox()
-    assert box[0] > 0 and box[1] > 0 and box[2] < 768 and box[3] < 768, f"{f} 超出畫布"
+    assert box[0] > 0 and box[1] > 0 and box[2] < im.width and box[3] < 768, f"{f} 超出畫布"
     name = os.path.basename(f)[:-4]
-    crops[name] = (im.crop(box), box)
+    shift = im.width // 2 - FOOT[0]
+    crops[name] = (im.crop(box), (box[0] - shift, box[1], box[2] - shift, box[3]))
     same[name] = seen.setdefault(im.tobytes(), name)  # 一樣的圖只放一次
 
 

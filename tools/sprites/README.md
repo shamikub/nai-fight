@@ -16,6 +16,17 @@
 - 四肢和身體不放大；動作靠肢體、重心和整隻的角度。
 - 腳底中心固定在 (384, 720)，同一隻角色每格比例相同。
 
+## 換成別人生的圖
+
+依 `spec.md`（SHAM-56 附件）的檔名交回的 zip，可以整批或只換幾張：
+
+    venv/bin/python tools/sprites/import_spec.py 收到的.zip wa xiao --sheet .
+
+- 會先檢查尺寸、透明背景、腳底和身高，不合格就不換。只有腳底或身高的提醒時，可以加 `--force`。
+- 沒交的動作沿用現有的圖。同一個動作只交一部分時，整個動作都用新圖，不和舊圖交錯。
+- `portrait.png` 會換掉選單用的 `<代號>_front.png`。`enter.png` 目前沒用到。
+- 換完要跑 `tests/test_sprites.gd`，並進遊戲看。
+
 ## 檔案
 
 | 檔案 | 內容 |
@@ -23,9 +34,13 @@
 | `rig.py` | 每隻角色的關節位置（`RIGS`）與變形。新角色先加在這裡 |
 | `poses.py` | 每個動作的姿勢。格名規則寫在檔頭 |
 | `render.py` | 算圖、燈光。奶蛙的手臂和身側相連，算圖前先切開補面 |
+| `import_spec.py` | 把依規格生的圖換進圖集 |
 | `atlas.py` | 裁邊、排成 `<代號>.webp`＋`<代號>.json`，並出總覽圖 |
 
 新角色的 `<代號>.webp.import` 從現有的複製 `[params]`（`compress/mode=2`、`compress/high_quality=true`），否則會以未壓縮格式佔用 4 倍記憶體。
+
+`<代號>_front.png` 和 `assets/result` 的拼圖也要用同樣的匯入設定。正面圖換過後，`scripts/ui/kit.gd` 的 `HEADS`（頭像裁切範圍）要跟著改。
+`tests/test_images.gd` 會檢查壓縮設定、和原圖的差距、`HEADS`，並印出正確的值；`IMAGE_DUMP=<資料夾>` 可以把解壓後的圖存出來目視比對。
 
 遊戲端讀圖集的是 `scripts/sprite_atlas.gd`，挑格子的是 `scripts/arena.gd` 的 `_frame()`。
 招式沒有自己的圖時，會退回站立圖加傾斜。檢查：`tests/test_sprites.gd`。

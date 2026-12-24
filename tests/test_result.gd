@@ -25,7 +25,7 @@ func _run() -> void:
 			var d: Dictionary = Data.SHEETS[key]
 			var tex: Texture2D = load("res://assets/result/%s.webp" % key)
 			var rows := ceili(float(d.n) / d.cols)
-			check(tex != null and tex.get_size() == Vector2(d.cell.x * d.cols, d.cell.y * rows), key + " 拼圖大小和格子對得上")
+			check(tex != null and tex.get_size() == (Vector2(d.cell.x * d.cols, d.cell.y * rows) / 4.0).ceil() * 4.0, key + " 拼圖大小和格子對得上（邊長是 4 的倍數）")
 			if kind == "lose":
 				var inside := true
 				for pair in d.eyes:

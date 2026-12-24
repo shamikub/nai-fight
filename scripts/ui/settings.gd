@@ -1,4 +1,4 @@
-# 設定：暱稱、頭貼、音量、伺服器位址。
+# 設定：暱稱、頭貼、音量、伺服器位址、流暢度顯示。
 extends "res://scripts/ui/screen.gd"
 
 const Sim := preload("res://scripts/sim.gd")
@@ -7,8 +7,10 @@ const PadSkin := preload("res://scripts/ui/pad_skin.gd")
 
 signal saved(nickname: String, avatar: String, address: String)
 signal volume_changed(value: float)
+signal fps_toggled(on: bool)
 
 var avatar_code := "wa"
+var show_fps := false
 var name_field := LineEdit.new()
 var address_field := LineEdit.new()
 var volume := HSlider.new()
@@ -45,7 +47,16 @@ func _ready() -> void:
 		for state in ["normal", "hover", "pressed", "hover_pressed"]:
 			b.add_theme_stylebox_override(state, StyleBoxEmpty.new())
 		b.pressed.connect(func(): avatar_code = code)
-		_place(b, Rect2(76 + k * 126, 396, 122, 140))
+		_place(b, Rect2(76 + (k % 4) * 126, 378 + (k / 4) * 96, 122, 94))
+	var fps := button("", "tab", Rect2(704, 510, 500, 54), Kit.CYAN, "", 22)
+	var show_state := func():
+		fps.on = show_fps
+		fps.label = "流暢度顯示：" + ("開" if show_fps else "關")
+	fps.pressed.connect(func():
+		show_fps = not show_fps
+		show_state.call()
+		fps_toggled.emit(show_fps))
+	show_state.call()
 	_save = button("儲存", "solid", Rect2(470, 604, 340, 80), Kit.CYAN, "", 32)
 	_save.pressed.connect(_submit)
 
@@ -99,8 +110,8 @@ func _draw_panel() -> void:
 		var code: String = Sim.CHARS[k]
 		var on := code == avatar_code
 		var col: Color = Kit.COLORS[code]
-		var at := Vector2(137 + k * 126, 452)
-		Kit.avatar(c, code, at, 50 if on else 44, col if on else Color(0.32, 0.42, 0.58))
-		Kit.text(c, Kit.NAMES[code], Vector2(at.x - 61, 534), 19, col if on else Kit.DIM, 122, HORIZONTAL_ALIGNMENT_CENTER, 700)
+		var at := Vector2(137 + (k % 4) * 126, 410 + (k / 4) * 96)
+		Kit.avatar(c, code, at, 31 if on else 27, col if on else Color(0.32, 0.42, 0.58))
+		Kit.text(c, Kit.NAMES[code], Vector2(at.x - 61, at.y + 55), 17, col if on else Kit.DIM, 122, HORIZONTAL_ALIGNMENT_CENTER, 700)
 	if _note != "":
 		Kit.text(c, _note, Vector2(830, 652), 21, Kit.GREEN if _good else Color(1.0, 0.62, 0.5), 410, HORIZONTAL_ALIGNMENT_LEFT, 700)

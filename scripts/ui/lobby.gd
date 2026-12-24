@@ -83,8 +83,8 @@ func _ready() -> void:
 		b.focus_mode = FOCUS_NONE
 		for state in ["normal", "hover", "pressed", "hover_pressed"]:
 			b.add_theme_stylebox_override(state, StyleBoxEmpty.new())
-		b.position = Vector2(50 + k * 87, 438)
-		b.size = Vector2(84, 116)
+		b.position = Vector2(50 + (k % 4) * 87, 430 + (k / 4) * 76)
+		b.size = Vector2(84, 76)
 		b.pressed.connect(func():
 			if mode == "duo":
 				team_picked.emit(code)
@@ -179,20 +179,20 @@ func _draw_frame() -> void:
 		Kit.text(c, "尚未開放" if locked else m[2], r.position + Vector2(122, 82), 18, Kit.DIM)
 		if locked:
 			Kit.icon(c, "lock", r.position + Vector2(334, 52), 17, Kit.DIM)
-	Kit.panel(c, Rect2(36, 384, 372, 190), Kit.COLORS[_char])
+	Kit.panel(c, Rect2(36, 380, 372, 208), Kit.COLORS[_char])
 	var duo := mode == "duo"
-	Kit.heading(c, "出戰兩隻" if duo else "出戰角色", Vector2(56, 424), Kit.COLORS[_char], 22)
+	Kit.heading(c, "出戰兩隻" if duo else "出戰角色", Vector2(56, 414), Kit.COLORS[_char], 22)
 	if duo:
-		Kit.text(c, "點「接替」可換成先發", Vector2(198, 422), 15, Kit.DIM, 192, HORIZONTAL_ALIGNMENT_RIGHT)
+		Kit.text(c, "點「接替」可換成先發", Vector2(198, 412), 15, Kit.DIM, 192, HORIZONTAL_ALIGNMENT_RIGHT)
 	for k in Sim.CHARS.size():
 		var code: String = Sim.CHARS[k]
 		if duo:
-			Kit.team_cell(c, code, Vector2(92 + k * 87, 488), _char, _partner)
+			Kit.team_cell(c, code, Vector2(92 + (k % 4) * 87, 458 + (k / 4) * 76), _char, _partner, true)
 			continue
 		var on := code == _char
-		var at := Vector2(92 + k * 87, 488)
-		Kit.avatar(c, code, at, 38 if on else 32, Kit.COLORS[code] if on else Color(0.32, 0.42, 0.58))
-		Kit.text(c, Kit.NAMES[code], Vector2(at.x - 43, 552), 17, Kit.COLORS[code] if on else Kit.DIM, 86, HORIZONTAL_ALIGNMENT_CENTER, 900 if on else 500)
+		var at := Vector2(92 + (k % 4) * 87, 458 + (k / 4) * 76)
+		Kit.avatar(c, code, at, 28 if on else 24, Kit.COLORS[code] if on else Color(0.32, 0.42, 0.58))
+		Kit.text(c, Kit.NAMES[code], Vector2(at.x - 43, at.y + 46), 15, Kit.COLORS[code] if on else Kit.DIM, 86, HORIZONTAL_ALIGNMENT_CENTER, 900 if on else 500)
 	Kit.panel(c, Rect2(440, 136, 804, 548), Kit.CYAN)
 	Kit.heading(c, "線上玩家", Vector2(466, 184), Kit.CYAN, 26)
 	Kit.chip(c, "%d 人" % _players, Vector2(620, 160), Kit.GREEN, 17)
