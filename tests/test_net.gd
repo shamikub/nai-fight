@@ -75,7 +75,7 @@ func simulate(net: Dictionary, seed_value: int, make: Callable, corrupt_at := -1
 			if c.frame < FRAMES:
 				if hold[i] <= 0:  # 像真人一樣，一組按鍵按住幾個 frame
 					hold[i] = rng.randi_range(3, 20)
-					held[i] = rng.randi_range(0, 127)
+					held[i] = rng.randi_range(0, 255)
 				if c.tick(held[i]):
 					hold[i] -= 1
 				if c.frame == corrupt_at and i == 0:
