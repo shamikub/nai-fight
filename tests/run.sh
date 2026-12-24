@@ -80,9 +80,21 @@ done
 # 雙人換角走完整流程：邀請、換人、倒一隻自動進場、兩隻都倒才結束
 timeout 200 "$G" --headless --path . -- --test-client "127.0.0.1:$PORT" --name 受邀 --accept --home >"$log/a" 2>&1 &
 a=$!
+if command -v python3 >/dev/null; then
+	SPECTATE_PORT=$((PORT + 3)) SPECTATE_BIND=127.0.0.1 SPECTATE_FEED=127.0.0.1:$((PORT + 2)) python3 web/spectate.py >"$log/web" 2>&1 &
+	web=$!
+	sleep 0.5
+	timeout 200 python3 tests/test_spectate.py watch $((PORT + 3)) duo >"$log/watch" 2>&1 &
+	watcher=$!
+fi
 timeout 200 "$G" --headless --path . -- --test-client "127.0.0.1:$PORT" --name 邀請 --invite 受邀 --mode duo >"$log/b" 2>&1
 wait $a
 echo "== 雙人換角"
+if command -v python3 >/dev/null; then
+	wait $watcher || { cat "$log/watch" "$log/web"; exit 1; }
+	cat "$log/watch"
+	kill $web
+fi
 grep -h -E '^test:' "$log/a" "$log/b"
 for f in a b; do
 	grep -q 'test: ended winner=0' "$log/$f"

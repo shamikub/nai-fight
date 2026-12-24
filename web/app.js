@@ -3,7 +3,7 @@
 "use strict";
 
 // 這幾個常數要和 scripts/sim.gd 一致（tests/test_spectate.py 會檢查）
-const TICKS = 60, ROUND_TICKS = 5940, MAX_HP = 180, METER_STOCK = 100, MAX_METER = 300, GUARD_MAX = 1000;
+const TICKS = 60, ROUND_TICKS = 5940, DUO_TICKS = 9000, SWAP_CD = 300, SWAP_TICKS = 30, MAX_HP = 180, METER_STOCK = 100, MAX_METER = 300, GUARD_MAX = 1000;
 
 // 配色和 scripts/ui/kit.gd 一致
 const FLOOR = 600, CYAN = [69, 230, 255], WHITE = [255, 255, 255], GOLD = [255, 204, 82], PINK = [255, 77, 148], HOT = [255, 92, 51];
@@ -98,8 +98,8 @@ function showList(list) {
       box.append(pic, el("span", "name", m.names[i] || "？"), who);
       return box;
     });
-    const mid = el("span", "mid", `回合 ${m.round}`);
-    mid.prepend(el("b", "", `${m.wins[0]} : ${m.wins[1]}`));
+    const mid = el("span", "mid", m.duo ? "雙人換角" : `回合 ${m.round}`);
+    mid.prepend(el("b", "", m.duo ? "VS" : `${m.wins[0]} : ${m.wins[1]}`));
     button.append(sides[0], mid, sides[1]);
     button.onclick = () => { location.hash = `m${m.id}`; };
     const li = el("li");
@@ -123,24 +123,23 @@ function resetView() {
 
 function cards(msg) {
   const s = msg.s;
-  // 雙人換角：場下那隻的名字和剩餘血量
-  const bench = [0, 1].map((i) => (s.teams && s.teams.length
-    ? `・替補 ${CHAR_NAMES[s.teams[i][1 - s.f[i].slot]]} ${Math.max(0, s.f[i].bench_hp)}` : ""));
-  const key = JSON.stringify([msg.names, s.chars, s.round, s.f[0].wins, s.f[1].wins, bench]);
+  const key = JSON.stringify([msg.names, s.chars, s.round, s.f[0].wins, s.f[1].wins]);
   if (key === view.cards) return;
   view.cards = key;
-  $("versus").textContent = `回合 ${s.round}　${s.f[0].wins} : ${s.f[1].wins}`;
+  const duo = s.teams.length > 0;
+  $("versus").textContent = duo ? "雙人換角" : `回合 ${s.round}　${s.f[0].wins} : ${s.f[1].wins}`;
   $("cards").replaceChildren(...[0, 1].map((i) => {
     const box = el("div", "", msg.names[i] || "？");
     box.style.borderColor = rgb(COLORS[s.chars[i]]);
-    box.append(el("span", "", `${CHAR_NAMES[s.chars[i]]}・勝 ${s.f[i].wins}${bench[i]}`));
+    const who = duo ? s.teams[i].map((code) => CHAR_NAMES[code]).join("＋") : `${CHAR_NAMES[s.chars[i]]}・勝 ${s.f[i].wins}`;
+    box.append(el("span", "", who));
     return box;
   }));
 }
 
 function showState(msg) {
   const s = msg.s;
-  if (!s.chars.every((code) => own(COLORS, code))) return;
+  if (!s.teams || ![...s.chars, ...s.teams.flat()].every((code) => own(COLORS, code))) return;
   const now = performance.now();
   view.gap = clamp(now - view.at, 16, 100);
   view.at = now;
@@ -157,7 +156,7 @@ function showState(msg) {
   for (let i = 0; i < 2; i++) events(i, s.f[i], view.prev.f[i]);
   const p = view.prev;
   if ((s.round === p.round && s.pause > 0 && p.pause === 0) || (s.winner !== -2 && p.winner === -2)) {
-    const ko = Math.min(s.f[0].hp, s.f[1].hp) <= 0;
+    const ko = Math.min(...s.f.map((f) => f.hp + f.bench_hp)) <= 0;  // 雙人換角：全隊都倒才算
     // 離線判勝時兩邊都還有血
     banner(ko ? "K.O." : s.time <= 0 ? "TIME UP" : "勝負已分", 2.2, "pink");
     view.shake = 22;
@@ -178,6 +177,13 @@ function banner(text, time, palette = "gold") {
 
 function events(i, f, p) {
   const s = view.snap, at = [f.x, FLOOR + f.y - 110], foe = s.chars[1 - i];
+  if (f.slot !== p.slot) {  // 換人上場：血量和招式是另一隻的，不和上一格比
+    view.shown[i] = view.ghost[i] = f.hp / MAX_HP;
+    view.comboDamage[1 - i] = 0;
+    add("ring", f.x, FLOOR - 110, COLORS[s.chars[i]], 220, 0.45);
+    return;
+  }
+  if (f.down > 0 && p.down === 0) banner("K.O.", 0.8, "pink");
   if (f.hp < p.hp) {
     const lost = p.hp - f.hp;
     if (f.act === "block") {
@@ -384,6 +390,11 @@ function pose(snap, i) {
     let k = clamp(f.t / 12, 0, 1);
     if (snap.winner !== -2) { k = clamp(view.endT * 4, 0, 1); o.y = -f.y * k; }
     o.rot = -d * 1.5 * k; o.y += -30 * k; o.pivot = 60 * k;
+  } else if (f.act === "swap" || f.act === "enter") {  // 從上方落下，落地壓扁一下
+    const k = clamp(f.t / (SWAP_TICKS * 0.6), 0, 1), squash = clamp(1 - Math.abs(f.t - SWAP_TICKS * 0.6) / 6, 0, 1);
+    o.y = -300 * (1 - k * k);
+    o.sx = k < 1 ? 0.92 : 1 + 0.14 * squash;
+    o.sy = k < 1 ? 1.12 : 1 - 0.14 * squash;
   } else if (f.act === "win") {
     o.y = -Math.abs(Math.sin(clock * 7)) * 40; o.rot = 0.1 * Math.sin(clock * 7);
   }
@@ -430,8 +441,9 @@ function drawFighter(snap, i) {
     c.drawImage(tex, -256, -480 + o.pivot, 512, 512);
     c.restore();
   };
+  const blink = f.act === "enter" ? 0.55 + 0.45 * (Math.floor(view.clock * 14) % 2) : 1;  // 自動進場中打不到
   if (["sk1", "ult", "sk2"].includes(f.move)) for (const k of [2, 1]) draw(-d * 30 * k, 0.22 / k);
-  draw(0, 1, view.hurt[i] > 0 ? "brightness(1.6) sepia(.4) hue-rotate(-30deg) saturate(2)" : f.meter >= MAX_METER ? "brightness(1.12)" : "");
+  draw(0, blink, view.hurt[i] > 0 ? "brightness(1.6) sepia(.4) hue-rotate(-30deg) saturate(2)" : f.meter >= MAX_METER ? "brightness(1.12)" : "");
 }
 
 // ---- 招式光效：位置取自判定框 ----
@@ -484,7 +496,7 @@ function bolt(from, to, col, width, jitter, a = 1) {
 
 function drawShot(snap, i, col) {
   const f = snap.f[i];
-  const mv = f.shot_t > 0 ? moveOf(snap.chars[i], f.shot) : null;
+  const mv = f.shot_t > 0 ? moveOf(f.shot_by, f.shot) : null;  // 換人後照原角色的招式飛
   if (!mv) return;
   const box = mv.hitbox, d = f.shot_dir, x = f.shot_x + d * (box[0] + box[2] / 2), y = FLOOR + box[1] + box[3] / 2;
   const rx = box[2] / 2, ry = box[3] / 2;
@@ -719,6 +731,7 @@ function drawSide(snap, i) {
   avatar(code, left ? 64 : 1216, 66, 52, danger ? HOT : col, !left);
   c.restore();
   drawMeter(f, left);
+  if (snap.teams.length) drawBench(snap, i, f, left);
   if (view.comboT[i] > 0) {
     const age = 1.5 - view.comboT[i], pop = 1 + 0.7 * Math.pow(Math.max(0, 1 - age * 8), 2), a = Math.min(1, view.comboT[i] * 3);
     c.save();
@@ -732,6 +745,24 @@ function drawSide(snap, i) {
     text(`傷害 ${view.comboDamage[i]}`, 0, 50, 23, rgb([255, 217, 179], a), { align: left ? "left" : "right", weight: 700, outline: 7 });
     c.restore();
   }
+}
+
+// 雙人換角：場下隊友的頭像、剩下的血和換人冷卻
+function drawBench(snap, i, f, left) {
+  const code = snap.teams[i][1 - f.slot], gone = f.bench_hp <= 0, col = gone ? [102, 115, 140] : COLORS[code];
+  const x = left ? 62 : 1218, y = 164, bx = left ? 108 : 1022;
+  avatar(code, x, y, 27, col, !left);
+  if (gone) {
+    poly(hex(x, y, 27, Math.PI / 6), "rgba(0,0,5,.62)");
+    for (const s of [-1, 1]) line(x - 13, y - 13 * s, x + 13, y + 13 * s, rgb(HOT), 4);
+  } else if (f.swap_cd > 0) {
+    arc(x, y, 37, -Math.PI / 2, -Math.PI / 2 + TAU * (1 - f.swap_cd / SWAP_CD), rgb(WHITE), 3);
+  }
+  poly(slanted(bx - 3, 163, 156, 16, 6), "rgba(0,3,10,.85)");
+  const size = (150 * clamp(f.bench_hp, 0, MAX_HP)) / MAX_HP;
+  if (size > 0) poly(slanted(left ? bx : bx + 150 - size, 166, size, 10, 6), "#1ad980");
+  text(CHAR_NAMES[code] + (gone ? "　倒下" : ""), left ? bx : bx + 150, 158, 16, rgb(mixColor(col, WHITE, 0.55)),
+    { align: left ? "left" : "right", weight: 700, outline: 5, width: 150 });
 }
 
 // 怒氣：三格能量電池
@@ -760,7 +791,7 @@ function drawClock(snap) {
   glow(x, y, 90, 80, col, 0.28);
   gradient(hex(x, y, 58), "#bfd6f2", "#334766");
   gradient(hex(x, y, 53), "#12213d", "#03050f");
-  arc(x, y, 41, -Math.PI / 2, -Math.PI / 2 + (TAU * snap.time) / ROUND_TICKS, rgb(col), 4);
+  arc(x, y, 41, -Math.PI / 2, -Math.PI / 2 + (TAU * snap.time) / (snap.teams.length ? DUO_TICKS : ROUND_TICKS), rgb(col), 4);
   const pop = 1 + (hurry ? 0.16 * (1 - ((snap.time / TICKS) % 1)) : 0);
   text(String(seconds), x, y + 17, Math.round(44 * pop), hurry ? "#ffbf99" : "#fff", { align: "center", italic: true, outline: 8 });
 }

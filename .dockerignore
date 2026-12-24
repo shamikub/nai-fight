@@ -5,3 +5,8 @@
 !data
 !server
 !assets/app/splash.png
+# 網頁觀戰映像（web/Dockerfile）
+!web
+!assets/chars
+!assets/stages
+!assets/fonts
