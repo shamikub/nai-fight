@@ -9,9 +9,21 @@ Android 1v1 線上格鬥（Godot 4.8）。使用 rollback netcode：手機立即
 
     docker compose up -d --build
 
-雲端主機的防火牆要開 **UDP 7777**。
+雲端主機的防火牆要開 **UDP 7777**（對戰）和 **TCP 7778**（網頁觀戰）。
 玩家 ID 和暱稱存在 volume `players`（`docker compose down -v` 會一併刪掉）。
 不用 Docker 時，用環境變數 `NAIJIA_DATA` 指定存檔位置。
+
+## 網頁觀戰
+
+瀏覽器開 `http://<主機>:7778`，看到進行中的對戰（暱稱、角色、回合、勝場），點一場即時觀看，打完回清單。
+不用安裝 App，也不用 HTTPS 或網域。
+
+- 唯讀：遊戲伺服器只用 UDP 把快照單向送給 `web/spectate.py`，不從那邊收任何東西。
+- 同時最多 50 個觀看連線、同一 IP 8 個（`SPECTATE_MAX`、`SPECTATE_PER_IP`）。
+- **任何連得到 7778 的人都能看到所有對戰和暱稱**；只想給特定人看，用防火牆限制來源 IP。
+- 不想開放就拿掉 `docker-compose.yml` 的 `web` 服務，並把 `NAIJIA_SPECTATE` 設成 `off`。
+- 不用 Docker 時，在同一台主機另外執行 `python3 web/spectate.py`（只需要 Python 3，不用安裝套件）。
+- 只有畫面，沒有音效。畫法在 `web/app.js`，改 `scripts/arena.gd`、`scripts/ui/hud.gd` 的外觀時要一起改。
 
 ## 手機
 
@@ -36,7 +48,7 @@ naiwahub.com 未標示授權，公開散布 APK 有侵權風險。特效與音�
     GODOT=/path/to/godot tests/run.sh
     GODOT=/path/to/godot tests/test_identity.sh
 
-`run.sh` 包含模擬延遲、抖動、掉包的測試，以及實際走 UDP 打兩場（爛網路那場需要 `python3`）。
+`tests/bench_spectate.py` 量測觀戰對對戰延遲的影響。`run.sh` 包含網頁觀戰、模擬延遲、抖動、掉包的測試，以及實際走 UDP 打兩場（爛網路那場需要 `python3`）。
 
 ## 打包 APK
 

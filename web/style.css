@@ -1,0 +1,42 @@
+/* 配色、字型和切角面板照 App 的 scripts/ui/kit.gd */
+@font-face { font-family: "Game"; src: url(/assets/font.ttf) format("truetype"); font-weight: 100 900; font-display: swap; }
+:root { --bg: #040914; --panel: linear-gradient(rgba(23, 45, 73, .94), rgba(4, 9, 20, .95)); --cyan: #45e6ff; --title: #ebf7ff; --text: #ebf7ff; --dim: #99badb; --gold: #ffcc52; --cut: polygon(14px 0, 100% 0, 100% calc(100% - 14px), calc(100% - 14px) 100%, 0 100%, 0 14px); }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; min-height: 100vh; color: var(--text); font-family: "Game", "Noto Sans CJK TC", "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
+  background: linear-gradient(rgba(3, 5, 18, .82), rgba(3, 5, 18, .35) 40%, rgba(3, 5, 18, .9)), url(/assets/bg_rooftop.jpg) center / cover fixed, var(--bg); }
+header, main { max-width: 1100px; margin: 0 auto; padding: 0 16px; }
+header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding-top: 12px; }
+h1 { margin: 0 0 12px; font-size: 30px; font-weight: 900; font-style: italic; color: var(--title); text-shadow: 0 3px 0 #05102a, 0 0 16px rgba(69, 230, 255, .55); }
+h1 small { font-size: 18px; color: var(--gold); }
+#status { font-size: 14px; color: var(--dim); text-align: right; }
+#matches { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr)); }
+button { font: inherit; font-weight: 700; color: var(--text); background: var(--panel); border: 2px solid rgba(69, 230, 255, .4); clip-path: var(--cut); cursor: pointer; }
+button:hover, button:focus-visible { border-color: var(--cyan); background: linear-gradient(#17406a, #07152c); outline: none; box-shadow: inset 0 0 18px rgba(69, 230, 255, .45); }
+.match { width: 100%; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 8px; padding: 10px; }
+.side { min-width: 0; display: flex; flex-direction: column; align-items: center; }
+/* 角色圖四周大多是空白（768 見方、腳底在 720），放大後裁掉 */
+.pic { width: 112px; height: 112px; overflow: hidden; }
+.pic img { display: block; width: 236px; margin: -112px 0 0 -62px; }
+.name { max-width: 100%; overflow-wrap: anywhere; font-size: 19px; font-weight: 900; }
+.char { font-size: 14px; }
+.mid { text-align: center; color: var(--dim); font-size: 14px; }
+.mid b { display: block; font-size: 26px; color: var(--cyan); }
+#empty { text-align: center; padding: 48px 0; color: var(--dim); }
+.bar { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
+.bar button { padding: 8px 14px; flex: none; }
+#versus { color: var(--dim); }
+canvas { display: block; width: min(100%, (100vh - 190px) * 16 / 9); margin: 0 auto; aspect-ratio: 16 / 9; background: #000; border: 2px solid rgba(69, 230, 255, .4); }
+#cards { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 8px 0 16px; }
+#cards div { padding: 8px 10px; background: var(--panel); border: 2px solid; clip-path: var(--cut); min-width: 0; overflow-wrap: anywhere; }
+#cards div:last-child { text-align: right; }
+#cards span { display: block; font-size: 14px; color: var(--dim); }
+/* 手機橫拿：畫面優先 */
+@media (orientation: landscape) and (max-height: 500px) {
+  header { display: none; }
+  main#watch { padding-top: 4px; }
+  .bar { margin-bottom: 4px; }
+  .bar button { padding: 2px 10px; }
+  canvas { width: min(100%, (100vh - 46px) * 16 / 9); }
+  #cards { display: none; }
+}

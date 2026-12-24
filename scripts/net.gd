@@ -5,12 +5,14 @@ extends Node
 const Sim := preload("res://scripts/sim.gd")
 const Match := preload("res://scripts/match.gd")
 const Gate := preload("res://scripts/auth/gate.gd")
+const SpectateFeed := preload("res://scripts/spectate_feed.gd")
 const DEFAULT_PORT := 7777
 const PROTOCOL := 7
 const STAGES := 3
 const IDLE_TIMEOUT_MS := 10000  # 對戰中這麼久沒送輸入就判離線
 const PING_EVERY_MS := 500
 const INVITE_TIMEOUT_MS := 30000
+const SPECTATE_EVERY := 2       # 每幾個 physics tick 送一次觀戰快照（30 Hz）
 const MODES := ["solo", "duo"]   # 單挑、雙人換角
 const OPEN_MODES := ["solo"]     # 雙人換角做好後加進來 (SHAM-66)
 
@@ -38,7 +40,10 @@ var invite_ms := INVITE_TIMEOUT_MS
 var _serial := 0
 var character := "xiao"    # 手機端：選的角色
 var _stage := 0
-var matches := {}         # 伺服器：peer id -> {match, peers, seen}
+var matches := {}         # 伺服器：peer id -> {match, peers, seen, id, names, stage}
+var feed: RefCounted      # 伺服器：觀戰推送（單向）
+var _match_serial := 0
+var _ticks := 0
 var ping_ms := -1         # 手機端：到伺服器的來回時間
 var online := false       # 手機端：已列入線上名單
 var _last_ping := 0
@@ -59,6 +64,7 @@ func start_server(port: int) -> Error:
 		peer.close()
 		return ERR_CANT_CREATE
 	multiplayer.multiplayer_peer = peer
+	feed = SpectateFeed.new()
 	multiplayer.peer_disconnected.connect(_on_peer_left)
 	# 斷線要在幾秒內發現，名單和邀請才不會卡著（ENet 預設最久 30 秒）
 	multiplayer.peer_connected.connect(func(id): peer.get_peer(id).set_timeout(32, 3000, 8000))
@@ -240,7 +246,10 @@ func _start(first: int, second: int, mode := "solo") -> void:
 	sim.freeze = Sim.INTRO_TICKS
 	_stage = (_stage + 1) % STAGES
 	var m := {"match": Match.new(sim), "peers": peers, "mode": mode,
-		"seen": [Time.get_ticks_msec(), Time.get_ticks_msec()]}
+		"seen": [Time.get_ticks_msec(), Time.get_ticks_msec()], "stage": _stage,
+		"names": peers.map(func(p): return gate.players[p].name if gate.players.has(p) else "")}
+	_match_serial += 1
+	m["id"] = _match_serial
 	gate.announce(peers)
 	for side in 2:
 		matches[peers[side]] = m
@@ -340,6 +349,8 @@ func flush() -> void:
 func _process(_delta: float) -> void:
 	if multiplayer.is_server():
 		_expire_invites()
+		if feed != null:
+			feed.poll()
 		return
 	var peer := multiplayer.multiplayer_peer
 	var now := Time.get_ticks_msec()
@@ -357,6 +368,13 @@ func _physics_process(_delta: float) -> void:
 		for side in 2:
 			if matches.has(m.peers[side]) and now - m.seen[side] > IDLE_TIMEOUT_MS:
 				_finish(m, 1 - side, "對手離線")
+	_ticks += 1
+	if _ticks % SPECTATE_EVERY == 0 and feed != null:
+		var sent := {}
+		for m in matches.values():  # 兩個 peer 指向同一場
+			if not sent.has(m.id):
+				sent[m.id] = true
+				feed.state(m.id, m.names, m.stage, m.match.sim)
 
 func _finish(m: Dictionary, winner: int, reason: String, gone := 0) -> void:
 	var final: Dictionary = m.match.sim.save_state()
@@ -365,6 +383,8 @@ func _finish(m: Dictionary, winner: int, reason: String, gone := 0) -> void:
 		if id != gone and _reachable(id):
 			ended.rpc_id(id, winner, reason, final)
 	_push_lobby()
+	if feed != null:
+		feed.end(m.id, m.names, m.stage, m.match.sim, winner, reason)
 	print("match end winner=%d frame=%d resyncs=%d %s" % [winner, m.match.frame, m.match.resyncs, reason])
 
 func _on_peer_left(id: int) -> void:
