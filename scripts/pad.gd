@@ -16,7 +16,7 @@ const BUTTONS := [
 ]
 const KEYS := {KEY_A: Sim.LEFT, KEY_D: Sim.RIGHT, KEY_W: Sim.UP, KEY_S: Sim.DOWN,
 	KEY_J: Sim.PUNCH, KEY_K: Sim.KICK, KEY_L: Sim.SHOT,
-	KEY_U: Sim.SK1, KEY_I: Sim.SK2, KEY_SPACE: Sim.ULT}
+	KEY_U: Sim.SK1, KEY_I: Sim.SK2, KEY_O: Sim.ULT, KEY_SPACE: Sim.ULT}
 # 從正右方起順時針每 45 度一格
 const SECTORS := [Sim.RIGHT, Sim.RIGHT | Sim.DOWN, Sim.DOWN, Sim.LEFT | Sim.DOWN,
 	Sim.LEFT, Sim.LEFT | Sim.UP, Sim.UP, Sim.RIGHT | Sim.UP]
