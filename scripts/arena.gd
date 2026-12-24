@@ -309,6 +309,19 @@ func _pose(i: int, drawn: bool) -> Dictionary:
 			o.off.y = -300.0 * (1.0 - k * k)
 		"win":
 			o.off.y = -sin(clampf((_hop(i) - 0.16) / 0.68, 0.0, 1.0) * PI) * 46.0
+	if SpriteAtlas.of(snap.chars[i]).still:
+		match f.act:
+			"walk":
+				o.off.y = -absf(sin(_clock * 13.0)) * 10.0
+			"knockdown":
+				var k := clampf((_end_t * 4.0) if snap.winner != -2 else f.t / 12.0, 0.0, 1.0)
+				o.rot = -d * 1.45 * k
+				o.pivot = 60.0 * k
+				o.off.y -= 30.0 * k
+			"guard", "block":
+				o.scale = Vector2(1.06, 0.93)
+			"hurt", "broken":
+				o.rot = -d * 0.18
 	if f.move == "" or drawn:
 		return o
 	var mv: Dictionary = Sim.character(snap.chars[i]).moves[f.move]
@@ -357,6 +370,14 @@ func _draw_fighter(c: CanvasItem, i: int) -> void:
 		tint = Color(2.2, 0.9, 0.9)
 	elif f.meter >= Sim.MAX_METER:
 		tint = Color(1.12, 1.12, 1.18)
+	var mv: Dictionary = Sim.character(code).moves.get(f.move, {})
+	if f.get("slow", 0) > 0:
+		tint *= Color(0.62, 0.9, 0.55)
+	if f.get("frozen", 0) > 0:
+		tint *= Color(0.55, 0.7, 1.5)
+	if not mv.is_empty() and mv.behind and mv.damage == 0 and not mv.invuln.is_empty() \
+			and f.move_t >= mv.invuln[0] and f.move_t < mv.invuln[1]:
+		tint.a = 0.25  # 潛行、瞬步中
 	if f.act == "enter":  # 自動進場中打不到：閃爍提示
 		tint.a = 0.55 + 0.45 * float(int(_clock * 14.0) % 2)
 	if f.move in ["sk1", "ult", "sk2"]:  # 殘影
@@ -430,7 +451,9 @@ func _draw_over(c: CanvasItem) -> void:
 			continue
 		var mv: Dictionary = Sim.character(snap.chars[i]).moves[f.move]
 		var ph := _phase(f, mv)
-		if f.move == "shot":
+		if f.move == "shot" and not mv.ranged:
+			continue
+		if _draw_effect(c, f, mv, ph, col):
 			continue
 		var box: Array = mv.hitbox
 		var y: float = foot.y + box[1] + box[3] / 2.0
@@ -535,14 +558,108 @@ func _slash(c: CanvasItem, centre: Vector2, r: float, d: float, thick: float, co
 			prev_out = out
 			prev_in = inner
 
+# 招式表上特別的招：畫出實際會打到的範圍。回傳 true 表示不用再畫一般拳腳的光效
+func _draw_effect(c: CanvasItem, f: Dictionary, mv: Dictionary, ph: Array, col: Color) -> bool:
+	var d: float = f.face
+	var foot := Vector2(f.x, FLOOR + f.y)
+	var on: bool = ph[0] == 1
+	var box: Array = mv.hitbox
+	var centre := foot + Vector2(d * (box[0] + box[2] / 2.0), box[1] + box[3] / 2.0)
+	if mv.charge > 0:  # 蓄氣
+		if on:
+			for k in 3:
+				var u := fmod(_clock * 1.8 + k / 3.0, 1.0)
+				c.draw_arc(foot + Vector2(0, -90), 120.0 * (1.0 - u) + 30.0, 0, TAU, 40, Color(col, u * 0.8), 3, true)
+		return true
+	if mv.counter:  # 架式
+		if on:
+			c.draw_arc(foot + Vector2(0, -105), 100.0 + 4.0 * sin(_clock * 20.0), 0, TAU, 48, Color(Kit.GOLD, 0.8), 5, true)
+		return true
+	if mv.damage == 0:  # 位移招
+		if ph[0] != 2:
+			c.draw_set_transform(Vector2(f.x, FLOOR + 2), 0, Vector2(1, 0.22))
+			c.draw_circle(Vector2.ZERO, 74, Color(col, 0.5))
+			c.draw_set_transform(Vector2.ZERO)
+		return true
+	if mv.ranged:  # 吼聲、光束
+		if on:
+			var a := centre - Vector2(d * box[2] / 2.0, 0)
+			var b := centre + Vector2(d * box[2] / 2.0, 0)
+			if mv.erase:
+				for k in 4:
+					var u := fmod(_clock * 2.5 + k / 4.0, 1.0)
+					var at := a.lerp(b, u)
+					c.draw_arc(at - Vector2(d * 40, 0), 30.0 + box[3] * 0.35 * u, (0.0 if d > 0 else PI) - 0.9, (0.0 if d > 0 else PI) + 0.9, 20, Color(col, 1.0 - u), 6, true)
+			else:
+				_beam(c, a, b, box[3] * 0.5, box[3] * 0.5, col, 0.9)
+				_beam(c, a, b, box[3] * 0.18, box[3] * 0.18, Color.WHITE, 0.9)
+		return true
+	if mv.at_foe:  # 藤蔓從地面冒出
+		var x: float = f.get("aim", f.x * Sim.SUB) / float(Sim.SUB)
+		var rise: float = ph[1] if ph[0] == 0 else 1.0
+		if ph[0] != 2:
+			for k in 3:
+				var base := Vector2(x + (k - 1) * 34, FLOOR)
+				var top: float = box[3] * (0.12 * rise if ph[0] == 0 else 0.6 + 0.4 * ph[1])
+				c.draw_polyline(PackedVector2Array([base, base + Vector2(10, -top * 0.5), base + Vector2(-6, -top)]), Color(col, 0.95), 7, true)
+		return true
+	if mv.sweep > 0:  # 大浪
+		if on:
+			var x: float = foot.x + d * (box[0] + box[2] / 2.0 + mv.sweep * (f.move_t - mv.startup))
+			for k in 3:
+				_slash(c, Vector2(x - d * (90 + k * 55), FLOOR - 230), 260.0 - k * 30, d, 60.0 - k * 12, col, 0.9 - k * 0.25, 1.1)
+		return true
+	if mv.hits > 1 and mv.command == "ULT" and box[2] >= 400:  # 天降豆子
+		if on:
+			for k in 16:
+				var u := fmod(_clock * 2.2 + k * 0.137, 1.0)
+				var p := Vector2(foot.x + d * (box[0] + fmod(k * 97.0, float(box[2]))), FLOOR - 520 + u * 500)
+				c.draw_circle(p, 13, Color(col, 0.95))
+				c.draw_line(p - Vector2(0, 44), p, Color(col, 0.45), 6)
+		return true
+	if mv.command == "SK1" and mv.hits > 1:  # 臭氣罩
+		if on:
+			for k in 9:
+				var u := fmod(_clock * 0.9 + k / 9.0, 1.0)
+				var p := foot + Vector2(cos(k * 2.4 + _clock) * (60 + 70 * u), -30 - u * 160)
+				Kit.glow(c, p, Vector2.ONE * (30 + 30 * u), Color(col, 0.7 * (1.0 - u)))
+		return true
+	if mv.low and on:  # 貼地的震波
+		var half: float = box[2] / 2.0
+		var mid: float = foot.x + d * (box[0] + half)
+		c.draw_set_transform(Vector2(mid, FLOOR), 0, Vector2(1, 0.2))
+		for k in 3:
+			var u := fmod(_clock * 3.0 + k / 3.0, 1.0)
+			c.draw_arc(Vector2.ZERO, half * u, 0, TAU, 48, Color(col, 1.0 - u), 14, true)
+		c.draw_set_transform(Vector2.ZERO)
+		return f.move == "ult"
+	return false
+
 # 飛行道具：大小和位置就是判定框
 func _draw_shot(c: CanvasItem, i: int, col: Color) -> void:
 	var f: Dictionary = snap.f[i]
 	if f.shot_t <= 0:
 		return
-	var box: Array = Sim.character(f.shot_by).moves[f.shot].hitbox
+	var mv: Dictionary = Sim.character(f.shot_by).moves[f.shot]
 	var d: float = f.shot_dir
-	var centre := Vector2(f.shot_x + d * (box[0] + box[2] / 2.0), FLOOR + box[1] + box[3] / 2.0)
+	var landed: bool = f.shot_phase == 1 and not mv.arc.is_empty()
+	var box: Array = mv.burst if landed else mv.hitbox
+	var centre := Vector2(f.shot_x + d * (box[0] + box[2] / 2.0), FLOOR + f.shot_y + box[1] + box[3] / 2.0)
+	if landed and mv.trap > 30:  # 陷阱：一灘貼在地上
+		c.draw_set_transform(Vector2(centre.x, FLOOR), 0, Vector2(1, 0.25))
+		c.draw_circle(Vector2.ZERO, box[2] / 2.0, Color(col, 0.7))
+		c.draw_arc(Vector2.ZERO, box[2] / 2.0 * (0.6 + 0.3 * sin(_clock * 6.0)), 0, TAU, 32, Color(1, 1, 1, 0.5), 4)
+		c.draw_set_transform(Vector2.ZERO)
+		return
+	if mv.fan > 0:  # 三顆分開畫
+		for k in 3:
+			if f.shot_mask & (1 << k):
+				continue
+			var at := centre + Vector2(0, (k - 1) * mv.fan * (mv.life - f.shot_t))
+			Kit.glow(c, at, Vector2.ONE * box[3], Color(col, 0.8))
+			c.draw_circle(at, box[3] * 0.4, Color(col, 0.9))
+			c.draw_circle(at, box[3] * 0.18, Color(1, 1, 1, 0.9))
+		return
 	var r := Vector2(box[2], box[3]) / 2.0
 	Kit.glow(c, centre, r * 2.4, Color(col, 0.8))
 	for k in 3:  # 拖尾

@@ -8,7 +8,8 @@ const RESOLVE_EVERY_MS := 10000
 # 只送畫面用得到的欄位；按鍵暫存之類的內部狀態不外流
 const KEYS := ["x", "y", "hp", "face", "act", "t", "meter", "wins", "guard", "combo", "cd",
 	"shot", "shot_by", "shot_x", "shot_t", "shot_dir", "move", "move_t",
-	"slot", "bench_hp", "swap_cd", "down"]
+	"slot", "bench_hp", "swap_cd", "down",
+	"shot_y", "shot_phase", "shot_mask", "aim", "slow", "frozen", "shield"]
 
 var _udp := PacketPeerUDP.new()
 var _host := ""

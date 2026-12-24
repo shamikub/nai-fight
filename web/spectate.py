@@ -28,7 +28,7 @@ STALE_SECONDS = 3.0       # 這麼久沒收到快照就當作比賽沒了（例�
 MAX_BUFFERED = 64 * 1024  # 觀眾收得太慢：超過就跳過畫面
 STUCK_SECONDS = 15.0      # 一直收不動就斷線
 MAX_HEADER = 8 * 1024
-CHARS = ("xiao", "wa", "dan", "shu")
+CHARS = ("xiao", "wa", "dan", "shu", "ba", "shi", "gema", "dou")
 STAGES = ("bg_hangar", "bg_reactor", "bg_rooftop")
 SECURITY = ("X-Content-Type-Options: nosniff\r\n"
             "Content-Security-Policy: default-src 'self'; frame-ancestors 'none'\r\n"

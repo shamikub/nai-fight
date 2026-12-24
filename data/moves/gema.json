@@ -1,0 +1,15 @@
+{
+  "walk": 5,
+  "moves": [
+    {"id": "punch", "name": "冷面掌", "command": "P", "startup": 8, "active": 3, "recovery": 12, "damage": 6, "hitstun": 20, "blockstun": 13, "push": 10, "hitbox": [20, -160, 125, 60], "cancel_into": ["punch2"], "guard": 240},
+    {"id": "punch2", "name": "背身掌", "command": "P", "startup": 7, "active": 4, "recovery": 14, "damage": 7, "hitstun": 26, "blockstun": 14, "push": 14, "hitbox": [20, -165, 140, 70], "cancel_into": ["kick2", "shot", "ult"], "chain": true, "guard": 280, "dash": 4},
+    {"id": "kick", "name": "迴旋踢", "command": "K", "startup": 9, "active": 8, "recovery": 17, "damage": 5, "hitstun": 26, "blockstun": 13, "push": 8, "hitbox": [20, -120, 150, 60], "cancel_into": ["kick2", "shot"], "hits": 2, "every": 4, "last_push": 14},
+    {"id": "kick2", "name": "後旋踢", "command": "K", "startup": 9, "active": 5, "recovery": 21, "damage": 10, "hitstun": 22, "blockstun": 15, "push": 36, "hitbox": [20, -130, 165, 80], "cancel_into": [], "chain": true, "knockdown": true, "dash": 6},
+    {"id": "j_punch", "name": "空中掌", "command": "j.P", "startup": 6, "active": 14, "recovery": 5, "damage": 7, "hitstun": 22, "blockstun": 12, "push": 10, "hitbox": [0, -125, 120, 100], "cancel_into": [], "guard": 240},
+    {"id": "j_kick", "name": "空中迴旋", "command": "j.K", "startup": 7, "active": 16, "recovery": 7, "damage": 5, "hitstun": 22, "blockstun": 12, "push": 8, "hitbox": [-20, -100, 150, 100], "cancel_into": [], "hits": 2, "every": 8, "last_push": 14},
+    {"id": "shot", "name": "凝視光束", "command": "S", "startup": 20, "active": 4, "recovery": 24, "damage": 9, "hitstun": 24, "blockstun": 14, "push": 20, "hitbox": [40, -150, 900, 30], "cancel_into": [], "cooldown": 150, "ranged": true},
+    {"id": "sk1", "name": "瞬步", "command": "SK1", "startup": 10, "active": 4, "recovery": 16, "damage": 0, "hitstun": 0, "blockstun": 0, "push": 0, "hitbox": [0, 0, 0, 0], "cancel_into": ["punch", "kick"], "behind": true, "invuln": [6, 14], "free_cancel": true},
+    {"id": "sk2", "name": "格瑪蓄氣", "command": "SK2", "startup": 12, "active": 45, "recovery": 12, "damage": 0, "hitstun": 0, "blockstun": 0, "push": 0, "hitbox": [0, 0, 0, 0], "cancel_into": [], "charge": 2},
+    {"id": "ult", "name": "時間凝結", "command": "ULT", "startup": 6, "active": 30, "recovery": 30, "damage": 8, "hitstun": 30, "blockstun": 16, "push": 0, "hitbox": [20, -190, 170, 170], "cancel_into": [], "cost": 100, "chip": 2, "guard": 90, "hits": 5, "every": 6, "last_push": 60, "freeze": 40, "knockdown": true, "dash": 22}
+  ]
+}
