@@ -12,6 +12,7 @@ const STAGES := 3
 const IDLE_TIMEOUT_MS := 10000  # 對戰中這麼久沒送輸入就判離線
 const PING_EVERY_MS := 500
 const INVITE_TIMEOUT_MS := 30000
+const SPECTATE_EVERY := 2       # 每幾個 physics tick 送一次觀戰快照（30 Hz）
 const LOBBY_EVERY_MS := 50  # 大廳狀態最多多久廣播一次
 const SPECTATE_EVERY := 2       # 每幾個 physics tick 送一次觀戰快照（30 Hz）
 const MODES := ["solo", "duo"]   # 單挑、雙人換角
@@ -378,6 +379,8 @@ func flush() -> void:
 func _process(_delta: float) -> void:
 	if multiplayer.is_server():
 		_expire_invites()
+		if feed != null:
+			feed.poll()
 		if _lobby_dirty and Time.get_ticks_msec() - _lobby_sent >= LOBBY_EVERY_MS:
 			_send_lobby()
 		if feed != null:
