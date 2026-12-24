@@ -17,6 +17,7 @@ var _list := VBoxContainer.new()
 var _quick: Button
 var _frame: Control
 var _players := 0
+var _record := []            # 自己的戰績 [勝, 敗, 平]
 var _char := "wa"
 var _partner := "xiao"
 var _waiting := false
@@ -31,6 +32,7 @@ class Row extends Control:
 	var tag := ""
 	var busy := false
 	var face := ""
+	var record := []
 	var button: Button
 	func _init() -> void:
 		custom_minimum_size = Vector2(0, 88)
@@ -58,6 +60,8 @@ class Row extends Control:
 		draw_circle(Vector2(109, 63), 5, col)
 		Kit.text(self, "對戰中" if busy else "可以邀請", Vector2(122, 70), 17, col.lerp(Color.WHITE, 0.3), -1, HORIZONTAL_ALIGNMENT_LEFT, 700)
 		Kit.text(self, "#" + tag, Vector2(208, 70), 17, Kit.DIM)
+		if record.size() == 3:
+			Kit.text(self, Kit.record_text(record), Vector2(310, 70), 17, Kit.GOLD, -1, HORIZONTAL_ALIGNMENT_LEFT, 700)
 
 func _init() -> void:
 	super("線上大廳", "bg_hangar")
@@ -128,6 +132,7 @@ func update(players: Array, me: Dictionary) -> void:
 	for p in players:
 		var id: int = p[0]
 		if id == me.id:
+			_record = p[5] if p.size() > 5 else []
 			continue
 		seen[id] = true
 		if not _rows.has(id):
@@ -139,6 +144,7 @@ func update(players: Array, me: Dictionary) -> void:
 		row.who = str(p[1])
 		row.tag = str(p[2])  # 暱稱可以重複，短碼用來分辨
 		row.busy = p[3]
+		row.record = p[5] if p.size() > 5 else []
 		row.face = p[4] if p.size() > 4 and p[4] in Kit.NAMES else ""
 		row.button.disabled = p[3] or not me.invite.is_empty()
 		row.queue_redraw()
@@ -199,6 +205,8 @@ func _draw_frame() -> void:
 	if ping_ms >= 0:
 		var pc := Kit.GREEN if ping_ms < 80 else (Kit.GOLD if ping_ms < 160 else Kit.HOT)
 		Kit.text(c, "延遲 %d ms" % ping_ms, Vector2(1020, 182), 18, pc, 200, HORIZONTAL_ALIGNMENT_RIGHT, 700)
+	if _record.size() == 3:
+		Kit.text(c, "我的戰績　" + Kit.record_text(_record), Vector2(720, 182), 20, Kit.GOLD, 300, HORIZONTAL_ALIGNMENT_CENTER, 700)
 	if _players == 0:
 		var mid := Vector2(842, 392)
 		for k in 3:  # 雷達波紋

@@ -31,6 +31,10 @@ static var _heads := {}
 static var _images := {}  # 要留著參照，否則畫完就被釋放，畫面會變白
 
 # 結束程式前放掉快取，否則引擎會回報資源沒釋放
+# 戰績 [勝, 敗, 平]；沒打過平手就不寫
+static func record_text(r: Array) -> String:
+	return "%d 勝 %d 敗" % [r[0], r[1]] + (" %d 平" % r[2] if r[2] > 0 else "")
+
 static func clear_cache() -> void:
 	_fonts.clear()
 	_heads.clear()

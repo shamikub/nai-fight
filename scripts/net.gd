@@ -5,12 +5,14 @@ extends Node
 const Sim := preload("res://scripts/sim.gd")
 const Match := preload("res://scripts/match.gd")
 const Gate := preload("res://scripts/auth/gate.gd")
+const Records := preload("res://scripts/records.gd")
 const DEFAULT_PORT := 7777
-const PROTOCOL := 8
+const PROTOCOL := 9
 const STAGES := 3
 const IDLE_TIMEOUT_MS := 10000  # 對戰中這麼久沒送輸入就判離線
 const PING_EVERY_MS := 500
 const INVITE_TIMEOUT_MS := 30000
+const REMATCH_TIMEOUT_MS := 20000  # 含結束後約 2 秒的 K.O. 演出
 const MODES := ["solo", "duo"]   # 單挑、雙人換角
 const OPEN_MODES := ["solo", "duo"]
 
@@ -29,12 +31,18 @@ signal connection_lost(text: String)
 #      "invite": {} 或 {"serial", "incoming", "name", "tag", "mode", "avatar", "left_ms"}}
 signal lobby_changed(players: Array, me: Dictionary)
 signal notice(text: String)
+# 打完後的再戰：{"serial", "mine", "theirs", "left_ms", "records": [自己, 對手]} 或 {"closed": 原因}
+# 回覆用 rematch.rpc_id(1, serial, 要不要)。players 第 6 欄是戰績 [勝, 敗, 平]。
+signal rematch_changed(info: Dictionary)
 signal refused(text: String)  # 伺服器不讓這支手機上線（版本、身分）；不要自動重連
 
 var waiting := {}         # 伺服器：等待快速配對的人，模式 -> peer id
 var lobby := {}           # 伺服器：在大廳或對戰中的玩家，peer id -> {"char", "partner", "avatar"}
 var invites := {}         # 伺服器：邀請編號 -> {"from", "to", "mode", "until"}；每人同時最多牽涉一個
 var invite_ms := INVITE_TIMEOUT_MS
+var rematches := {}       # 伺服器：剛打完、可以再戰的人，peer id -> {"serial", "peers", "mode", "yes", "until"}
+var rematch_ms := REMATCH_TIMEOUT_MS
+var records := Records.new()  # 伺服器：戰績
 var _serial := 0
 var character := "xiao"    # 手機端：選的角色
 var _stage := 0
@@ -56,6 +64,12 @@ func start_server(port: int) -> Error:
 		return err
 	multiplayer.server_relay = false  # 玩家之間不需要知道彼此
 	if not gate.attach_server(multiplayer):
+		peer.close()
+		return ERR_CANT_CREATE
+	# 戰績放在玩家資料旁邊（Docker 的同一個 volume）
+	var path: String = gate.store.path().get_base_dir().path_join("records.json")
+	if not records.open(path):
+		printerr("records: 無法讀寫戰績 " + path)
 		peer.close()
 		return ERR_CANT_CREATE
 	multiplayer.multiplayer_peer = peer
@@ -171,6 +185,8 @@ func find_match(on: bool, mode := "solo") -> void:
 	var id := _idle_sender()
 	if id == 0 or not mode in OPEN_MODES:
 		return
+	if on:
+		_leave_rematch(id)  # 去排隊 = 不再戰了
 	var other: int = waiting.get(mode, 0)
 	if not on:
 		_stop_waiting(id)
@@ -199,6 +215,7 @@ func invite_player(target: int, mode: String) -> void:
 	if not lobby.has(target):
 		_say(id, "對方已離線")
 		return
+	_leave_rematch(id)  # 去邀別人 = 不再戰了
 	var mine := _invite_of(id)
 	if mine != 0:
 		if invites[mine].from == target and invites[mine].mode == mode:  # 同時互邀同一模式：直接開始
@@ -206,7 +223,7 @@ func invite_player(target: int, mode: String) -> void:
 		else:
 			_say(id, "請先回覆或取消目前的邀請")
 		return
-	if matches.has(target) or _invite_of(target) != 0:
+	if matches.has(target) or rematches.has(target) or _invite_of(target) != 0:
 		_say(id, "對方忙線中")
 		return
 	_stop_waiting(id)
@@ -252,13 +269,16 @@ func _start(first: int, second: int, mode := "solo") -> void:
 	for id in peers:
 		invites.erase(_invite_of(id))
 		_stop_waiting(id)
+		rematches.erase(id)
 	var chars := []
 	for id in peers:
 		chars.append([lobby[id].char, lobby[id].partner] if mode == "duo" else lobby[id].char)
 	var sim := Sim.new(chars)
 	sim.freeze = Sim.INTRO_TICKS
 	_stage = (_stage + 1) % STAGES
-	var m := {"match": Match.new(sim), "peers": peers, "mode": mode,
+	# 身分先記下來：斷線時 gate 會比這裡先移掉玩家
+	var ids := [gate.players[first].id, gate.players[second].id]
+	var m := {"match": Match.new(sim), "peers": peers, "mode": mode, "ids": ids,
 		"seen": [Time.get_ticks_msec(), Time.get_ticks_msec()]}
 	gate.announce(peers)
 	for side in 2:
@@ -282,7 +302,7 @@ func _push_lobby() -> void:
 	for id in lobby:
 		if gate.players.has(id):
 			var p: Dictionary = gate.players[id]
-			list.append([id, p.name, p.id.left(6), matches.has(id), lobby[id].avatar])
+			list.append([id, p.name, p.id.left(6), matches.has(id) or rematches.has(id), lobby[id].avatar, records.of(p.id)])
 	for entry in list:
 		var id: int = entry[0]
 		var info := {}
@@ -360,6 +380,7 @@ func flush() -> void:
 func _process(_delta: float) -> void:
 	if multiplayer.is_server():
 		_expire_invites()
+		_expire_rematches()
 		return
 	var peer := multiplayer.multiplayer_peer
 	var now := Time.get_ticks_msec()
@@ -380,10 +401,14 @@ func _physics_process(_delta: float) -> void:
 
 func _finish(m: Dictionary, winner: int, reason: String, gone := 0) -> void:
 	var final: Dictionary = m.match.sim.save_state()
+	records.add(m.ids, winner)  # 離線、中途離開也算敗場，不然快輸時斷線就沒事
 	for id in m.peers:
 		matches.erase(id)
 		if id != gone and _reachable(id):
 			ended.rpc_id(id, winner, reason, final)
+	# 正常打完、兩邊都還在，才問要不要再戰
+	if reason.is_empty() and m.peers.all(func(id): return lobby.has(id) and _reachable(id)):
+		_offer_rematch(m.peers, m.mode)
 	_push_lobby()
 	print("match end winner=%d frame=%d resyncs=%d %s" % [winner, m.match.frame, m.match.resyncs, reason])
 
@@ -391,6 +416,7 @@ func _on_peer_left(id: int) -> void:
 	if not lobby.erase(id):
 		return
 	_stop_waiting(id)
+	_close_rematch(id, "對方已離線", id)
 	var serial := _invite_of(id)
 	if serial != 0:
 		var v: Dictionary = invites[serial]
@@ -402,7 +428,69 @@ func _on_peer_left(id: int) -> void:
 	else:
 		_push_lobby()
 
+# ---- 再戰 ----
+
+func _offer_rematch(peers: Array, mode: String) -> void:
+	_serial += 1
+	var offer := {"serial": _serial, "peers": peers, "mode": mode, "yes": [false, false],
+		"until": Time.get_ticks_msec() + rematch_ms}
+	for id in peers:
+		rematches[id] = offer
+	_send_rematch(offer)
+
+func _send_rematch(offer: Dictionary) -> void:
+	for side in 2:
+		var id: int = offer.peers[side]
+		if not _reachable(id):
+			continue
+		var mine: Array = records.of(gate.players[id].id)
+		var foe_id: int = offer.peers[1 - side]
+		var foe: Array = records.of(gate.players[foe_id].id) if gate.players.has(foe_id) else []
+		rematch_state.rpc_id(id, {"serial": offer.serial, "mine": offer.yes[side], "theirs": offer.yes[1 - side],
+			"left_ms": maxi(0, offer.until - Time.get_ticks_msec()), "records": [mine, foe]})
+
+# 兩邊都按了才開打；座位、模式、角色和上一場一樣
+@rpc("any_peer", "call_remote", "reliable")
+func rematch(serial: int, yes: bool) -> void:
+	var id := _idle_sender()
+	if id == 0 or not rematches.has(id) or rematches[id].serial != serial:
+		return  # 已經結束的邀請，晚到的回覆不理
+	if not yes:
+		_leave_rematch(id)
+		_push_lobby()
+		return
+	var offer: Dictionary = rematches[id]
+	offer.yes[offer.peers.find(id)] = true
+	if offer.yes[0] and offer.yes[1]:
+		_start(offer.peers[0], offer.peers[1], offer.mode)
+	else:
+		_send_rematch(offer)
+
+func _leave_rematch(id: int) -> void:
+	_close_rematch(id, "對方回大廳了", id)
+
+# 結束 id 所在的再戰邀請；skip 是不用通知的人
+func _close_rematch(id: int, text: String, skip := 0) -> void:
+	if not rematches.has(id):
+		return
+	for other in rematches[id].peers:
+		rematches.erase(other)
+		if other != skip and _reachable(other):
+			rematch_state.rpc_id(other, {"closed": text})
+
+func _expire_rematches() -> void:
+	var now := Time.get_ticks_msec()
+	var expired := rematches.keys().filter(func(k): return now >= rematches[k].until)
+	for id in expired:
+		_close_rematch(id, "沒有等到再戰")
+	if not expired.is_empty():
+		_push_lobby()
+
 # ---- 手機端 ----
+
+@rpc("authority", "call_remote", "reliable")
+func rematch_state(info: Dictionary) -> void:
+	rematch_changed.emit(info)
 
 @rpc("authority", "call_remote", "reliable")
 func started(side: int, chars: Array, stage: int) -> void:
