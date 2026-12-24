@@ -22,6 +22,18 @@ RIGS = {
                 near_shoulder=(-0.56, 0.0, 0.94), near_hand=(-0.86, -0.08, 1.17),
                 leg=(0.08, 0.30), hip_x=0.28),
     "dan": dict(mouth=(0, -0.76, 1.44), px=151, neck=(0.30, 1.14), widen=0.45, hip=0.0, waist=(0.0, 0.8)),
+    # 第三階段的四隻。weld：模型的頂點沿貼圖接縫斷開，先焊起來才能算權重
+    "ba": dict(weld=True, mouth=(0, -0.40, 1.66), px=180, neck=(1.42, 1.66), hip=0.58, waist=(0.52, 1.15),
+               shoulder=(0.42, 0.13, 1.33), hand=(0.62, -0.08, 0.71), arm=(0.52, 0.86),
+               near_shoulder=(-0.33, -0.12, 1.33), near_hand=(-0.41, -0.52, 1.41), near_arm=(0.50, 0.72),
+               leg=(0.34, 0.60), leg_x=(0.02, 0.24), knee=(0.22, 0.36), ankle=(0.07, 0.15), hip_x=0.38,
+               knee_at=(0.37, 0.14, 0.31), near_knee_at=(-0.46, -0.15, 0.31),
+               ankle_at=(0.40, 0.16, 0.11), near_ankle_at=(-0.50, -0.10, 0.11)),
+    "shi": dict(weld=True, mouth=(0, -0.55, 1.37), px=150, neck=(0.70, 1.26), hip=0.0, widen=0.7, waist=(0.0, 1.0)),
+    # 奶格瑪的模型只有上半身，托下巴的手和臉相連：整座一起動，只有底座會彎
+    "gema": dict(weld=True, mouth=(0.05, -0.55, 1.58), px=158, neck=(0.02, 0.36), hip=0.0, waist=(0.0, 0.36)),
+    "dou": dict(mouth=(-0.13, -0.92, 0.99), px=126, neck=(0.34, 0.92), widen=0.6, hip=0.36, waist=(0.26, 0.9),
+                leg=(0.12, 0.56), leg_x=(0.0, 0.30), hip_x=0.37),
 }
 
 
@@ -129,11 +141,13 @@ class Rig:
                 else:
                     tip = np.argmin(np.linalg.norm(body - hand, axis=1))
                     s = dijkstra(g, directed=False, indices=tip)
-                    w["arm_" + name] = 1 - smooth(*r["arm"], s)
+                    w["arm_" + name] = 1 - smooth(*(r["near_arm"] if name == "near" and "near_arm" in r else r["arm"]), s)
                 # 手臂沿肩膀的位置跟著胸口動，不管手垂得多低
                 w["chest"] = np.maximum(w["chest"], w["arm_" + name])
                 w["head"] = w["head"] * (1 - w["arm_" + name])
-                sx = smooth(-0.05, 0.05, body[:, 0] * side) * (1 - w["arm_" + name])
+        if "leg" in r:
+            for name, side in (("near", -1), ("far", 1)):
+                sx = smooth(*r.get("leg_x", (-0.05, 0.05)), body[:, 0] * side) * (1 - w.get("arm_" + name, 0))
                 w["leg_" + name] = (1 - smooth(*r["leg"], z)) * sx
                 if "knee" in r:
                     w["shin_" + name] = (1 - smooth(*r["knee"], z)) * sx
@@ -141,17 +155,20 @@ class Rig:
             for name in ("near", "far"):
                 w["chest"] = w["chest"] * (1 - w["leg_" + name])
 
+    def at(self, key, side):
+        """關節位置：預設左右對稱，near 側可以另外寫 near_<名稱>。"""
+        if side < 0 and "near_" + key in self.r:
+            return np.array(self.r["near_" + key], float)
+        return np.array(self.r[key], float) * (side, 1, 1)
+
     def pose(self, p):
         r, w = self.r, self.w
         v = self.body.copy()
         parts = {k: q.copy() for k, q in self.parts.items()}
         for name, side in (("near", -1), ("far", 1)):
-            if "hand" not in r:
-                break
-            sh = w["shoulder_" + name]
-            hand = np.array(r.get("near_hand") if name == "near" and "near_hand" in r else np.array(r["hand"]) * (side, 1, 1), float)
             aim = p.get(name)
-            if aim is not None:
+            if aim is not None and "hand" in r:
+                sh, hand = w["shoulder_" + name], self.at("hand", side)
                 aim = np.atleast_2d(np.array(aim, float))
                 if "elbow" in r:
                     elbow = np.array(r["elbow"]) * (side, 1, 1)
@@ -162,12 +179,12 @@ class Rig:
                 else:
                     v = rotate(v, sh, between(hand - sh, direction(aim[0], side)), w["arm_" + name])
             leg = p.get("leg_" + name)
-            hip = np.array([r["hip_x"] * side, 0, r["hip"]])
-            if leg is not None:
+            if leg is not None and "leg" in r:
+                hip = np.array([r["hip_x"] * side, 0, r["hip"]])
                 leg = list(leg) + [0] * (5 - len(leg))  # 抬腿, 外開, 屈膝, 腳掌, 轉
                 if "knee" in r:
-                    v = rotate(v, np.array(r["ankle_at"]) * (side, 1, 1), np.radians((leg[3], 0, 0)), w["foot_" + name])
-                    v = rotate(v, np.array(r["knee_at"]) * (side, 1, 1), np.radians((leg[2], 0, 0)), w["shin_" + name])
+                    v = rotate(v, self.at("ankle_at", side), np.radians((leg[3], 0, 0)), w["foot_" + name])
+                    v = rotate(v, self.at("knee_at", side), np.radians((leg[2], 0, 0)), w["shin_" + name])
                 v = rotate(v, hip, np.radians((-leg[0], -leg[1] * side, leg[4] * side)), w["leg_" + name])
         # 壓扁只動脖子以下；頭只跟著下移
         s = p.get("squash", 1.0)
@@ -175,7 +192,7 @@ class Rig:
             z0, z1 = r["neck"]
             def press(q, head):
                 q = q.copy()
-                wide = 1 + (1 / np.sqrt(s) - 1) * (1 - head) * r.get("widen", 1.0)
+                wide = 1 + (1 / np.sqrt(s) - 1) * (1 - head) * p.get("widen", r.get("widen", 1.0))
                 q[:, 0] *= wide
                 q[:, 1] *= wide
                 mid = (z0 + z1) / 2
@@ -206,13 +223,13 @@ class Rig:
             v[:, 0] -= (mid := (v[:, 0].min() + v[:, 0].max()) / 2)
             for q in parts.values():
                 q[:, 0] -= mid
-        shift = np.array([p.get("dx", 0.0), 0, p.get("lift", 0.0) - low])
+        shift = np.array([p.get("dx", 0.0), 0, p.get("lift", 0.0) - p.get("sink", 0.0) - low])  # sink：沉到地面下，算圖時切掉
         return v + shift, {k: q + shift for k, q in parts.items()}
 
 
 def mix(a, b, t):
     """兩個姿勢之間的中間格。"""
-    base = {"yaw": 38, "squash": 1.0, "dx": 0.0, "lift": 0.0}
+    base = {"yaw": 38, "squash": 1.0, "dx": 0.0, "lift": 0.0, "sink": 0.0}
     out = {}
     for k in set(a) | set(b):
         if k in ("near", "far"):
