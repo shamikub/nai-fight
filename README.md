@@ -15,6 +15,26 @@ Android 1v1 線上格鬥（Godot 4.8）。使用 rollback netcode：手機立即
 玩家 ID 和暱稱存在 volume `players`（`docker compose down -v` 會一併刪掉）。
 不用 Docker 時，用環境變數 `NAIJIA_DATA` 指定存檔位置。
 
+### 主機規格與人數上限
+
+建議 **2 vCPU、2 GB 記憶體**，選離玩家近的機房。預設同時最多 **30 場對戰、80 人在線**；超過時新的人或新的對戰會收到「已滿」，
+已經開打的場不受影響。遊戲伺服器只用一顆 CPU 核心，所以單核速度比核心數重要。
+
+| 同時對戰 | 遊戲伺服器 CPU（一顆核心） | 轉發延遲 p50 / p95 |
+|---|---|---|
+| 0 場 | 約 2% | |
+| 1 場 | 約 14% | 0.8 / 2.6 ms |
+| 20 場 | 約 57% | 1.0 / 2.8 ms |
+| 30 場 | 約 66% | 1.1 / 2.9 ms |
+| 40 場 | 約 78% | 1.4 / 4.2 ms |
+| 50 場 | 約 86%，會塞住 | 3 / 20～80 ms |
+
+量測條件：Xeon E5-2630 v4 2.2 GHz，每場都是手機對瀏覽器、20 個觀眾，不含 HTTPS 代理。30 場時觀戰服務另外用約 15% 的一顆核心。
+記憶體約 144 MB，不隨場數增加。`tests/bench_load.py` 可以在自己的主機上重量。
+
+用環境變數調整（可寫進 `.env`）：`NAIJIA_MAX_MATCHES`（場數）、`NAIJIA_MAX_PLAYERS`（人數，預設是場數 × 2 + 20）。
+`NAIJIA_STATS=10` 會每 10 秒在 log 印一行負載統計（人數、場數、每步模擬耗時、封包量、主迴圈最久一圈）。
+
 ## 網頁版（鍵盤玩，可和手機對打）
 
 電腦瀏覽器開 `https://<主機>:7443`，取個暱稱就能進大廳，和手機在同一份名單、互相邀請。不用填伺服器位址。
@@ -90,7 +110,7 @@ naiwahub.com 未標示授權，公開散布 APK 有侵權風險。特效與音�
 
     xvfb-run -a godot --path . --rendering-driver opengl3 --audio-driver Dummy --script tests/bench_images.gd   # 打 10 場的貼圖記憶體與讀圖時間
     godot --headless --path . --script tests/bench_sim.gd                      # 單步、回滾 8 frame 耗時
-    GODOT=/path/to/godot tests/bench_load.py 20 40                               # 伺服器 20 場的 CPU、記憶體、延遲
+    GODOT=/path/to/godot tests/bench_load.py 20 10                               # 20 場的 CPU、記憶體、封包量、轉發延遲
     GODOT=/path/to/godot tests/bench_spectate.py                                 # 觀戰對對戰延遲的影響
 
 ## 打包 APK
@@ -105,6 +125,6 @@ naiwahub.com 未標示授權，公開散布 APK 有侵權風險。特效與音�
 - 身分綁在手機上，移除 App 或清除資料就會變成新玩家，也無法換手機帶走。
 - 手機的遊戲連線沒有加密：驗證只保證私鑰持有人在連線當下在場，不防能竄改網路封包的人，
   也不防惡意伺服器把挑戰轉給別台伺服器。
-- 伺服器上所有人都在同一個大廳（最多 64 人），沒有好友、封鎖或邀請次數限制。
+- 伺服器上所有人都在同一個大廳（預設最多 80 人），沒有好友、封鎖或邀請次數限制。
 - 兩支手機之間（經伺服器）單程超過約 160ms 時，畫面會停下來等對手。
 - 對戰中 10 秒沒收到某一方的按鍵，判該方離線。

@@ -6,10 +6,10 @@ extends RefCounted
 const DEFAULT_TARGET := "127.0.0.1:7779"
 const RESOLVE_EVERY_MS := 10000
 # 只送畫面用得到的欄位；按鍵暫存之類的內部狀態不外流
-const KEYS := ["x", "y", "hp", "face", "act", "t", "meter", "wins", "guard", "combo", "cd",
-	"shot", "shot_by", "shot_x", "shot_t", "shot_dir", "move", "move_t",
-	"slot", "bench_hp", "swap_cd", "down",
-	"shot_y", "shot_phase", "shot_mask", "aim", "slow", "frozen", "shield"]
+const INTS := ["hp", "face", "t", "meter", "wins", "guard", "combo", "cd", "shot_t", "shot_dir",
+	"slot", "bench_hp", "swap_cd", "down", "shot_phase", "shot_mask", "aim", "slow", "frozen", "shield"]
+const PIXELS := ["x", "y", "shot_x", "shot_y"]  # 換成像素，和 sim.snapshot() 一樣
+const CODES := ["act", "shot", "shot_by", "move"]  # 角色、招式、動作代號，只有英數和底線，不用跳脫
 
 var _udp := PacketPeerUDP.new()
 var _host := ""
@@ -55,24 +55,39 @@ func poll() -> void:
 		_resolve()
 
 func state(id: int, names: Array, stage: int, sim: RefCounted) -> void:
-	_send({"m": id, "names": names, "stage": stage, "s": _trim(sim.snapshot())})
-
-# final 是權威模擬的 snapshot；winner 另外給，因為離線判勝時模擬裡還沒有勝方
-func end(id: int, names: Array, stage: int, sim: RefCounted, winner: int, reason: String) -> void:
-	var shot := _trim(sim.snapshot())
-	shot.winner = winner
-	_send({"m": id, "names": names, "stage": stage, "s": shot, "end": reason})
-
-func _trim(shot: Dictionary) -> Dictionary:
-	var fighters := []
-	for f in shot.f:
-		var out := {}
-		for key in KEYS:
-			out[key] = f[key]
-		fighters.append(out)
-	shot.f = fighters
-	return shot
-
-func _send(message: Dictionary) -> void:
 	if _ready_to_send:
-		_udp.put_packet(JSON.stringify(message).to_utf8_buffer())
+		_udp.put_packet(message(id, names, stage, sim, sim.winner).to_utf8_buffer())
+
+# winner 另外給，因為離線判勝時模擬裡還沒有勝方
+func end(id: int, names: Array, stage: int, sim: RefCounted, winner: int, reason: String) -> void:
+	if _ready_to_send:
+		_udp.put_packet(message(id, names, stage, sim, winner, reason).to_utf8_buffer())
+
+# 內容等於 sim.snapshot() 去掉用不到的欄位（tests/test_net.gd 檢查）。
+# 每場每秒要做 30 次；JSON.stringify 整包很慢，所以欄位固定的部分直接填進範本。
+static func message(id: int, names: Array, stage: int, sim: RefCounted, winner: int, reason: Variant = null) -> String:
+	var fighters := []
+	for i in 2:
+		var f: Dictionary = sim.fighters[i]
+		var mv: Dictionary = sim.move(i, f.act)
+		var values := []
+		for key in INTS:
+			values.append(f[key])
+		for key in PIXELS:
+			values.append(f[key] / sim.SUB)
+		values.append_array([0 if mv.is_empty() else f.t, f.act, f.shot, f.shot_by, mv.get("id", "")])
+		fighters.append(_template % values)
+	return '{"m":%d,"names":%s,"stage":%d,"s":{"chars":%s,"teams":%s,"f":[%s,%s],"time":%d,"winner":%d,"round":%d,"freeze":%d,"pause":%d,"need":%d}%s}' % [
+		id, JSON.stringify(names), stage, JSON.stringify(sim.chars), JSON.stringify(sim.teams), fighters[0], fighters[1],
+		sim.time_left, winner, sim.round_no, sim.freeze, sim.pause, sim.rounds_to_win,
+		"" if reason == null else ',"end":' + JSON.stringify(reason)]
+
+static var _template := _make_template()
+
+static func _make_template() -> String:
+	var parts := []
+	for key in INTS + PIXELS + ["move_t"]:
+		parts.append('"%s":%%d' % key)
+	for key in CODES:
+		parts.append('"%s":"%%s"' % key)
+	return "{" + ",".join(parts) + "}"

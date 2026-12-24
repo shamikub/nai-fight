@@ -699,6 +699,8 @@ func _fly(i: int) -> void:
 
 # 兩顆飛行中的道具相撞就一起消失（落地的不算）；聲波可以把對手的消掉
 func _clash() -> void:
+	if fighters[0].shot_t <= 0 and fighters[1].shot_t <= 0:
+		return
 	var a := shotbox(0)
 	var b := shotbox(1)
 	if a.has_area() and b.has_area() and a.intersects(b) and not _landed(fighters[0]) and not _landed(fighters[1]):
@@ -736,6 +738,8 @@ func _contact(i: int) -> Dictionary:
 
 # 打中的是第幾顆；沒有打中回 -1
 func _shot_contact(i: int) -> int:
+	if fighters[i].shot_t <= 0:
+		return -1
 	var target := hurtbox(1 - i)
 	if not target.has_area():
 		return -1

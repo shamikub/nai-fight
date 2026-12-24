@@ -8,6 +8,7 @@ const Match := preload("res://scripts/match.gd")
 const Gate := preload("res://scripts/auth/gate.gd")
 const ServerPeer := preload("res://scripts/server_peer.gd")
 const SpectateFeed := preload("res://scripts/spectate_feed.gd")
+const ServerStats := preload("res://scripts/server_stats.gd")
 const DEFAULT_PORT := 7777
 const PROTOCOL := 9
 const STAGES := 3
@@ -15,6 +16,8 @@ const IDLE_TIMEOUT_MS := 10000  # 對戰中這麼久沒送輸入就判離線
 const PING_EVERY_MS := 500
 const SILENCE_MS := 8000.0      # WebSocket：這麼久沒收到 pong 就當作斷線（ENet 自己會判斷）
 const INVITE_TIMEOUT_MS := 30000
+const POLL_USEC := 500          # 伺服器主迴圈每圈睡多久：有人對戰
+const IDLE_POLL_USEC := 6900    # 沒人對戰（引擎的預設值）
 const SPECTATE_EVERY := 2       # 每幾個 physics tick 送一次觀戰快照（30 Hz）
 const LOBBY_EVERY_MS := 50  # 大廳狀態最多多久廣播一次
 const MODES := ["solo", "duo"]   # 單挑、雙人換角
@@ -47,7 +50,13 @@ var _serial := 0
 var character := "xiao"    # 手機端：選的角色
 var _stage := 0
 var matches := {}         # 伺服器：peer id -> {match, peers, seen, id, names, stage}
+var _behind := {}         # 伺服器：有新輸入、還沒跑模擬的場，編號 -> 同上
+var _unsent := false      # 伺服器：這一圈有 pong 要送
 var feed: RefCounted      # 伺服器：觀戰推送（單向）
+# 伺服器：滿了就請人稍後再來，不拖慢已經開打的場。預設值的依據見 README「主機規格與人數上限」
+var max_matches := _limit("NAIJIA_MAX_MATCHES", 30)
+var max_players := _limit("NAIJIA_MAX_PLAYERS", max_matches * 2 + 20)
+var stats := ServerStats.new()  # 伺服器：負載統計
 var _match_serial := 0
 var _ticks := 0
 var ping_ms := -1         # 手機端：到伺服器的來回時間
@@ -56,6 +65,10 @@ var _last_ping := 0
 var _silent := 0.0        # 客戶端：幾毫秒沒收到 pong
 var identity: RefCounted  # 手機端：暱稱與金鑰
 var gate: Node = Gate.new()
+
+static func _limit(variable: String, standard: int) -> int:
+	var text := OS.get_environment(variable)
+	return int(text) if text.is_valid_int() and int(text) > 0 else standard
 
 func _init() -> void:
 	gate.name = "Gate"    # 兩端的節點路徑要一致，RPC 才對得上
@@ -73,7 +86,7 @@ func start_server(port: int, ws_port := 0, ws_bind := "*") -> Error:
 	else:
 		enet = ENetMultiplayerPeer.new()
 		peer = enet
-		err = enet.create_server(port, 64)
+		err = enet.create_server(port, 256)
 	if err != OK:
 		return err
 	multiplayer.server_relay = false  # 玩家之間不需要知道彼此
@@ -87,9 +100,14 @@ func start_server(port: int, ws_port := 0, ws_bind := "*") -> Error:
 	multiplayer.peer_connected.connect(func(id):
 		if ws_port <= 0 or peer.is_enet(id):
 			enet.get_peer(id).set_timeout(32, 3000, 8000))
-	Engine.max_fps = 1000  # 收到封包後 1ms 內處理，又不會占滿一顆 CPU
+	Engine.max_fps = 1000000 / POLL_USEC
+	_pace()
 	print("server listening on udp %d%s" % [port, ", ws %s:%d" % [ws_bind, ws_port] if ws_port > 0 else ""])
 	return OK
+
+# 對戰中每圈只睡 0.5 ms，收到封包很快就轉出去，又不會占滿一顆 CPU；沒人對戰時放慢省電
+func _pace() -> void:
+	OS.low_processor_usage_mode_sleep_usec = IDLE_POLL_USEC if matches.is_empty() else POLL_USEC
 
 func join(address: String, port: int) -> Error:
 	leave()
@@ -168,6 +186,9 @@ func enter_lobby(version: int, choice: String) -> void:
 			_on_peer_left(other)
 			if _reachable(other):
 				refuse.rpc_id(other, "這個身分在別的地方上線了")
+	if lobby.size() >= max_players:  # 舊連線移出之後才算，斷線重連的人不會被自己擋住
+		refuse.rpc_id(id, "伺服器已滿（%d 人），請稍後再試" % max_players)
+		return
 	lobby[id] = {"char": choice, "partner": _other_than(choice), "avatar": choice}
 	_push_lobby()
 
@@ -295,6 +316,11 @@ func _start(first: int, second: int, mode := "solo") -> void:
 	for id in peers:
 		invites.erase(_invite_of(id))
 		_stop_waiting(id)
+	if matches.size() / 2 >= max_matches:
+		for id in peers:
+			_say(id, "目前對戰場次已滿（%d 場），請稍後再試" % max_matches)
+		_push_lobby()
+		return
 	var chars := []
 	for id in peers:
 		chars.append([lobby[id].char, lobby[id].partner] if mode == "duo" else lobby[id].char)
@@ -302,7 +328,7 @@ func _start(first: int, second: int, mode := "solo") -> void:
 	sim.freeze = Sim.INTRO_TICKS
 	_stage = (_stage + 1) % STAGES
 	var m := {"match": Match.new(sim), "peers": peers, "mode": mode,
-		"seen": [Time.get_ticks_msec(), Time.get_ticks_msec()], "stage": _stage,
+		"told": {}, "seen": [Time.get_ticks_msec(), Time.get_ticks_msec()], "stage": _stage,
 		"names": peers.map(func(p): return gate.players[p].name if gate.players.has(p) else "")}
 	_match_serial += 1
 	m["id"] = _match_serial
@@ -310,6 +336,7 @@ func _start(first: int, second: int, mode := "solo") -> void:
 	for side in 2:
 		matches[peers[side]] = m
 		started.rpc_id(peers[side], side, chars, _stage)
+	_pace()
 	_push_lobby()
 	print("match start %s" % [peers])
 
@@ -351,6 +378,10 @@ func _send_lobby() -> void:
 				"left_ms": maxi(0, v.until - Time.get_ticks_msec())}
 		if not _reachable(id):
 			continue
+		if matches.has(id):  # 對戰中用不到名單：開打時送一次，打完回大廳再送
+			if matches[id].told.has(id):
+				continue
+			matches[id].told[id] = true
 		lobby_state.rpc_id(id, list, {"id": id, "char": lobby[id].char, "partner": lobby[id].partner,
 			"avatar": lobby[id].avatar, "waiting": id in waiting.values(), "invite": info})
 
@@ -377,11 +408,24 @@ func send_input(first: int, bits: PackedByteArray, ack: int, advantage: int) -> 
 	m.seen[side] = Time.get_ticks_msec()
 	var out: Array = m.match.receive(side, first, bits, ack, advantage)
 	relay.rpc_id(m.peers[1 - side], out[0], out[1], out[2], out[3])
-	flush()
-	for i in 2:
-		_correct(m, i)
-	if m.match.sim.winner != -2:
-		_finish(m, m.match.sim.winner, "")
+	_behind[m.id] = m
+
+# 這一圈收到的輸入都轉出去之後，才跑權威模擬
+func _simulate() -> void:
+	var todo := _behind.values()
+	_behind.clear()
+	for m in todo:
+		if not matches.has(m.peers[0]) or matches[m.peers[0]] != m:
+			continue  # 同一圈裡已經因為斷線結束
+		var before: int = m.match.frame
+		var start := Time.get_ticks_usec() if stats.on() else 0
+		m.match.advance()
+		if stats.on():
+			stats.simulated(Time.get_ticks_usec() - start, m.match.frame - before)
+		for i in 2:
+			_correct(m, i)
+		if m.match.sim.winner != -2:
+			_finish(m, m.match.sim.winner, "")
 
 @rpc("any_peer", "call_remote", "reliable")
 func report_checksum(at: int, sum: int) -> void:
@@ -404,7 +448,7 @@ func _correct(m: Dictionary, side: int) -> void:
 func ping(sent: int) -> void:
 	if multiplayer.is_server():
 		pong.rpc_id(multiplayer.get_remote_sender_id(), sent)
-		flush()
+		_unsent = true
 
 # 立刻送出排隊中的封包，不等下一個 frame
 func flush() -> void:
@@ -416,9 +460,17 @@ func flush() -> void:
 
 func _process(delta: float) -> void:
 	if multiplayer.is_server():
-		_expire_invites()
+		# 引擎在每圈開頭收完所有封包才呼叫 _process：這裡一次送出這一圈要轉發的，再做比較花時間的事
+		if _unsent or not _behind.is_empty():
+			_unsent = false
+			flush()
+			_simulate()
+		if not invites.is_empty():
+			_expire_invites()
 		if feed != null:
 			feed.poll()
+		if stats.on():
+			stats.loop(multiplayer.multiplayer_peer, lobby.size(), matches.size() / 2)
 		if _lobby_dirty and Time.get_ticks_msec() - _lobby_sent >= LOBBY_EVERY_MS:
 			_send_lobby()
 		return
@@ -445,10 +497,11 @@ func _physics_process(_delta: float) -> void:
 			if matches.has(m.peers[side]) and now - m.seen[side] > IDLE_TIMEOUT_MS:
 				_finish(m, 1 - side, "對手離線")
 	_ticks += 1
-	if _ticks % SPECTATE_EVERY == 0 and feed != null:
+	if feed != null:
 		var sent := {}
 		for m in matches.values():  # 兩個 peer 指向同一場
-			if not sent.has(m.id):
+			# 單數、雙數場輪流送，不要全部擠在同一個 tick
+			if m.id % SPECTATE_EVERY == _ticks % SPECTATE_EVERY and not sent.has(m.id):
 				sent[m.id] = true
 				feed.state(m.id, m.names, m.stage, m.match.sim)
 
@@ -458,6 +511,7 @@ func _finish(m: Dictionary, winner: int, reason: String, gone := 0) -> void:
 		matches.erase(id)
 		if id != gone and _reachable(id):
 			ended.rpc_id(id, winner, reason, final)
+	_pace()
 	_push_lobby()
 	if feed != null:
 		feed.end(m.id, m.names, m.stage, m.match.sim, winner, reason)

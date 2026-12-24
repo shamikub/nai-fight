@@ -10,19 +10,27 @@ const MAX_BACKLOG := 4096      # bytes。瀏覽器收得太慢時，unreliable �
 
 var enet := ENetMultiplayerPeer.new()
 var ws := WebSocketMultiplayerPeer.new()
-var max_players := 64          # 每種傳輸各自的上限
+const WS_POLL_USEC := 2000     # 多久收一次 WebSocket
+var max_peers := 256           # 每種傳輸的連線上限（防灌爆）；玩家人數上限在 net.gd
+
+# 統計（server_stats.gd）：WebSocket 收送的訊息數與位元組
+var ws_rx := 0
+var ws_tx := 0
+var ws_rx_bytes := 0
+var ws_tx_bytes := 0
 
 var _enet_ids := {}
 var _ws_ids := {}
 var _enet_refused := {}        # 被拒絕、還沒斷乾淨的 id
 var _ws_refused := {}
 var _open := false
+var _next_ws := 0
 var _target := 0
 var _mode := MultiplayerPeer.TRANSFER_MODE_RELIABLE
 var _channel := 0
 
 func listen(udp_port: int, ws_port: int, ws_bind: String) -> Error:
-	var err := enet.create_server(udp_port, max_players)
+	var err := enet.create_server(udp_port, max_peers)
 	if err != OK:
 		return err
 	err = ws.create_server(ws_port, ws_bind)
@@ -45,7 +53,7 @@ func _on_enet_connected(id: int) -> void:
 	peer_connected.emit(id)
 
 func _on_ws_connected(id: int) -> void:
-	if _enet_ids.has(id) or _ws_ids.size() >= max_players:
+	if _enet_ids.has(id) or _ws_ids.size() >= max_peers:
 		_ws_refused[id] = true
 		ws.disconnect_peer(id)
 		return
@@ -77,7 +85,11 @@ func flush() -> void:
 
 func _poll() -> void:
 	enet.poll()
-	ws.poll()
+	# 每條 WebSocket 都要一次系統呼叫才知道有沒有資料，人多時很花 CPU，所以不跟著主迴圈每圈都問
+	var now := Time.get_ticks_usec()
+	if now >= _next_ws:
+		_next_ws = now + WS_POLL_USEC
+		ws.poll()
 	_skip_refused()
 
 func _skip_refused() -> void:
@@ -93,7 +105,11 @@ func _get_available_packet_count() -> int:
 	return enet.get_available_packet_count() + ws.get_available_packet_count()
 
 func _get_packet_script() -> PackedByteArray:
-	var packet := _source().get_packet()
+	var from := _source()
+	var packet := from.get_packet()
+	if from == ws:
+		ws_rx += 1
+		ws_rx_bytes += packet.size()
 	_skip_refused()
 	return packet
 
@@ -126,9 +142,14 @@ func _put_enet(id: int, packet: PackedByteArray) -> Error:
 	return enet.put_packet(packet)
 
 func _put_ws(id: int, packet: PackedByteArray) -> Error:
-	if _mode != MultiplayerPeer.TRANSFER_MODE_RELIABLE and ws.get_peer(id).get_current_outbound_buffered_amount() > MAX_BACKLOG:
+	var link := ws.get_peer(id)
+	if link.get_ready_state() != WebSocketPeer.STATE_OPEN:
+		return OK  # 正在斷線，peer_disconnected 還沒輪到
+	if _mode != MultiplayerPeer.TRANSFER_MODE_RELIABLE and link.get_current_outbound_buffered_amount() > MAX_BACKLOG:
 		return OK
 	ws.set_target_peer(id)
+	ws_tx += 1
+	ws_tx_bytes += packet.size()
 	return ws.put_packet(packet)
 
 func _disconnect_peer(id: int, force: bool) -> void:
