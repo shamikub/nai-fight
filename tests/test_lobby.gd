@@ -1,0 +1,243 @@
+# 大廳：名單、邀請、接受、拒絕、逾時、取消、忙線、互邀、斷線、冒用。
+# 在同一個行程開一台伺服器和多個客戶端，實際走 UDP。
+extends SceneTree
+
+const Net := preload("res://scripts/net.gd")
+const Identity := preload("res://scripts/auth/identity.gd")
+
+var failures := 0
+var port := 20000 + randi() % 20000
+var server: Node
+var count := 0
+
+class Client:
+	var net: Node
+	var players := []
+	var me := {}
+	var notices := []
+	var starts := []
+	var names := []
+	var ends := []
+
+	func id() -> int:
+		return me.get("id", 0)
+
+	func invite() -> Dictionary:
+		return me.get("invite", {})
+
+	func sees(who: String) -> Array:
+		for p in players:
+			if p[1] == who:
+				return p
+		return []
+
+func check(ok: bool, what: String) -> void:
+	print(("PASS " if ok else "FAIL ") + what)
+	if not ok:
+		failures += 1
+
+func _initialize() -> void:
+	run.call_deferred()
+
+# 每一端有自己的 MultiplayerAPI，節點相對路徑一樣（Net），RPC 才對得上
+func node(label: String) -> Node:
+	var holder := Node.new()
+	holder.name = label
+	root.add_child(holder)
+	set_multiplayer(SceneMultiplayer.new(), holder.get_path())
+	var net := Net.new()
+	net.name = "Net"
+	holder.add_child(net)
+	return net
+
+func connect_client(nickname: String, character := "long", identity: RefCounted = null) -> Client:
+	var c := Client.new()
+	count += 1
+	c.net = node("c%d" % count)
+	if identity == null:
+		identity = Identity.open("")
+		identity.set_nickname(nickname)
+	c.net.identity = identity
+	c.net.character = character
+	c.net.lobby_changed.connect(func(p, m):
+		c.players = p
+		c.me = m)
+	c.net.notice.connect(func(t): c.notices.append(t))
+	c.net.match_started.connect(func(side, chars, _stage): c.starts.append([side, chars]))
+	c.net.gate.players_announced.connect(func(n): c.names = n)
+	c.net.match_ended.connect(func(w, reason, _s): c.ends.append([w, reason]))
+	c.net.join("127.0.0.1", port)
+	check(await until(func(): return c.id() != 0), "%s 進入大廳" % nickname)
+	return c
+
+# 等到條件成立；回傳是否在時限內成立
+func until(done: Callable, ms := 5000) -> bool:
+	var deadline := Time.get_ticks_msec() + ms
+	while not done.call():
+		if Time.get_ticks_msec() > deadline:
+			return false
+		await process_frame
+	return true
+
+# 讓該送的封包都送到（用來確認「沒有發生」的事）
+func settle() -> void:
+	await create_timer(0.3).timeout
+
+# 讓伺服器上進行中的比賽結束，雙方回到閒置
+func finish_matches() -> void:
+	for m in server.matches.values():
+		if server.matches.has(m.peers[0]):
+			server._finish(m, 0, "")
+	await settle()
+
+func run() -> void:
+	OS.set_environment("NAIJIA_DATA", "user://test_lobby_players.json")
+	DirAccess.remove_absolute("user://test_lobby_players.json")
+	server = node("srv")
+	check(server.start_server(port) == OK, "伺服器啟動")
+	check(server.invite_ms == 30000, "邀請逾時是 30 秒")
+
+	var a := await connect_client("甲", "long")
+	var b := await connect_client("乙", "wa")
+	var c := await connect_client("丙", "dan")
+	check(await until(func(): return a.players.size() == 3 and b.players.size() == 3 and c.players.size() == 3), "三人都看到完整名單")
+	check(a.sees("乙")[3] == false and a.sees("乙")[2].length() == 6, "名單有暱稱、短碼、閒置狀態")
+
+	# 邀請 / 拒絕
+	a.net.invite_player.rpc_id(1, b.id())
+	check(await until(func(): return not b.invite().is_empty() and not a.invite().is_empty()), "邀請送達，雙方看得到")
+	check(b.invite().incoming and b.invite().name == "甲" and b.invite().tag == b.sees("甲")[2], "邀請者的暱稱和短碼由伺服器決定")
+	check(not a.invite().incoming and a.invite().left_ms > 29000, "邀請方看到倒數")
+
+	# 忙線
+	c.net.invite_player.rpc_id(1, b.id())
+	check(await until(func(): return c.notices.has("對方忙線中")), "邀請正在被邀請的人：忙線")
+	c.net.invite_player.rpc_id(1, a.id())
+	check(await until(func(): return c.notices.count("對方忙線中") == 2), "邀請正在邀請別人的人：忙線")
+	# 第三人不能替別人回覆或取消
+	var serial: int = b.invite().serial
+	c.net.answer_invite.rpc_id(1, serial, true)
+	c.net.cancel_invite.rpc_id(1, serial)
+	a.net.answer_invite.rpc_id(1, serial, true)  # 邀請者自己不能替對方接受
+	await settle()
+	check(a.starts.is_empty() and server.invites.size() == 1, "別人不能接受或取消這個邀請")
+
+	b.net.answer_invite.rpc_id(1, serial, false)
+	check(await until(func(): return a.invite().is_empty() and b.invite().is_empty()), "拒絕後雙方清掉邀請")
+	check(await until(func(): return a.notices.has("乙 拒絕了邀請")) and a.starts.is_empty(), "邀請者收到拒絕通知")
+
+	# 取消，以及晚到的接受
+	a.net.invite_player.rpc_id(1, b.id())
+	await until(func(): return not b.invite().is_empty())
+	var old: int = b.invite().serial
+	a.net.cancel_invite.rpc_id(1, old)
+	check(await until(func(): return b.invite().is_empty() and b.notices.has("甲 取消了邀請")), "取消後對方收到通知")
+	c.net.invite_player.rpc_id(1, b.id())
+	await until(func(): return not b.invite().is_empty())
+	b.net.answer_invite.rpc_id(1, old, true)
+	check(await until(func(): return b.notices.has("邀請已失效")) and b.starts.is_empty(), "晚到的接受不會接到別人的新邀請")
+	c.net.cancel_invite.rpc_id(1, b.invite().serial)
+	await until(func(): return b.invite().is_empty())
+
+	# 逾時
+	server.invite_ms = 500
+	a.notices.clear()
+	b.notices.clear()
+	a.net.invite_player.rpc_id(1, b.id())
+	await until(func(): return not b.invite().is_empty())
+	var stale: int = b.invite().serial
+	check(await until(func(): return a.invite().is_empty() and b.invite().is_empty(), 3000), "逾時後邀請消失")
+	check(await until(func(): return a.notices.has("邀請逾時") and b.notices.has("邀請逾時")), "雙方收到逾時通知")
+	b.net.answer_invite.rpc_id(1, stale, true)
+	await settle()
+	check(b.starts.is_empty(), "逾時後不能再接受")
+	server.invite_ms = 30000
+
+	# 接受 → 各帶自己的角色開打 → 打完回大廳
+	b.net.set_character.rpc_id(1, "shu")
+	await until(func(): return b.me.char == "shu")
+	a.net.invite_player.rpc_id(1, b.id())
+	await until(func(): return not b.invite().is_empty())
+	b.net.answer_invite.rpc_id(1, b.invite().serial, true)
+	check(await until(func(): return a.starts.size() == 1 and b.starts.size() == 1), "接受後開打")
+	check(a.starts[0] == [0, ["long", "shu"]] and b.starts[0] == [1, ["long", "shu"]], "雙方各用自己選的角色")
+	check(a.names == ["甲", "乙"] and b.names == ["甲", "乙"], "對戰中顯示雙方暱稱")
+	check(await until(func(): return not c.sees("甲").is_empty() and c.sees("甲")[3] and c.sees("乙")[3]), "名單顯示對戰中")
+	check(c.starts.is_empty(), "第三人不受影響")
+	c.notices.clear()
+	c.net.invite_player.rpc_id(1, a.id())
+	check(await until(func(): return c.notices.has("對方忙線中")), "邀請對戰中的人：忙線")
+	a.net.invite_player.rpc_id(1, c.id())
+	a.net.find_match.rpc_id(1, true)
+	await settle()
+	check(c.invite().is_empty() and server.waiting == 0, "對戰中不能邀請或配對")
+	await finish_matches()
+	check(a.ends.size() == 1 and b.ends.size() == 1 and not c.sees("甲")[3], "打完回到閒置")
+
+	# 同時互邀：兩個封包在同一輪送出
+	a.net.invite_player.rpc_id(1, b.id())
+	b.net.invite_player.rpc_id(1, a.id())
+	check(await until(func(): return a.starts.size() == 2 and b.starts.size() == 2), "同時互邀直接開打")
+	await settle()
+	check(server.invites.is_empty() and server.matches.size() == 2 and a.starts.size() == 2, "互邀只開一場，沒有殘留邀請")
+	await finish_matches()
+
+	# 快速配對
+	a.net.find_match.rpc_id(1, true)
+	check(await until(func(): return a.me.waiting), "快速配對等待中")
+	a.net.find_match.rpc_id(1, false)
+	check(await until(func(): return not a.me.waiting), "快速配對可取消")
+	a.net.find_match.rpc_id(1, true)
+	await until(func(): return a.me.waiting)
+	c.net.invite_player.rpc_id(1, b.id())
+	await until(func(): return not b.invite().is_empty())
+	b.net.find_match.rpc_id(1, true)
+	check(await until(func(): return a.starts.size() == 3 and b.starts.size() == 3), "快速配對開打")
+	check(await until(func(): return c.invite().is_empty()) and server.invites.is_empty(), "配到後手上的邀請取消")
+	await finish_matches()
+
+	# 邀請途中斷線：邀請方離開
+	a.net.invite_player.rpc_id(1, b.id())
+	await until(func(): return not b.invite().is_empty())
+	b.notices.clear()
+	a.net.leave()
+	check(await until(func(): return b.invite().is_empty() and b.sees("甲").is_empty()), "邀請者離線：邀請取消、名單移除")
+	check(await until(func(): return b.notices.has("對方已離線，邀請取消")), "收到離線通知")
+
+	# 被邀請方沒打招呼就消失（不再收送封包），靠伺服器逾時發現
+	var d := await connect_client("丁")
+	b.net.invite_player.rpc_id(1, d.id())
+	await until(func(): return not d.invite().is_empty())
+	var dead: MultiplayerAPI = d.net.multiplayer
+	set_multiplayer(SceneMultiplayer.new(), d.net.get_parent().get_path())
+	var from := Time.get_ticks_msec()
+	check(await until(func(): return b.invite().is_empty() and b.sees("丁").is_empty(), 15000), "失聯的人會從名單移除")
+	print("  失聯偵測 %.1f 秒" % ((Time.get_ticks_msec() - from) / 1000.0))
+
+	# 同一把金鑰重連：舊的那筆移除，不會出現分身
+	var key := Identity.open("")
+	key.set_nickname("戊")
+	var e1 := await connect_client("戊", "long", key)
+	var e2 := await connect_client("戊", "long", key)
+	await settle()
+	check(b.players.filter(func(p): return p[1] == "戊").size() == 1, "同一身分只列一次")
+	check(b.sees("戊")[0] == e2.id() and e1.id() != e2.id(), "留下的是新連線")
+
+	# 同名不同人分得出來
+	var fake := await connect_client("丙")
+	await until(func(): return b.players.filter(func(p): return p[1] == "丙").size() == 2)
+	var twins: Array = b.players.filter(func(p): return p[1] == "丙")
+	check(twins.size() == 2 and twins[0][2] != twins[1][2], "同名玩家短碼不同")
+
+	# 對戰中斷線
+	b.ends.clear()
+	b.net.invite_player.rpc_id(1, c.id())
+	await until(func(): return not c.invite().is_empty())
+	c.net.answer_invite.rpc_id(1, c.invite().serial, true)
+	await until(func(): return server.matches.size() == 2)
+	c.net.leave()
+	check(await until(func(): return b.ends.size() == 1) and b.ends[0] == [0, "對手離線"], "對戰中對手離線判勝")
+	check(await until(func(): return server.matches.is_empty() and b.sees("丙")[0] == fake.id()), "比賽清掉，名單只剩在線的人")
+
+	print("failures=%d" % failures)
+	quit(1 if failures else 0)

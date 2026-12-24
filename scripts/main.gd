@@ -3,6 +3,7 @@ extends Node2D
 const Net := preload("res://scripts/net.gd")
 const Arena := preload("res://scripts/arena.gd")
 const Menu := preload("res://scripts/menu.gd")
+const Lobby := preload("res://scripts/lobby.gd")
 const Pad := preload("res://scripts/pad.gd")
 const Sim := preload("res://scripts/sim.gd")
 const Rollback := preload("res://scripts/rollback.gd")
@@ -15,6 +16,9 @@ var net: Node
 var arena: Node2D
 var pad: Control
 var menu: Control
+var lobby: Control
+var screen := "menu"  # menu、lobby、match、result
+var _round := 0      # 第幾場：結算畫面的計時器用來確認自己沒過期
 var address: LineEdit
 var button: Button
 var message: Label
@@ -23,6 +27,10 @@ var session: RefCounted  # 對戰中的 Rollback；null 代表不在對戰
 var name_tags: Node2D
 var side := 0
 var bot := false  # 只給自動化連線測試用，不是遊戲模式
+var _bot_invite := ""     # --invite <暱稱>：看到他閒置就邀請
+var _bot_accept := false  # --accept：收到邀請就接受
+var _bot_asked := false
+var _bot_played := false
 
 func _ready() -> void:
 	net = Net.new()
@@ -42,6 +50,8 @@ func _ready() -> void:
 	net.state_corrected.connect(_on_corrected)
 	net.match_ended.connect(_on_ended)
 	net.connection_lost.connect(_show_menu)
+	net.lobby_changed.connect(_on_lobby)
+	net.notice.connect(lobby.show_notice)
 	net.gate.players_announced.connect(name_tags.show_names)
 	if "--test-client" in args:
 		bot = true
@@ -51,6 +61,8 @@ func _ready() -> void:
 		net.gate.players_announced.connect(func(n): print("test: names=%s" % ",".join(PackedStringArray(n))))
 		address.text = _arg(args, "--test-client", "127.0.0.1")
 		menu.select(_arg(args, "--char", "long"))
+		_bot_invite = _arg(args, "--invite", "")
+		_bot_accept = "--accept" in args
 		_connect()
 
 func _arg(args: PackedStringArray, flag: String, fallback: String) -> String:
@@ -102,6 +114,18 @@ func _build_ui() -> void:
 	message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	menu.side_box.add_child(message)
 	menu.picked.connect(func(_c): arena.sfx.play("select"))
+	lobby = Lobby.new()
+	lobby.theme = theme
+	lobby.visible = false
+	add_child(lobby)
+	lobby.character_picked.connect(_pick_character)
+	lobby.invite_requested.connect(func(id): net.invite_player.rpc_id(1, id))
+	lobby.invite_answered.connect(func(serial, yes): net.answer_invite.rpc_id(1, serial, yes))
+	lobby.invite_cancelled.connect(func(serial): net.cancel_invite.rpc_id(1, serial))
+	lobby.quick_match.connect(func(on): net.find_match.rpc_id(1, on))
+	lobby.left.connect(func():
+		net.leave()
+		_show_menu(""))
 	ping_label = Label.new()
 	ping_label.position = Vector2(540, 84)
 	ping_label.custom_minimum_size = Vector2(200, 0)
@@ -130,13 +154,59 @@ func _connect() -> void:
 		cfg.set_value("net", "address", text)
 		cfg.set_value("net", "character", menu.chosen)
 		cfg.save(SETTINGS)
+	lobby.reset()
 	button.disabled = true
 	message.text = "連線中…"
 	net.character = menu.chosen
 	if net.join(parts[0], port) != OK:
 		_show_menu("位址格式錯誤")
 
+func _pick_character(code: String) -> void:
+	menu.select(code)
+	net.character = code
+	net.set_character.rpc_id(1, code)
+	var cfg := ConfigFile.new()
+	cfg.load(SETTINGS)
+	cfg.set_value("net", "character", code)
+	cfg.save(SETTINGS)
+
+func _on_lobby(players: Array, me: Dictionary) -> void:
+	lobby.update(players, me)
+	if screen == "menu":
+		_show_lobby()
+	if bot and not _bot_played:
+		_bot_lobby(players, me)
+
+func _show_lobby() -> void:
+	screen = "lobby"
+	session = null
+	pad.visible = false
+	pad.clear()
+	name_tags.clear()
+	menu.visible = false
+	arena.visible = false
+	arena.reset()
+	lobby.visible = true
+
+# 自動化測試：依參數邀請、接受，或走快速配對
+func _bot_lobby(players: Array, me: Dictionary) -> void:
+	if _bot_accept:
+		if not me.invite.is_empty() and me.invite.incoming:
+			net.answer_invite.rpc_id(1, me.invite.serial, true)
+	elif _bot_invite.is_empty():
+		if not _bot_asked:
+			_bot_asked = true
+			net.find_match.rpc_id(1, true)
+	elif me.invite.is_empty():
+		for p in players:
+			if p[1] == _bot_invite and not p[3]:
+				net.invite_player.rpc_id(1, p[0])
+
 func _on_started(s: int, chars: Array, stage: int) -> void:
+	screen = "match"
+	_round += 1
+	_bot_played = true
+	lobby.visible = false
 	side = s
 	arena.reset()
 	arena.side = s
@@ -169,20 +239,34 @@ func _on_ended(winner: int, reason: String, state: Dictionary) -> void:
 		print("test: ended winner=%d hp=%s" % [winner, hp])
 		if session != null:
 			print("test: side=%d ping=%dms frame=%d %s" % [side, net.ping_ms, session.frame, session.stats()])
-		get_tree().quit(0)
-		return
-	net.leave()
+		if _bot_invite.is_empty() and not _bot_accept:
+			get_tree().quit(0)
+			return
 	var full: String = text if reason.is_empty() else "%s（%s）" % [text, reason]
+	if screen != "match":  # 不在對戰卻收到結束：伺服器拒絕連線（例如版本不符）
+		net.leave()
+		_show_menu(full)
+		return
+	screen = "result"
 	session = null
 	pad.visible = false
 	pad.clear()
+	var ended_round := _round
 	await get_tree().create_timer(2.5).timeout  # 先看完 K.O. 和勝利動作
-	_show_menu(full)
+	if screen != "result" or _round != ended_round:
+		return
+	_show_lobby()
+	lobby.show_notice(full)
+	if bot:
+		print("test: back in lobby")
+		get_tree().quit(0)
 
 func _show_menu(text: String) -> void:
 	if bot:
 		printerr("test: " + text)
 		get_tree().quit(1)
+	screen = "menu"
+	lobby.visible = false
 	session = null
 	pad.visible = false
 	pad.clear()
@@ -196,7 +280,7 @@ func _show_menu(text: String) -> void:
 func _physics_process(_delta: float) -> void:
 	if ping_label == null:
 		return
-	ping_label.text = "ping %d ms" % net.ping_ms if net.ping_ms >= 0 and not (menu.visible and not button.disabled) else ""
+	ping_label.text = "ping %d ms" % net.ping_ms if net.ping_ms >= 0 and not (screen == "menu" and not button.disabled) else ""
 	if session == null:
 		return
 	multiplayer.poll()  # 先收對手的輸入再模擬，少一個 frame 的延遲
