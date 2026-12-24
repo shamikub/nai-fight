@@ -57,6 +57,7 @@ func _init() -> void:
 	_test_movement()
 	_test_commands()
 	_test_combos()
+	_test_routes()
 	_test_round()
 	_test_state()
 	_test_pad()
@@ -228,6 +229,55 @@ func _test_combos() -> void:
 	run(s, 0, 0, lp.total - 4)
 	run(s, Sim.LK, 0, 5)
 	check(s.fighters[0].act == "lk", "收招前幾格的按鍵會保留")
+
+# 招式表列的主要連招；前一招碰到對手的當下輸入下一招
+const ROUTES := {
+	"long": ["lp hp sp1", "c_lk c_lp c_hp sp1", "lk hk", "c_lk c_hk"],
+	"wa": ["lk hk", "c_lp c_hp sp1", "c_lk c_hk", "lp lk sp3", "hp sp1"],
+	"dan": ["lp hp sp1", "c_lk c_lp c_hp sp1", "hp sp3", "c_lk c_hk"],
+	"shu": ["lk hp hk sp3", "c_lk c_lp c_hp sp1", "lp lk hp sp1", "j_lk j_hk"],
+}
+
+func _perform(s: Sim, mv: Dictionary) -> void:
+	if mv.motion == "":
+		s.step([mv.button | (Sim.DOWN if mv.stance == "crouch" else 0), 0])
+		return
+	var dirs := []
+	for ch in mv.motion:
+		dirs.append(int(ch))
+	motion(s, 0, dirs, mv.button)
+
+func _test_routes() -> void:
+	for c in ROUTES:
+		for route: String in ROUTES[c]:
+			var s := close(130, [c, "long"])
+			var total := 0
+			var ok := true
+			var prev := {}
+			if route.begins_with("j_"):
+				run(s, Sim.UP, 0, 16)
+			for id in route.split(" "):
+				var mv := s.move(0, id)
+				total += mv.damage
+				if not prev.is_empty():
+					# 一般招等打中再按；指令技照實際打法，在前一招打中前就開始搖
+					while s.fighters[0].act == prev.id and not s.fighters[0].hit and s.fighters[0].t < prev.total - 1 \
+							and (mv.motion == "" or s.fighters[0].t < prev.startup - 3):
+						s.step([0, 0])
+				_perform(s, mv)
+				for tick in Sim.BUFFER:
+					if s.fighters[0].act == id:
+						break
+					s.step([0, 0])
+				ok = ok and s.fighters[0].act == id
+				prev = mv
+			run(s, 0, 0, prev.startup + prev.active)
+			check(ok and lost(s, 1) == total and s.fighters[1].combo == route.split(" ").size(),
+				"%s 連招 %s（傷害 %d）" % [c, route, total])
+	var s := close(240, ["wa", "long"])
+	_perform(s, s.move(0, "sp1"))
+	run(s, 0, 0, 50)
+	check(lost(s, 1) == s.move(0, "sp1").damage and s.fighters[1].x - s.fighters[0].x < 240 * Sim.SUB, "鋼索舌把對手拉近")
 
 func _test_round() -> void:
 	var s := close()

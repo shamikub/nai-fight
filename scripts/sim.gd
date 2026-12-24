@@ -106,7 +106,9 @@ static func _parse_move(src: Dictionary) -> Dictionary:
 		return {}
 	var mv := {"id": String(src.id), "stance": stance, "motion": motion, "button": BUTTON_NAMES[cmd],
 		"height": String(src.height), "cancel_into": Array(src.cancel_into),
-		"knockdown": bool(src.get("knockdown", false)), "hitbox": []}
+		"knockdown": bool(src.get("knockdown", false)), "hitbox": [],
+		# 起手／命中／收招的逐格張數，只給畫面播圖用
+		"frames": Array(src.get("frames", [])).map(func(v): return int(v))}
 	for v in src.hitbox:
 		mv.hitbox.append(int(v))
 	for key in ["startup", "active", "recovery", "damage", "hitstun", "blockstun", "push"]:
