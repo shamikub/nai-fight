@@ -45,12 +45,13 @@ else
 fi
 
 # 透過大廳邀請打一場（走手機端的畫面流程），打完雙方回到大廳
-timeout 120 "$G" --headless --path . -- --test-client "127.0.0.1:$PORT" --name 受邀 --accept >"$log/a" 2>&1 &
+timeout 120 "$G" --headless --path . -- --test-client "127.0.0.1:$PORT" --name 受邀 --accept --home >"$log/a" 2>&1 &
 a=$!
 timeout 120 "$G" --headless --path . -- --test-client "127.0.0.1:$PORT" --name 邀請 --invite 受邀 >"$log/b" 2>&1
 wait $a
-echo "== 大廳邀請"
+echo "== 大廳邀請（受邀方停在首頁）"
 grep -h -E '^test:' "$log/a" "$log/b"
+grep -q 'test: invite on home' "$log/a"
 for f in a b; do
 	grep -q 'test: names=邀請,受邀' "$log/$f"
 	grep -q 'test: back in lobby' "$log/$f"

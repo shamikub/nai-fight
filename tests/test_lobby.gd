@@ -18,6 +18,7 @@ class Client:
 	var starts := []
 	var names := []
 	var ends := []
+	var refusals := []
 
 	func id() -> int:
 		return me.get("id", 0)
@@ -66,6 +67,7 @@ func connect_client(nickname: String, character := "long", identity: RefCounted 
 	c.net.match_started.connect(func(side, chars, _stage): c.starts.append([side, chars]))
 	c.net.gate.players_announced.connect(func(n): c.names = n)
 	c.net.match_ended.connect(func(w, reason, _s): c.ends.append([w, reason]))
+	c.net.refused.connect(func(t): c.refusals.append(t))
 	c.net.join("127.0.0.1", port)
 	check(await until(func(): return c.id() != 0), "%s 進入大廳" % nickname)
 	return c
@@ -104,15 +106,16 @@ func run() -> void:
 	check(a.sees("乙")[3] == false and a.sees("乙")[2].length() == 6, "名單有暱稱、短碼、閒置狀態")
 
 	# 邀請 / 拒絕
-	a.net.invite_player.rpc_id(1, b.id())
+	a.net.invite_player.rpc_id(1, b.id(), "solo")
 	check(await until(func(): return not b.invite().is_empty() and not a.invite().is_empty()), "邀請送達，雙方看得到")
 	check(b.invite().incoming and b.invite().name == "甲" and b.invite().tag == b.sees("甲")[2], "邀請者的暱稱和短碼由伺服器決定")
 	check(not a.invite().incoming and a.invite().left_ms > 29000, "邀請方看到倒數")
 
+	check(b.invite().mode == "solo" and a.invite().mode == "solo", "邀請帶模式")
 	# 忙線
-	c.net.invite_player.rpc_id(1, b.id())
+	c.net.invite_player.rpc_id(1, b.id(), "solo")
 	check(await until(func(): return c.notices.has("對方忙線中")), "邀請正在被邀請的人：忙線")
-	c.net.invite_player.rpc_id(1, a.id())
+	c.net.invite_player.rpc_id(1, a.id(), "solo")
 	check(await until(func(): return c.notices.count("對方忙線中") == 2), "邀請正在邀請別人的人：忙線")
 	# 第三人不能替別人回覆或取消
 	var serial: int = b.invite().serial
@@ -127,12 +130,12 @@ func run() -> void:
 	check(await until(func(): return a.notices.has("乙 拒絕了邀請")) and a.starts.is_empty(), "邀請者收到拒絕通知")
 
 	# 取消，以及晚到的接受
-	a.net.invite_player.rpc_id(1, b.id())
+	a.net.invite_player.rpc_id(1, b.id(), "solo")
 	await until(func(): return not b.invite().is_empty())
 	var old: int = b.invite().serial
 	a.net.cancel_invite.rpc_id(1, old)
 	check(await until(func(): return b.invite().is_empty() and b.notices.has("甲 取消了邀請")), "取消後對方收到通知")
-	c.net.invite_player.rpc_id(1, b.id())
+	c.net.invite_player.rpc_id(1, b.id(), "solo")
 	await until(func(): return not b.invite().is_empty())
 	b.net.answer_invite.rpc_id(1, old, true)
 	check(await until(func(): return b.notices.has("邀請已失效")) and b.starts.is_empty(), "晚到的接受不會接到別人的新邀請")
@@ -143,7 +146,7 @@ func run() -> void:
 	server.invite_ms = 500
 	a.notices.clear()
 	b.notices.clear()
-	a.net.invite_player.rpc_id(1, b.id())
+	a.net.invite_player.rpc_id(1, b.id(), "solo")
 	await until(func(): return not b.invite().is_empty())
 	var stale: int = b.invite().serial
 	check(await until(func(): return a.invite().is_empty() and b.invite().is_empty(), 3000), "逾時後邀請消失")
@@ -156,7 +159,7 @@ func run() -> void:
 	# 接受 → 各帶自己的角色開打 → 打完回大廳
 	b.net.set_character.rpc_id(1, "shu")
 	await until(func(): return b.me.char == "shu")
-	a.net.invite_player.rpc_id(1, b.id())
+	a.net.invite_player.rpc_id(1, b.id(), "solo")
 	await until(func(): return not b.invite().is_empty())
 	b.net.answer_invite.rpc_id(1, b.invite().serial, true)
 	check(await until(func(): return a.starts.size() == 1 and b.starts.size() == 1), "接受後開打")
@@ -165,9 +168,9 @@ func run() -> void:
 	check(await until(func(): return not c.sees("甲").is_empty() and c.sees("甲")[3] and c.sees("乙")[3]), "名單顯示對戰中")
 	check(c.starts.is_empty(), "第三人不受影響")
 	c.notices.clear()
-	c.net.invite_player.rpc_id(1, a.id())
+	c.net.invite_player.rpc_id(1, a.id(), "solo")
 	check(await until(func(): return c.notices.has("對方忙線中")), "邀請對戰中的人：忙線")
-	a.net.invite_player.rpc_id(1, c.id())
+	a.net.invite_player.rpc_id(1, c.id(), "solo")
 	a.net.find_match.rpc_id(1, true)
 	await settle()
 	check(c.invite().is_empty() and server.waiting == 0, "對戰中不能邀請或配對")
@@ -175,8 +178,8 @@ func run() -> void:
 	check(a.ends.size() == 1 and b.ends.size() == 1 and not c.sees("甲")[3], "打完回到閒置")
 
 	# 同時互邀：兩個封包在同一輪送出
-	a.net.invite_player.rpc_id(1, b.id())
-	b.net.invite_player.rpc_id(1, a.id())
+	a.net.invite_player.rpc_id(1, b.id(), "solo")
+	b.net.invite_player.rpc_id(1, a.id(), "solo")
 	check(await until(func(): return a.starts.size() == 2 and b.starts.size() == 2), "同時互邀直接開打")
 	await settle()
 	check(server.invites.is_empty() and server.matches.size() == 2 and a.starts.size() == 2, "互邀只開一場，沒有殘留邀請")
@@ -189,7 +192,7 @@ func run() -> void:
 	check(await until(func(): return not a.me.waiting), "快速配對可取消")
 	a.net.find_match.rpc_id(1, true)
 	await until(func(): return a.me.waiting)
-	c.net.invite_player.rpc_id(1, b.id())
+	c.net.invite_player.rpc_id(1, b.id(), "solo")
 	await until(func(): return not b.invite().is_empty())
 	b.net.find_match.rpc_id(1, true)
 	check(await until(func(): return a.starts.size() == 3 and b.starts.size() == 3), "快速配對開打")
@@ -197,7 +200,7 @@ func run() -> void:
 	await finish_matches()
 
 	# 邀請途中斷線：邀請方離開
-	a.net.invite_player.rpc_id(1, b.id())
+	a.net.invite_player.rpc_id(1, b.id(), "solo")
 	await until(func(): return not b.invite().is_empty())
 	b.notices.clear()
 	a.net.leave()
@@ -206,7 +209,7 @@ func run() -> void:
 
 	# 被邀請方沒打招呼就消失（不再收送封包），靠伺服器逾時發現
 	var d := await connect_client("丁")
-	b.net.invite_player.rpc_id(1, d.id())
+	b.net.invite_player.rpc_id(1, d.id(), "solo")
 	await until(func(): return not d.invite().is_empty())
 	var dead: MultiplayerAPI = d.net.multiplayer
 	set_multiplayer(SceneMultiplayer.new(), d.net.get_parent().get_path())
@@ -223,6 +226,14 @@ func run() -> void:
 	check(b.players.filter(func(p): return p[1] == "戊").size() == 1, "同一身分只列一次")
 	check(b.sees("戊")[0] == e2.id() and e1.id() != e2.id(), "留下的是新連線")
 
+	check(e1.refusals == ["這個身分在別的地方上線了"] and not e1.net.online, "舊連線收到原因並下線")
+	c.notices.clear()
+	c.net.invite_player.rpc_id(1, b.id(), "duo")
+	check(await until(func(): return c.notices.has("雙人換角尚未開放")) and b.invite().is_empty(), "雙人模式先擋下")
+	c.net.invite_player.rpc_id(1, b.id(), "亂填")
+	await settle()
+	check(b.invite().is_empty() and server.invites.is_empty(), "不認得的模式不理")
+
 	# 同名不同人分得出來
 	var fake := await connect_client("丙")
 	await until(func(): return b.players.filter(func(p): return p[1] == "丙").size() == 2)
@@ -231,7 +242,7 @@ func run() -> void:
 
 	# 對戰中斷線
 	b.ends.clear()
-	b.net.invite_player.rpc_id(1, c.id())
+	b.net.invite_player.rpc_id(1, c.id(), "solo")
 	await until(func(): return not c.invite().is_empty())
 	c.net.answer_invite.rpc_id(1, c.invite().serial, true)
 	await until(func(): return server.matches.size() == 2)
