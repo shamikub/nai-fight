@@ -11,6 +11,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 WORKDIR /game
 COPY project.godot main.tscn ./
 COPY scripts scripts
+COPY data data
 RUN useradd -m game
 USER game
 EXPOSE 7777/udp
