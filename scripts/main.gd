@@ -59,7 +59,9 @@ func _ready() -> void:
 	var args := OS.get_cmdline_user_args()
 	if "--server" in args:
 		var port := int(_arg(args, "--port", str(Net.DEFAULT_PORT)))
-		if net.start_server(port) != OK:
+		# --ws-port：另外收瀏覽器（沒有加密，前面要有 HTTPS 代理，見 play/）
+		var ws_port := int(_arg(args, "--ws-port", "0"))
+		if net.start_server(port, ws_port, _arg(args, "--ws-bind", "*")) != OK:
 			printerr("cannot listen on port %d" % port)
 			get_tree().quit(1)
 		return
@@ -109,6 +111,8 @@ func _load_settings() -> void:
 	_server = str(cfg.get_value("net", "address", ""))
 	character = _known(cfg.get_value("net", "character", ""))
 	partner = _known(cfg.get_value("net", "partner", "xiao"))
+	if OS.has_feature("web"):  # 網頁版固定連回送出這個網頁的主機
+		_server = Net.page_server()
 	_keep_apart()
 	avatar = _known(cfg.get_value("ui", "avatar", character))
 	volume = clampf(float(cfg.get_value("ui", "volume", 0.8)), 0.0, 1.0)
@@ -306,7 +310,7 @@ func _send_team() -> void:
 func _battle() -> void:
 	arena.sfx.play("go")
 	if net.identity.nickname.is_empty() or _server.is_empty():
-		_open_settings("先取暱稱、填伺服器位址，就能上線對戰")
+		_open_settings("先取個暱稱，就能上線對戰" if OS.has_feature("web") else "先取暱稱、填伺服器位址，就能上線對戰")
 		return
 	_refused = false
 	if net.online and _linked == _link_key():
@@ -320,12 +324,17 @@ func _link_key() -> String:
 
 func _join() -> void:
 	_linked = _link_key()
-	var parts := _server.split(":")
-	var port := int(parts[1]) if parts.size() == 2 else Net.DEFAULT_PORT
+	var address := _server
+	var port := Net.DEFAULT_PORT
+	if not _server.contains("://"):  # ws:// 和 wss:// 是完整網址，不拆
+		var parts := _server.split(":")
+		address = parts[0]
+		if parts.size() == 2:
+			port = int(parts[1])
 	pages.lobby.reset()
 	popup.show_invite({})
 	net.character = character
-	if net.join(parts[0], port) != OK:
+	if net.join(address, port) != OK:
 		net.leave()
 		_on_refused("伺服器位址格式錯誤")
 		return

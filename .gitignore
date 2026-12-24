@@ -3,5 +3,6 @@ build/
 *.apk
 *.idsig
 *.keystore
+/certs/
 
 __pycache__/

@@ -1,0 +1,32 @@
+{
+	admin off
+	auto_https disable_redirects
+	servers {
+		protocols h1 h2
+		# 網址打成 http:// 時，在同一個埠轉到 https://
+		listener_wrappers {
+			http_redirect
+			tls
+		}
+	}
+}
+
+{$NAIJIA_SITE} {
+	{$NAIJIA_TLS}
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		Content-Security-Policy "frame-ancestors 'none'"
+	}
+	handle /ws {
+		reverse_proxy {$NAIJIA_WS}
+	}
+	handle {
+		root * /srv
+		# 每次都向伺服器確認有沒有新版（有 ETag，沒變就不重新下載），避免新舊版混用
+		header Cache-Control no-cache
+		file_server {
+			precompressed br gzip
+		}
+	}
+}

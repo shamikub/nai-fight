@@ -17,5 +17,6 @@ COPY assets/app/splash.png assets/app/
 RUN useradd -m game && mkdir /data && chown game /data
 USER game
 ENV NAIJIA_DATA=/data/players.json
-EXPOSE 7777/udp
-CMD ["godot", "--headless", "--path", "/game", "--", "--server"]
+# 7780 是給瀏覽器的 WebSocket（沒有加密），只讓 play/ 的 HTTPS 代理連，不要對外開
+EXPOSE 7777/udp 7780/tcp
+CMD ["godot", "--headless", "--path", "/game", "--", "--server", "--ws-port", "7780"]

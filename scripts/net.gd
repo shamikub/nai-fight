@@ -1,16 +1,19 @@
 # 連線層：伺服器負責大廳（名單、邀請、配對）、立刻轉發輸入、跑權威模擬；手機端用 rollback.gd 預測與回滾。
 # 對戰中的輸入走 unreliable（靠封包內的冗餘輸入補掉包），其餘走 reliable。
+# 手機走 ENet（UDP），瀏覽器走 WebSocket；訊息和驗證完全相同，見 docs/protocol.md。
 extends Node
 
 const Sim := preload("res://scripts/sim.gd")
 const Match := preload("res://scripts/match.gd")
 const Gate := preload("res://scripts/auth/gate.gd")
+const ServerPeer := preload("res://scripts/server_peer.gd")
 const SpectateFeed := preload("res://scripts/spectate_feed.gd")
 const DEFAULT_PORT := 7777
 const PROTOCOL := 9
 const STAGES := 3
 const IDLE_TIMEOUT_MS := 10000  # 對戰中這麼久沒送輸入就判離線
 const PING_EVERY_MS := 500
+const SILENCE_MS := 8000.0      # WebSocket：這麼久沒收到 pong 就當作斷線（ENet 自己會判斷）
 const INVITE_TIMEOUT_MS := 30000
 const SPECTATE_EVERY := 2       # 每幾個 physics tick 送一次觀戰快照（30 Hz）
 const LOBBY_EVERY_MS := 50  # 大廳狀態最多多久廣播一次
@@ -24,7 +27,7 @@ signal state_corrected(frame: int, state: Dictionary)
 signal match_ended(winner: int, reason: String, state: Dictionary)
 signal connection_lost(text: String)
 # 畫面要用的介面（大廳頁、邀請彈窗只需要這些）：
-# 上線 join(位址, 埠)、下線 leave()；連上並通過驗證就列入名單，不必停在大廳頁。
+# 上線 join(位址, 埠)（位址是 ws:// 或 wss:// 開頭就走 WebSocket）、下線 leave()；連上並通過驗證就列入名單，不必停在大廳頁。
 # 送給伺服器（.rpc_id(1, …)）：invite_player(peer id, 模式)、answer_invite(編號, 接受)、
 #   cancel_invite(編號)、set_character(代號)、set_partner(代號)、set_avatar(代號)、find_match(開或關, 模式)
 # players: [[peer id, 暱稱, ID 短碼, 對戰中, 頭貼]]（含自己）
@@ -50,6 +53,7 @@ var _ticks := 0
 var ping_ms := -1         # 手機端：到伺服器的來回時間
 var online := false       # 手機端：已列入線上名單
 var _last_ping := 0
+var _silent := 0.0        # 客戶端：幾毫秒沒收到 pong
 var identity: RefCounted  # 手機端：暱稱與金鑰
 var gate: Node = Gate.new()
 
@@ -57,9 +61,19 @@ func _init() -> void:
 	gate.name = "Gate"    # 兩端的節點路徑要一致，RPC 才對得上
 	add_child(gate)
 
-func start_server(port: int) -> Error:
-	var peer := ENetMultiplayerPeer.new()
-	var err := peer.create_server(port, 64)
+# ws_port 是 0 就只收手機。WebSocket 沒有加密，對外要由 HTTPS 代理轉進來（play/）
+func start_server(port: int, ws_port := 0, ws_bind := "*") -> Error:
+	var peer: MultiplayerPeer
+	var enet: ENetMultiplayerPeer
+	var err: Error
+	if ws_port > 0:
+		peer = ServerPeer.new()
+		enet = peer.enet
+		err = peer.listen(port, ws_port, ws_bind)
+	else:
+		enet = ENetMultiplayerPeer.new()
+		peer = enet
+		err = enet.create_server(port, 64)
 	if err != OK:
 		return err
 	multiplayer.server_relay = false  # 玩家之間不需要知道彼此
@@ -70,19 +84,30 @@ func start_server(port: int) -> Error:
 	feed = SpectateFeed.new()
 	multiplayer.peer_disconnected.connect(_on_peer_left)
 	# 斷線要在幾秒內發現，名單和邀請才不會卡著（ENet 預設最久 30 秒）
-	multiplayer.peer_connected.connect(func(id): peer.get_peer(id).set_timeout(32, 3000, 8000))
+	multiplayer.peer_connected.connect(func(id):
+		if ws_port <= 0 or peer.is_enet(id):
+			enet.get_peer(id).set_timeout(32, 3000, 8000))
 	Engine.max_fps = 1000  # 收到封包後 1ms 內處理，又不會占滿一顆 CPU
-	print("server listening on udp %d" % port)
+	print("server listening on udp %d%s" % [port, ", ws %s:%d" % [ws_bind, ws_port] if ws_port > 0 else ""])
 	return OK
 
 func join(address: String, port: int) -> Error:
 	leave()
-	var peer := ENetMultiplayerPeer.new()
-	var err := peer.create_client(address, port)
+	var peer: MultiplayerPeer
+	var err: Error
+	if address.contains("://"):
+		peer = WebSocketMultiplayerPeer.new()
+		peer.handshake_timeout = 8.0
+		err = peer.create_client(address)
+	else:
+		peer = ENetMultiplayerPeer.new()
+		err = peer.create_client(address, port)
 	if err != OK:
 		return err
 	ping_ms = -1
-	peer.get_peer(1).set_timeout(32, 3000, 8000)  # 連不上或斷線幾秒內就知道，才能重試
+	_silent = 0.0
+	if peer is ENetMultiplayerPeer:
+		peer.get_peer(1).set_timeout(32, 3000, 8000)  # 連不上或斷線幾秒內就知道，才能重試
 	gate.attach_client(multiplayer, identity, _on_rejected)
 	multiplayer.multiplayer_peer = peer
 	multiplayer.connected_to_server.connect(_on_connected)
@@ -90,16 +115,25 @@ func join(address: String, port: int) -> Error:
 	multiplayer.server_disconnected.connect(_on_server_gone)
 	return OK
 
+# 網頁版：和網頁同一個主機、同一個埠的 /ws
+static func page_server() -> String:
+	return str(JavaScriptBridge.eval("(location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws'", true))
+
 func leave() -> void:
 	for pair in [[multiplayer.connected_to_server, _on_connected], [multiplayer.connection_failed, _on_failed],
 			[multiplayer.server_disconnected, _on_server_gone]]:
 		if pair[0].is_connected(pair[1]):
 			pair[0].disconnect(pair[1])
-	if multiplayer.multiplayer_peer is ENetMultiplayerPeer:
+	if _linked():
 		multiplayer.multiplayer_peer.close()
 	multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
 	online = false
 	ping_ms = -1
+
+# 有真的網路連線（沒連線時是 OfflineMultiplayerPeer）
+func _linked() -> bool:
+	var peer := multiplayer.multiplayer_peer
+	return peer != null and not peer is OfflineMultiplayerPeer
 
 func _on_connected() -> void:
 	status.emit("已連上伺服器，進入大廳…")
@@ -125,7 +159,7 @@ func enter_lobby(version: int, choice: String) -> void:
 		return
 	var id := multiplayer.get_remote_sender_id()
 	if version != PROTOCOL:
-		refuse.rpc_id(id, "版本不符，請更新 App")
+		refuse.rpc_id(id, "版本不符，請更新 App；網頁版請重新整理")
 		return
 	if lobby.has(id) or not gate.players.has(id) or not choice in Sim.CHARS:
 		return
@@ -281,9 +315,12 @@ func _start(first: int, second: int, mode := "solo") -> void:
 
 # 對方可能已經斷線、但事件還沒輪到處理；這時送 RPC 會噴錯
 func _reachable(id: int) -> bool:
-	var peer := multiplayer.multiplayer_peer as ENetMultiplayerPeer
-	return peer != null and id in multiplayer.get_peers() \
-		and peer.get_peer(id).get_state() == ENetPacketPeer.STATE_CONNECTED
+	var peer := multiplayer.multiplayer_peer
+	if peer == null or not id in multiplayer.get_peers():
+		return false
+	if peer is ServerPeer:
+		return peer.reachable(id)
+	return peer is ENetMultiplayerPeer and peer.get_peer(id).get_state() == ENetPacketPeer.STATE_CONNECTED
 
 func _say(id: int, text: String) -> void:
 	if _reachable(id):
@@ -371,11 +408,13 @@ func ping(sent: int) -> void:
 
 # 立刻送出排隊中的封包，不等下一個 frame
 func flush() -> void:
-	var peer := multiplayer.multiplayer_peer as ENetMultiplayerPeer
-	if peer != null and peer.host != null:
+	var peer := multiplayer.multiplayer_peer
+	if peer is ServerPeer:
+		peer.flush()
+	elif peer is ENetMultiplayerPeer and peer.host != null:
 		peer.host.flush()
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	if multiplayer.is_server():
 		_expire_invites()
 		if feed != null:
@@ -386,8 +425,14 @@ func _process(_delta: float) -> void:
 	var peer := multiplayer.multiplayer_peer
 	var now := Time.get_ticks_msec()
 	# 身分驗證期間不能送，見 auth/gate.gd
-	if peer is ENetMultiplayerPeer and gate.admitted and peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED \
-			and now - _last_ping >= PING_EVERY_MS:
+	if not _linked() or not gate.admitted or peer.get_connection_status() != MultiplayerPeer.CONNECTION_CONNECTED:
+		return
+	if peer is WebSocketMultiplayerPeer:
+		_silent += minf(delta, 0.1) * 1000.0  # 分頁在背景時不會跑，回來那一格不能一次算成很久
+		if _silent > SILENCE_MS:
+			_on_server_gone()
+			return
+	if now - _last_ping >= PING_EVERY_MS:
 		_last_ping = now
 		ping.rpc_id(1, now)
 
@@ -464,6 +509,7 @@ func corrected(at: int, state: Dictionary) -> void:
 @rpc("authority", "call_remote", "unreliable")
 func pong(sent: int) -> void:
 	ping_ms = Time.get_ticks_msec() - sent
+	_silent = 0.0
 
 @rpc("authority", "call_remote", "reliable")
 func ended(winner: int, reason: String, state: Dictionary) -> void:
