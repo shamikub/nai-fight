@@ -8,6 +8,7 @@ PORT=${PORT:-7788}
 "$G" --headless --path . --import >/dev/null 2>&1
 "$G" --headless --path . --script tests/test_sim.gd
 "$G" --headless --path . --script tests/test_net.gd
+"$G" --headless --path . --script tests/test_result.gd
 lobby_log=$(mktemp)
 "$G" --headless --path . --script tests/test_lobby.gd 2>&1 | tee "$lobby_log"
 ! grep -E 'SCRIPT ERROR' "$lobby_log"
