@@ -62,7 +62,7 @@ with tempfile.TemporaryDirectory() as tmp:
     old = spec.old_cells(os.path.join(ROOT, "assets/chars"), "wa")[0]
     RED, BLUE = (220, 30, 30), (30, 30, 220)
     r, same, new = run({"walk_1": png(RED), "walk_2": png(BLUE), "punch_active": png(RED), "punch_recovery": png(BLUE),
-                        "punch2_active": png(RED), "jump_flip": png(RED), "portrait": png(BLUE),
+                        "punch2_active": png(RED), "jump_flip": png(RED), "portrait": png(BLUE), "ult_active": png(RED),
                         "sk1_active": png(BLUE, (1152, 768), x=(500, 400, 1100, 719))}, tmp)
     check(r.returncode == 0 and not same, "合格的圖會換進去 " + r.stderr[-300:])
     check(new.keys() == old.keys(), "格名和格數不變")
@@ -70,7 +70,9 @@ with tempfile.TemporaryDirectory() as tmp:
     check(near(color(new["punch_a_0"]), RED) and near(color(new["punch2_r_0"]), BLUE), "起手、打擊、收招對到正確的格")
     check(new["sk1_a_0"].size == (1152, 768) and new["sk1_a_0"].getchannel("A").getbbox() == (500, 400, 1101, 720), "寬畫布位置正確")
     check(os.path.exists(os.path.join(tmp, "chars/wa_front.png")), "portrait 換選單立繪")
-    kept = [n for n in old if n.startswith(("idle", "kick", "ult", "win", "punch_s"))]
+    mouth = spec.old_cells(os.path.join(tmp, "chars"), "wa")[1]
+    check(mouth["ult_a_0"] == mouth["ult_a_1"], "同一張圖的每一格嘴巴位置相同")
+    kept = [n for n in old if n.startswith(("idle", "kick", "ult_s", "win", "punch_s"))]
     check(all(new[n].getchannel("A").getbbox() == old[n].getchannel("A").getbbox() for n in kept), "沒交的動作沿用舊圖，位置不變")
 
     for text, files in {

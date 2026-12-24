@@ -100,8 +100,8 @@ def old_cells(chars, code):
     return cells, {name: v[6:8] for name, v in table.items()}
 
 
-def convert(cells, new):
-    """用新圖蓋掉對應的格子，回傳換掉的格名。"""
+def convert(cells, mouth, new):
+    """用新圖蓋掉對應的格子，回傳換掉的格名。同一張圖用在好幾格時，嘴巴位置也要一樣，舌頭才不會脫開。"""
     count = {}
     for name in cells:
         act = name.rsplit("_", 1)[0]
@@ -112,7 +112,10 @@ def convert(cells, new):
         if not have and act in ("punch2_r", "punch3_r", "kick2_r") and act[:-2] + "_active" in new:
             have = [n for n in [act[:-3] + "_recovery"] if n in new]
         for k in range(count.get(act, 0) if have else 0):
-            im = new[have[k * len(have) // count[act]]]
+            pick = k * len(have) // count[act]
+            im = new[have[pick]]
+            if act != "flip":
+                mouth[f"{act}_{k}"] = mouth[f"{act}_{-(-pick * count[act] // len(have))}"]
             cells[f"{act}_{k}"] = spin(im, k) if act == "flip" else im
             done.append(f"{act}_{k}")
     return done
@@ -149,7 +152,7 @@ def main():
         if not os.path.exists(os.path.join(a.out, code + ".json")):
             print(f"{code} 還沒有基本圖集：先用 render.py 算一套，缺圖才有得退"); failed = True; continue
         cells, mouth = old_cells(a.out, code)
-        done = convert(cells, new)
+        done = convert(cells, mouth, new)
         with tempfile.TemporaryDirectory() as tmp:
             for name, im in cells.items():
                 im.save(os.path.join(tmp, name + ".png"), compress_level=1)
