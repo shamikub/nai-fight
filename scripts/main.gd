@@ -18,6 +18,8 @@ const Warmup := preload("res://scripts/ui/warmup.gd")
 const Result := preload("res://scripts/ui/result.gd")
 const PerfMeter := preload("res://scripts/ui/perf_meter.gd")
 const SpriteAtlas := preload("res://scripts/sprite_atlas.gd")
+const Audio := preload("res://scripts/audio.gd")
+const Music := preload("res://scripts/music.gd")
 const SETTINGS := "user://settings.cfg"
 const RETRY_MS := 5000
 
@@ -37,7 +39,9 @@ var character := "wa"
 var partner := "xiao"    # 雙人換角的第二隻，不會和 character 相同
 var _team_sent := []     # 上次補送給伺服器的 [連線, 先發, 接替]
 var avatar := "wa"
-var volume := 0.8
+var music_volume := 0.8
+var sfx_volume := 0.8
+var music: Node
 var _round := 0           # 第幾場：結算畫面的計時器用來確認自己沒過期
 var _want_lobby := false  # 按了「戰鬥」，連上後進大廳
 var _server := ""         # 已儲存的伺服器位址
@@ -111,7 +115,9 @@ func _load_settings() -> void:
 	partner = _known(cfg.get_value("net", "partner", "xiao"))
 	_keep_apart()
 	avatar = _known(cfg.get_value("ui", "avatar", character))
-	volume = clampf(float(cfg.get_value("ui", "volume", 0.8)), 0.0, 1.0)
+	var old := float(cfg.get_value("ui", "volume", 0.8))  # 舊版只有一個總音量：兩個都沿用
+	music_volume = clampf(float(cfg.get_value("ui", "music", old)), 0.0, 1.0)
+	sfx_volume = clampf(float(cfg.get_value("ui", "sfx", old)), 0.0, 1.0)
 	show_fps = bool(cfg.get_value("ui", "fps", false))
 
 # 舊版存的角色可能已經換掉
@@ -127,17 +133,20 @@ func _store() -> void:
 	cfg.set_value("net", "character", character)
 	cfg.set_value("net", "partner", partner)
 	cfg.set_value("ui", "avatar", avatar)
-	cfg.set_value("ui", "volume", volume)
+	cfg.set_value("ui", "music", music_volume)
+	cfg.set_value("ui", "sfx", sfx_volume)
 	cfg.set_value("ui", "fps", show_fps)
 	cfg.save(SETTINGS)
 
-func _set_volume(value: float) -> void:
-	volume = value
-	AudioServer.set_bus_volume_db(0, linear_to_db(maxf(value, 0.0001)))
-	AudioServer.set_bus_mute(0, value <= 0.0)
+func _set_volume(bus: String, value: float) -> void:
+	if bus == Audio.MUSIC:
+		music_volume = value
+	else:
+		sfx_volume = value
+	Audio.set_volume(bus, value)
 
 func _open_settings(hint := "") -> void:
-	pages.settings.open(net.identity.nickname, avatar, _server, volume, hint)
+	pages.settings.open(net.identity.nickname, avatar, _server, music_volume, sfx_volume, hint)
 	_open("settings")
 
 func _save_settings(nickname: String, face: String, address: String) -> void:
@@ -168,6 +177,8 @@ func _save_settings(nickname: String, face: String, address: String) -> void:
 func _build_ui() -> void:
 	ThemeDB.fallback_font = Kit.font(500)
 	add_child(Warmup.new())
+	music = Music.new()
+	add_child(music)
 	arena = Arena.new()
 	add_child(arena)
 	hud = Hud.new()
@@ -194,9 +205,10 @@ func _build_ui() -> void:
 		_open("dojo"))
 	home.picked.connect(_pick)
 	pages.settings.saved.connect(_save_settings)
-	pages.settings.volume_changed.connect(func(v):
-		_set_volume(v)
-		arena.sfx.play("select")
+	pages.settings.volume_changed.connect(func(bus, v):
+		_set_volume(bus, v)
+		if bus == Audio.SFX:
+			arena.sfx.play("select")
 		_store())
 	pages.settings.show_fps = show_fps
 	pages.settings.fps_toggled.connect(func(on):
@@ -212,7 +224,8 @@ func _build_ui() -> void:
 	popup.team_picked.connect(_pick_team)
 	popup.answered.connect(func(serial, yes): net.answer_invite.rpc_id(1, serial, yes))
 	popup.cancelled.connect(func(serial): net.cancel_invite.rpc_id(1, serial))
-	_set_volume(volume)
+	_set_volume(Audio.MUSIC, music_volume)
+	_set_volume(Audio.SFX, sfx_volume)
 	pages.home.select(character)
 	get_tree().root.size_changed.connect(_fit)
 	get_tree().quit_on_go_back = false
@@ -234,6 +247,8 @@ func _open(page: String) -> void:
 		net.find_match.rpc_id(1, false, "solo")  # 離開大廳就取消排隊，但保持上線
 	screen = page
 	session = null
+	if page != "match":  # 對戰的曲子等知道場景再放（_on_started）
+		music.play("lobby" if page == "lobby" else "home")
 	if page != "lobby":
 		_want_lobby = false
 	for key in pages:
@@ -260,6 +275,11 @@ func _refresh_home(problem := "") -> void:
 	popup.my_partner = partner
 
 func _notification(what: int) -> void:
+	# 切到背景時聲音停住，回來接著播
+	if what in [NOTIFICATION_APPLICATION_PAUSED, NOTIFICATION_APPLICATION_FOCUS_OUT]:
+		Audio.set_background(get_tree(), true)
+	elif what in [NOTIFICATION_APPLICATION_RESUMED, NOTIFICATION_APPLICATION_FOCUS_IN]:
+		Audio.set_background(get_tree(), false)
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST:  # Android 返回鍵
 		if popup != null and popup.visible or screen in ["match", "result"]:
 			return
@@ -391,6 +411,7 @@ func _on_started(s: int, chars: Array, stage: int) -> void:
 	arena.side = s
 	arena.stage = stage
 	arena.visible = true
+	music.play(Music.STAGES[stage % Music.STAGES.size()])
 	var sim := Sim.new(chars)
 	sim.freeze = Sim.INTRO_TICKS
 	pad.duo = sim.duo()
@@ -433,12 +454,13 @@ func _on_ended(winner: int, reason: String, state: Dictionary) -> void:
 		if session != null:
 			print("test: side=%d ping=%dms frame=%d %s" % [side, net.ping_ms, session.frame, session.stats()])
 		if _bot_invite.is_empty() and not _bot_accept:
-			get_tree().quit(0)
+			_quit()
 			return
 	if screen != "match":
 		return
 	screen = "result"
 	session = null
+	music.play("")  # 讓勝負的聲音聽得清楚
 	pad.visible = false
 	pad.clear()
 	var ended_round := _round
@@ -456,7 +478,7 @@ func _on_ended(winner: int, reason: String, state: Dictionary) -> void:
 			var code: String = last_shot.chars[i]
 			return {"code": code, "name": hud.names[i] if str(hud.names[i]) != "" else Kit.NAMES[code]}
 		result.play(outcome, who.call(side), who.call(1 - side), "%d : %d" % [last_shot.f[side].wins, last_shot.f[1 - side].wins], arena.stage, 2.2 if bot else 6.5)
-		arena.sfx.play("win" if outcome == "win" else "lose")
+		arena.sfx.voice(last_shot.chars[side], "win" if outcome == "win" else "lose")
 		get_tree().create_timer(0.4).timeout.connect(func():  # 已經被演出蓋住，不用再畫
 			if screen == "result" and _round == ended_round:
 				arena.visible = false
@@ -470,7 +492,7 @@ func _on_ended(winner: int, reason: String, state: Dictionary) -> void:
 		pages.lobby.show_notice(reason)
 	if bot:
 		print("test: back in lobby")
-		get_tree().quit(0)
+		_quit()
 
 func _physics_process(_delta: float) -> void:
 	if hud == null:
@@ -505,6 +527,13 @@ func _physics_process(_delta: float) -> void:
 		pad.swap_ready = 0.0 if shot.f[side].bench_hp <= 0 else 1.0 - float(shot.f[side].swap_cd) / Sim.SWAP_CD
 
 # ---- 自動化測試 ----
+
+# 先停掉聲音、讓音訊執行緒放手再結束，引擎才不會回報資源沒釋放
+func _quit() -> void:
+	Audio.background = true
+	get_tree().call_group(Audio.GROUP, "stop")
+	await get_tree().create_timer(0.2).timeout
+	get_tree().quit(0)
 
 # 依參數邀請、接受，或走快速配對
 func _bot_lobby(players: Array, me: Dictionary) -> void:

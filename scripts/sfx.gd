@@ -1,17 +1,26 @@
-# 音效在啟動時用程式合成，不需要音檔。
+# 角色音效是 assets/audio/sfx 的檔案（tools/audio/make_audio.py 合成）；
+# 格擋、跳躍、K.O. 這些共通音效在啟動時用程式合成。
 extends Node
 
+const Audio := preload("res://scripts/audio.gd")
+const Sim := preload("res://scripts/sim.gd")
 const RATE := 22050
+const PATH := "res://assets/audio/sfx/%s_%s.wav"
+const KINDS := ["swing_l", "swing_h", "hit_l", "hit_h", "hurt", "cast", "ult", "win", "lose"]
+const VOICES := 16    # 同時最多幾個聲音，超過就蓋掉最早的
+const REPEAT_MS := 40 # 同一個聲音這麼短的時間內不重疊播，避免加倍變大聲
 var _sounds := {}
 var _players: Array[AudioStreamPlayer] = []
 var _next := 0
+var _last := {}  # 聲音名稱 -> 上次播的時間
+
+signal played(key: String)
 
 func _ready() -> void:
 	# 名稱: [長度秒, 起始頻率, 結束頻率, 雜訊比例, 音量]
-	var table := {"hit": [0.12, 220.0, 60.0, 0.6, 0.7], "heavy": [0.28, 160.0, 35.0, 0.55, 0.9],
-		"block": [0.1, 900.0, 700.0, 0.15, 0.5], "swing": [0.09, 500.0, 200.0, 0.85, 0.25],
-		"jump": [0.14, 250.0, 600.0, 0.05, 0.35], "special": [0.45, 180.0, 900.0, 0.3, 0.55],
-		"ult": [1.1, 60.0, 1200.0, 0.45, 0.8], "ko": [1.0, 300.0, 30.0, 0.4, 0.9],
+	Audio.setup()
+	var table := {"block": [0.1, 900.0, 700.0, 0.15, 0.5], "jump": [0.14, 250.0, 600.0, 0.05, 0.35],
+		"charge": [0.16, 200.0, 800.0, 0.2, 0.4], "ko": [1.0, 300.0, 30.0, 0.4, 0.9],
 		"go": [0.35, 660.0, 990.0, 0.0, 0.5], "select": [0.07, 700.0, 900.0, 0.0, 0.35]}
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 7
@@ -32,40 +41,32 @@ func _ready() -> void:
 		wav.mix_rate = RATE
 		wav.data = data
 		_sounds[key] = wav
-	_sounds["win"] = _tune([[523.0, 0.13], [659.0, 0.13], [784.0, 0.13], [1047.0, 0.24], [784.0, 0.12], [1047.0, 0.6]], 0.0)
-	_sounds["lose"] = _tune([[392.0, 0.32], [370.0, 0.32], [349.0, 0.32], [330.0, 0.95]], 0.035)
-	for i in 8:
+	for code in Sim.CHARS:
+		for kind in KINDS:
+			_sounds[code + "_" + kind] = load(PATH % [code, kind])
+	for i in VOICES:
 		var p := AudioStreamPlayer.new()
+		p.bus = Audio.SFX
+		p.add_to_group(Audio.GROUP)
 		add_child(p)
 		_players.append(p)
 
-# 短旋律：每個音 [頻率, 秒數]；bend 是往下滑和抖音的幅度
-func _tune(notes: Array, bend: float) -> AudioStreamWAV:
-	var data := PackedByteArray()
-	var phase := 0.0
-	for note in notes:
-		var count := int(note[1] * RATE)
-		var from := data.size()
-		data.resize(from + count * 2)
-		for i in count:
-			var k := float(i) / count
-			phase += TAU * note[0] * (1.0 - bend * k + bend * 0.5 * sin(i * 0.0017)) / RATE
-			var v := (sin(phase) + 0.4 * sin(phase * 2.0) + 0.22 * sin(phase * 3.0)) / 1.62
-			v *= 0.6 * pow(1.0 - k, 0.7) * minf(1.0, i / 120.0)
-			data.encode_s16(from + i * 2, int(v * 32000))
-	var wav := AudioStreamWAV.new()
-	wav.format = AudioStreamWAV.FORMAT_16_BITS
-	wav.mix_rate = RATE
-	wav.data = data
-	return wav
-
-func play(key: String) -> void:
-	if _players.is_empty():
+func play(key: String, gap_ms := REPEAT_MS) -> void:
+	if _players.is_empty() or Audio.background:
 		return
+	var now := Time.get_ticks_msec()
+	if now - int(_last.get(key, -10000)) < gap_ms:
+		return
+	_last[key] = now
+	played.emit(key)
 	var p := _players[_next]
 	_next = (_next + 1) % _players.size()
 	p.stream = _sounds[key]
 	p.play()
+
+# code 角色的聲音
+func voice(code: String, kind: String) -> void:
+	play(code + "_" + kind, 150 if kind == "hurt" else REPEAT_MS)
 
 # 播到一半就關程式時，先放掉聲音，引擎才不會回報資源沒釋放
 func _exit_tree() -> void:
