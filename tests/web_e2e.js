@@ -50,6 +50,7 @@ const need = (ok, what) => { console.log((ok ? 'PASS ' : 'FAIL ') + what); if (!
     await click(610, 627);                      // 戰鬥
     await sleep(1500);
     if (mode === 'duo') await click(220, 312);  // 雙人換角
+    await click(92, 535);                       // 換成第二排第一隻（奶霸）
     await shot('lobby');
     for (let i = 0; i < 10 && !log.includes('started'); i++) {
       await click(1140, 252);                   // 邀請名單第一位
