@@ -10,6 +10,7 @@ export NAIJIA_SPECTATE=localhost:$((PORT + 2))  # 用主機名稱，和 docker c
 "$G" --headless --path . --script tests/test_sim.gd
 "$G" --headless --path . --script tests/test_net.gd
 "$G" --headless --path . --script tests/test_sprites.gd
+"$G" --headless --path . --script tests/test_result.gd
 lobby_log=$(mktemp)
 "$G" --headless --path . --script tests/test_lobby.gd 2>&1 | tee "$lobby_log"
 ! grep -E 'SCRIPT ERROR' "$lobby_log"
