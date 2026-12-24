@@ -83,6 +83,6 @@ if a.sheet:
         im, box = crops[n]
         k = 0.68
         im = im.resize((round(im.width * k), round(im.height * k)), Image.LANCZOS)
-        page.paste(im, (x + cell // 2 + round((box[0] - FOOT[0]) * k), y + cell - 34 + round((box[1] - FOOT[1]) * k)), im)
+        page.paste(im, (x + cell // 2 + round((box[0] - FOOT[0]) * k), y + max(0, cell - 34 + round((box[1] - FOOT[1]) * k))), im)  # 跳太高的往下移，不蓋到上一列
         draw.text((x + 8, y + cell - 31), f"{LABELS.get(act(n), act(n))} {n.rsplit('_', 1)[1]}", fill="white", font=font)
     page.save(a.sheet, quality=90)

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 用法：GODOT=/path/to/godot tests/run.sh
-# 埠被占用時改用 PORT=xxxx（會用到 PORT 到 PORT+3）。
+# 埠被占用時改用 PORT=xxxx（會用到 PORT 到 PORT+4）。
 set -euo pipefail
 cd "$(dirname "$0")/.."
 G=${GODOT:-godot}
@@ -16,6 +16,9 @@ export NAIJIA_SPECTATE=localhost:$((PORT + 2))  # 用主機名稱，和 docker c
 lobby_log=$(mktemp)
 "$G" --headless --path . --script tests/test_lobby.gd 2>&1 | tee "$lobby_log"
 ! grep -E 'SCRIPT ERROR' "$lobby_log"
+# 同樣的情境，手機（UDP）和瀏覽器（WebSocket）混在同一個大廳
+"$G" --headless --path . --script tests/test_lobby.gd -- --mixed 2>&1 | tee "$lobby_log"
+! grep -E 'SCRIPT ERROR' "$lobby_log"
 
 if command -v python3 >/dev/null; then
 	python3 tests/test_spectate.py
@@ -23,7 +26,7 @@ fi
 
 # 一台伺服器 + 兩個客戶端實際走網路打一場
 log=$(mktemp -d)
-"$G" --headless --path . -- --server --port "$PORT" >"$log/server" 2>&1 &
+"$G" --headless --path . -- --server --port "$PORT" --ws-port $((PORT + 4)) --ws-bind 127.0.0.1 >"$log/server" 2>&1 &
 server=$!
 proxy=
 web=
@@ -31,11 +34,11 @@ trap 'kill $server $proxy $web 2>/dev/null || true' EXIT
 sleep 2
 kill -0 $server 2>/dev/null || { cat "$log/server"; exit 1; }
 
-# 用法：fight 名稱 客戶端要連的埠
+# 用法：fight 名稱 客戶端要連的埠 [另一方要連的位址]
 fight() {
 	timeout 120 "$G" --headless --path . -- --test-client "127.0.0.1:$2" >"$log/a" 2>&1 &
 	local a=$!
-	timeout 120 "$G" --headless --path . -- --test-client "127.0.0.1:$2" >"$log/b" 2>&1
+	timeout 120 "$G" --headless --path . -- --test-client "${3:-127.0.0.1:$2}" >"$log/b" 2>&1
 	wait $a
 	echo "== $1"
 	grep -h -E '^test:' "$log/a" "$log/b"
@@ -64,6 +67,8 @@ if command -v python3 >/dev/null; then
 else
 	echo "沒有 python3，略過爛網路實測"
 fi
+
+fight "手機 UDP 對 WebSocket" "$PORT" "ws://127.0.0.1:$((PORT + 4))"
 
 # 透過大廳邀請打一場（走手機端的畫面流程），打完雙方回到大廳
 timeout 120 "$G" --headless --path . -- --test-client "127.0.0.1:$PORT" --name 受邀 --accept --home >"$log/a" 2>&1 &

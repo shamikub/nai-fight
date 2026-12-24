@@ -9,9 +9,38 @@ Android 1v1 線上格鬥（Godot 4.8）。使用 rollback netcode：手機立即
 
     docker compose up -d --build
 
-雲端主機的防火牆要開 **UDP 7777**（對戰）和 **TCP 7778**（網頁觀戰）。
+雲端主機的防火牆要開 **UDP 7777**（手機對戰）、**TCP 7443**（網頁版）和 **TCP 7778**（網頁觀戰）。
+第一次 build 網頁版會下載 Godot 匯出範本（約 1.3 GB，核對 SHA512 後只留用到的部分），磁碟請留 5 GB；
+不想在主機上 build，就用 GitHub Actions 打包好的映像。
 玩家 ID 和暱稱存在 volume `players`（`docker compose down -v` 會一併刪掉）。
 不用 Docker 時，用環境變數 `NAIJIA_DATA` 指定存檔位置。
+
+## 網頁版（鍵盤玩，可和手機對打）
+
+電腦瀏覽器開 `https://<主機>:7443`，取個暱稱就能進大廳，和手機在同一份名單、互相邀請。不用填伺服器位址。
+
+| 鍵 | 動作 | 鍵 | 動作 |
+|---|---|---|---|
+| W | 跳 | J / K / L | 拳 / 腳 / 遠程 |
+| A / D | 左 / 右 | U / I | 技1 / 技2 |
+| S（按住） | 格擋 | O 或空白鍵 | 必殺 |
+| | | H | 換人（雙人換角） |
+
+Godot 網頁版一定要 HTTPS。憑證有三種，由 `play` 服務依序選用：
+
+1. **自己的憑證**：在 `docker-compose.yml` 旁邊的 `certs/` 放 `fullchain.pem` 和 `privkey.pem`。換憑證後執行 `docker compose restart play`。
+2. **有網域、自動申請**（Let's Encrypt，會自動續期）：網域指到這台主機、防火牆開 TCP 443，再執行
+   `NAIJIA_DOMAIN=game.example.com NAIJIA_PLAY_PORT=443 docker compose up -d`（或把這兩個變數寫進 `.env`），之後開 `https://game.example.com`。
+3. **都沒有**：用自簽憑證。瀏覽器第一次會跳「不安全」警告，按「進階」→「繼續前往」。憑證存在 volume `play`，重開不會換。
+
+- 身分（暱稱、金鑰）存在瀏覽器裡，換瀏覽器、換網址或清除網站資料就是新玩家；無痕視窗關掉就沒了。
+- 分頁切到背景時瀏覽器會暫停遊戲，對戰中超過 10 秒就判離線。
+- 瀏覽器走 TCP，網路掉包時會比手機容易停頓。手機仍走 UDP，不受影響。
+- 遊戲伺服器的 7780（WebSocket，沒有加密）只給 `play` 用，不要對外開。
+- 不用 Docker：先用 `godot --headless --path . --export-release Web build/web/index.html` 匯出，遊戲伺服器加上 `--ws-port 7780`，
+  再用任何 HTTPS 伺服器提供 `build/web`，並把 `/ws` 轉到 7780（可參考 `play/Caddyfile`）。
+
+連線訊息整理在 [docs/protocol.md](docs/protocol.md)。
 
 ## 網頁觀戰
 
@@ -38,7 +67,7 @@ Android 1v1 線上格鬥（Godot 4.8）。使用 rollback netcode：手機立即
 招式數值在 `data/moves/*.json`。介面共用元件在 `scripts/ui/kit.gd`，新頁面請套用。
 「設定」可以分開調音樂和音效的音量；切到背景時聲音停住，回來接著播。
 「設定」可以開「流暢度顯示」：畫面下方顯示最近一秒的每秒格數和最慢一格的時間。
-手機與伺服器的版本要一致（目前協定版本 9）。
+手機、網頁與伺服器的版本要一致（目前協定版本 9）。
 
 ## 素材
 
@@ -58,6 +87,7 @@ naiwahub.com 未標示授權，公開散布 APK 有侵權風險。特效由程�
 
     GODOT=/path/to/godot tests/run.sh
     GODOT=/path/to/godot tests/test_identity.sh
+    GODOT=/path/to/godot node tests/web_e2e.js https://localhost:7443/ 127.0.0.1:7777   # 真的瀏覽器對原生客戶端，要先 docker compose up，需要 playwright-core
 
 `run.sh` 包含模擬規則、回滾一致性、大廳邀請、網頁觀戰、模擬延遲與掉包的測試，以及實際走 UDP 打單挑和雙人換角
 （爛網路與網頁觀戰需要 `python3`）。
@@ -79,7 +109,7 @@ naiwahub.com 未標示授權，公開散布 APK 有侵權風險。特效由程�
 
 - 不用帳號：知道伺服器位址的人都能取暱稱加入；暱稱可以重複。
 - 身分綁在手機上，移除 App 或清除資料就會變成新玩家，也無法換手機帶走。
-- 遊戲連線沒有加密：驗證只保證私鑰持有人在連線當下在場，不防能竄改網路封包的人，
+- 手機的遊戲連線沒有加密：驗證只保證私鑰持有人在連線當下在場，不防能竄改網路封包的人，
   也不防惡意伺服器把挑戰轉給別台伺服器。
 - 伺服器上所有人都在同一個大廳（最多 64 人），沒有好友、封鎖或邀請次數限制。
 - 兩支手機之間（經伺服器）單程超過約 160ms 時，畫面會停下來等對手。

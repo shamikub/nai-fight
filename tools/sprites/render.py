@@ -18,6 +18,7 @@ ap.add_argument("--samples", type=int, default=24)
 ap.add_argument("--threads", type=int, default=2)
 ap.add_argument("--only", default="")
 ap.add_argument("--part", default="0/1")
+ap.add_argument("--portrait", action="store_true", help="只算選角用的 <代號>_front、<代號>_side")
 a = ap.parse_args()
 os.makedirs(a.out, exist_ok=True)
 bpy.ops.wm.open_mainfile(filepath=os.path.abspath(a.model), use_scripts=False)
@@ -25,6 +26,13 @@ bpy.context.view_layer.update()
 scene = bpy.context.scene
 
 meshes = [o for o in bpy.data.objects if o.type == "MESH"]
+if RIGS[a.code].get("weld"):
+    for o in meshes:
+        bm = bmesh.new()
+        bm.from_mesh(o.data)
+        bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-5)
+        bm.to_mesh(o.data)
+        bm.free()
 coords = {}
 for o in meshes:  # 頂點改成世界座標，之後直接寫回姿勢
     n = len(o.data.vertices)
@@ -178,6 +186,73 @@ parts = {o.name: coords[o] for o in meshes if o is not body}
 parts["mouth"] = np.array([RIGS[a.code]["mouth"]], float)
 rig = Rig(a.code, coords[body], edges.reshape(-1, 2), parts, arms)
 
+
+
+def wipe_glove(ob, v, on_arm):
+    """奶霸：照片貼圖把手套也印到後面的身體上，手一移開就露出來。
+    找出那一帶不是紫色的皮膚，連同周圍一圈，用外圍皮膚的顏色沿表面平滑補滿，再畫回貼圖。"""
+    from scipy.sparse import coo_matrix, diags
+    from scipy.sparse.linalg import spsolve
+    img = next(i for i in bpy.data.images if i.size[0])
+    w, h = img.size
+    px = np.array(img.pixels[:], np.float32).reshape(h, w, -1)
+    me = ob.data
+    n = len(me.vertices)
+    loop_v, uv = np.empty(len(me.loops), int), np.empty(len(me.loops) * 2)
+    me.loops.foreach_get("vertex_index", loop_v)
+    me.uv_layers.active.data.foreach_get("uv", uv)
+    uv = uv.reshape(-1, 2) * (w, h) - 0.5
+    x, y = (np.clip(np.rint(uv[:, k]).astype(int), 0, (w, h)[k] - 1) for k in (0, 1))
+    tint = px[y, x, :3]
+    r, g, b = tint.T
+    odd = np.zeros(n, bool)
+    odd[loop_v[~((b > g + 0.16) & (b > r + 0.02))]] = True
+    colour = np.stack([np.bincount(loop_v, tint[:, k], n) for k in range(3)], 1) / np.maximum(np.bincount(loop_v, minlength=n), 1)[:, None]
+    belly = (v[:, 0] > -0.34) & (v[:, 2] < 1.42)
+    eye, mouth = (np.linalg.norm(v - at, axis=1) for at in ((-0.15, -0.35, 1.79), (0, -0.40, 1.66)))
+    zone = (v[:, 0] < -0.02) & (v[:, 2] > 0.85) & (v[:, 2] < 1.85) & ~belly & (eye > 0.15) & (mouth > 0.15) & (on_arm < 0.97)
+    e = np.empty(len(me.edges) * 2, int)
+    me.edges.foreach_get("vertices", e)
+    e = e.reshape(-1, 2)
+    near = coo_matrix((np.ones(len(e) * 2), (np.r_[e[:, 0], e[:, 1]], np.r_[e[:, 1], e[:, 0]])), shape=(n, n)).tocsr()
+    bad = odd & zone
+    for _ in range(8):
+        bad = (near @ bad > 0) & zone
+    hole = np.flatnonzero(bad)
+    good = ~bad & ~odd  # 手套、肚皮的顏色不能滲進來：邊界只取紫色的皮膚
+    inner = near[hole][:, hole]
+    edge = near[hole][:, np.flatnonzero(good)]
+    lap = diags(np.asarray(inner.sum(1) + edge.sum(1)).ravel() + 1e-6) - inner
+    colour[hole] = np.stack([spsolve(lap.tocsc(), edge @ colour[good][:, k]) for k in range(3)], 1)
+    done = 0
+    for f in me.polygons:
+        vs = list(f.vertices)
+        if not bad[vs].all():
+            continue
+        li = list(f.loop_indices)
+        for k in range(1, len(vs) - 1):
+            tri = [0, k, k + 1]
+            p, c = uv[[li[t] for t in tri]], colour[[vs[t] for t in tri]]
+            lo, hi = np.floor(p.min(0)).astype(int) - 1, np.ceil(p.max(0)).astype(int) + 2
+            gx, gy = np.meshgrid(np.arange(max(lo[0], 0), min(hi[0], w)), np.arange(max(lo[1], 0), min(hi[1], h)))
+            m = np.array([p[1] - p[0], p[2] - p[0]]).T
+            size = np.linalg.det(m)
+            if abs(size) < 1e-9:
+                continue
+            s, t = np.linalg.inv(m) @ np.array([gx.ravel() - p[0, 0], gy.ravel() - p[0, 1]])
+            pad = 1.0 * max(np.ptp(p[:, 0]), np.ptp(p[:, 1])) / abs(size)  # 多畫約一個像素，免得接縫露出舊顏色
+            ok = (s > -pad) & (t > -pad) & (s + t < 1 + pad)
+            s, t = np.clip(s[ok], 0, 1), np.clip(t[ok], 0, 1)
+            px[gy.ravel()[ok], gx.ravel()[ok], :3] = c[0] + s[:, None] * (c[1] - c[0]) + t[:, None] * (c[2] - c[0])
+        done += 1
+    img.pixels.foreach_set(px.ravel())
+    img.update()
+    print("wiped", len(hole), "verts", done, "faces of", int(zone.sum()))
+
+
+if a.code == "ba":
+    wipe_glove(body, rig.body, rig.w["arm_near"])
+
 scene.render.engine = "CYCLES"
 scene.cycles.samples = a.samples
 scene.cycles.use_denoising = True
@@ -190,6 +265,9 @@ scene.render.use_border = True
 scene.render.use_crop_to_border = False
 scene.render.image_settings.file_format = "PNG"
 scene.render.image_settings.color_mode = "RGBA"
+for key in dir(scene.render):  # 不把本機路徑等資訊寫進 PNG
+    if key.startswith("use_stamp_"):
+        setattr(scene.render, key, False)
 scene.view_settings.view_transform = "Standard"
 scene.view_settings.look = "None"
 world = bpy.data.worlds.new("w")
@@ -214,7 +292,8 @@ for name, col, power, at in (("key", (1, .97, .9), 2.0, (-3, -6, 6)), ("cyan", (
     ob.rotation_euler = (-Vector(at)).to_track_quat("-Z", "Y").to_euler()
     scene.collection.objects.link(ob)
 
-todo = [(n, p) for n, p in frames(a.code).items() if not a.only or n in a.only.split(",")]
+poses = {a.code + "_front": {"yaw": 0}, a.code + "_side": {"yaw": 38}} if a.portrait else frames(a.code)
+todo = [(n, p) for n, p in poses.items() if not a.only or n in a.only.split(",")]
 part, total = map(int, a.part.split("/"))
 groups = list(dict.fromkeys(repr(sorted(p.items())) for _, p in todo))
 # 相同姿勢分到同一份，只算一次
@@ -240,6 +319,8 @@ for name, pose in [(n, p) for n, p in todo if groups.index(repr(sorted(p.items()
     x, z = pts[:, 0] / unit + 0.5, (pts[:, 2] - cam.location.z) / unit + 0.5
     scene.render.border_min_x, scene.render.border_max_x = max(x.min() - 0.02, 0), min(x.max() + 0.02, 1)
     scene.render.border_min_y, scene.render.border_max_y = max(z.min() - 0.02, 0), min(z.max() + 0.02, 1)
+    if "sink" in pose:
+        scene.render.border_min_y = 1 - 720 / 768
     scene.render.filepath = file
     bpy.ops.render.render(write_still=True)
 with open(os.path.join(a.out, f"mouth_{part}.json"), "w") as f:

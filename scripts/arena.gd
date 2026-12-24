@@ -6,6 +6,7 @@ const Kit := preload("res://scripts/ui/kit.gd")
 const Fx := preload("res://scripts/fx.gd")
 const Sfx := preload("res://scripts/sfx.gd")
 const SpriteAtlas := preload("res://scripts/sprite_atlas.gd")
+const MoveFx := preload("res://scripts/move_fx.gd")
 const FLOOR := 600.0
 const CHAR_NAMES := Kit.NAMES
 const COLORS := Kit.COLORS
@@ -29,7 +30,7 @@ var _under: Node2D    # 角色後面的特效
 var _fx: Node2D       # 角色前面的特效
 var _over: Node2D     # 招式光效
 var _marker: Node2D
-var _tongue: Node2D   # 奶蛙的舌頭，要蓋在兩隻角色上面
+var _tongue: Node2D   # 奶蛙的舌頭、泥漿和藤蔓：不發光、要蓋在兩隻角色上面
 var _shake := 0.0
 var _clock := 0.0
 var _hurt_flash := [0.0, 0.0]
@@ -411,20 +412,18 @@ func _draw_fighter(c: CanvasItem, i: int) -> void:
 		tint = Color(2.2, 0.9, 0.9)
 	elif f.meter >= Sim.MAX_METER:
 		tint = Color(1.12, 1.12, 1.18)
-	var mv: Dictionary = Sim.character(code).moves.get(f.move, {})
 	if f.get("slow", 0) > 0:
 		tint *= Color(0.62, 0.9, 0.55)
 	if f.get("frozen", 0) > 0:
 		tint *= Color(0.55, 0.7, 1.5)
-	if not mv.is_empty() and mv.behind and mv.damage == 0 and not mv.invuln.is_empty() \
-			and f.move_t >= mv.invuln[0] and f.move_t < mv.invuln[1]:
-		tint.a = 0.25  # 潛行、瞬步中
 	if f.act == "enter":  # 自動進場中打不到：閃爍提示
 		tint.a = 0.55 + 0.45 * float(int(_clock * 14.0) % 2)
+	if f.move != "":
+		tint.a *= MoveFx.alpha(code, f.move, _phase(f, Sim.character(code).moves[f.move]))
 	if f.move in ["sk1", "ult", "sk2"]:  # 殘影
 		for k in [2, 1]:
 			c.draw_set_transform(origin + Vector2(-d * 30 * k, 0), o.rot, o.scale * flip)
-			c.draw_texture_rect_region(atlas.texture, rect, part[0], Color(COLORS[code], 0.1 / k))
+			c.draw_texture_rect_region(atlas.texture, rect, part[0], Color(COLORS[code], 0.1 * tint.a / k))
 	c.draw_set_transform(origin, o.rot, o.scale * flip)
 	c.draw_texture_rect_region(atlas.texture, rect, part[0], tint)
 	c.draw_set_transform(Vector2.ZERO)
@@ -439,6 +438,22 @@ func _draw_tongues(c: CanvasItem) -> void:
 			var atlas := SpriteAtlas.of("wa")
 			var mouth: Vector2 = atlas.frames[_frame(i, atlas)][2]
 			_draw_tongue(c, f, Vector2(f.x, FLOOR + f.y) + mouth * Vector2(f.face, 1.0))
+		elif f.move != "" and MoveFx.has(snap.chars[i]):
+			MoveFx.solid(c, _shot_info(i))
+		if f.shot_t > 0 and MoveFx.has(f.shot_by):
+			var shot: Dictionary = Sim.character(f.shot_by).moves[f.shot]
+			MoveFx.projectile(c, f, shot, _shot_place(f), _clock)
+
+func _shot_info(i: int) -> RefCounted:
+	var f: Dictionary = snap.f[i]
+	var atlas := SpriteAtlas.of(snap.chars[i])
+	return MoveFx.shot(self, i, _phase(f, Sim.character(snap.chars[i]).moves[f.move]), atlas.frames[_frame(i, atlas)][2])
+
+# 飛行道具的判定框（畫面座標）；拋物線的落地後換成爆開的範圍
+func _shot_place(f: Dictionary) -> Rect2:
+	var mv: Dictionary = Sim.character(f.shot_by).moves[f.shot]
+	var box: Array = mv.burst if f.shot_phase == 1 and not mv.arc.is_empty() else mv.hitbox
+	return Rect2(f.shot_x + (box[0] if f.shot_dir > 0 else -box[0] - box[2]), FLOOR + f.shot_y + box[1], box[2], box[3])
 
 func _draw_tongue(c: CanvasItem, f: Dictionary, mouth: Vector2) -> void:
 	var mv: Dictionary = Sim.character("wa").moves[f.move]
@@ -492,9 +507,10 @@ func _draw_over(c: CanvasItem) -> void:
 			continue
 		var mv: Dictionary = Sim.character(snap.chars[i]).moves[f.move]
 		var ph := _phase(f, mv)
-		if f.move == "shot" and not mv.ranged:
-			continue
-		if _draw_effect(c, f, mv, ph, col):
+		if MoveFx.has(snap.chars[i]):
+			if MoveFx.glow(c, self, _shot_info(i)):
+				continue
+		elif f.move == "shot" or mv.low and _draw_quake(c, f, mv, ph, col):
 			continue
 		var box: Array = mv.hitbox
 		var y: float = foot.y + box[1] + box[3] / 2.0
@@ -599,109 +615,29 @@ func _slash(c: CanvasItem, centre: Vector2, r: float, d: float, thick: float, co
 			prev_out = out
 			prev_in = inner
 
-# 招式表上特別的招：畫出實際會打到的範圍。回傳 true 表示不用再畫一般拳腳的光效
-func _draw_effect(c: CanvasItem, f: Dictionary, mv: Dictionary, ph: Array, col: Color) -> bool:
-	var d: float = f.face
-	var foot := Vector2(f.x, FLOOR + f.y)
-	var on: bool = ph[0] == 1
-	var box: Array = mv.hitbox
-	var centre := foot + Vector2(d * (box[0] + box[2] / 2.0), box[1] + box[3] / 2.0)
-	if mv.charge > 0:  # 蓄氣
-		if on:
-			for k in 3:
-				var u := fmod(_clock * 1.8 + k / 3.0, 1.0)
-				c.draw_arc(foot + Vector2(0, -90), 120.0 * (1.0 - u) + 30.0, 0, TAU, 40, Color(col, u * 0.8), 3, true)
-		return true
-	if mv.counter:  # 架式
-		if on:
-			c.draw_arc(foot + Vector2(0, -105), 100.0 + 4.0 * sin(_clock * 20.0), 0, TAU, 48, Color(Kit.GOLD, 0.8), 5, true)
-		return true
-	if mv.damage == 0:  # 位移招
-		if ph[0] != 2:
-			c.draw_set_transform(Vector2(f.x, FLOOR + 2), 0, Vector2(1, 0.22))
-			c.draw_circle(Vector2.ZERO, 74, Color(col, 0.5))
-			c.draw_set_transform(Vector2.ZERO)
-		return true
-	if mv.ranged:  # 吼聲、光束
-		if on:
-			var a := centre - Vector2(d * box[2] / 2.0, 0)
-			var b := centre + Vector2(d * box[2] / 2.0, 0)
-			if mv.erase:
-				for k in 4:
-					var u := fmod(_clock * 2.5 + k / 4.0, 1.0)
-					var at := a.lerp(b, u)
-					c.draw_arc(at - Vector2(d * 40, 0), 30.0 + box[3] * 0.35 * u, (0.0 if d > 0 else PI) - 0.9, (0.0 if d > 0 else PI) + 0.9, 20, Color(col, 1.0 - u), 6, true)
-			else:
-				_beam(c, a, b, box[3] * 0.5, box[3] * 0.5, col, 0.9)
-				_beam(c, a, b, box[3] * 0.18, box[3] * 0.18, Color.WHITE, 0.9)
-		return true
-	if mv.at_foe:  # 藤蔓從地面冒出
-		var x: float = f.get("aim", f.x * Sim.SUB) / float(Sim.SUB)
-		var rise: float = ph[1] if ph[0] == 0 else 1.0
-		if ph[0] != 2:
-			for k in 3:
-				var base := Vector2(x + (k - 1) * 34, FLOOR)
-				var top: float = box[3] * (0.12 * rise if ph[0] == 0 else 0.6 + 0.4 * ph[1])
-				c.draw_polyline(PackedVector2Array([base, base + Vector2(10, -top * 0.5), base + Vector2(-6, -top)]), Color(col, 0.95), 7, true)
-		return true
-	if mv.sweep > 0:  # 大浪
-		if on:
-			var x: float = foot.x + d * (box[0] + box[2] / 2.0 + mv.sweep * (f.move_t - mv.startup))
-			for k in 3:
-				_slash(c, Vector2(x - d * (90 + k * 55), FLOOR - 230), 260.0 - k * 30, d, 60.0 - k * 12, col, 0.9 - k * 0.25, 1.1)
-		return true
-	if mv.hits > 1 and mv.command == "ULT" and box[2] >= 400:  # 天降豆子
-		if on:
-			for k in 16:
-				var u := fmod(_clock * 2.2 + k * 0.137, 1.0)
-				var p := Vector2(foot.x + d * (box[0] + fmod(k * 97.0, float(box[2]))), FLOOR - 520 + u * 500)
-				c.draw_circle(p, 13, Color(col, 0.95))
-				c.draw_line(p - Vector2(0, 44), p, Color(col, 0.45), 6)
-		return true
-	if mv.command == "SK1" and mv.hits > 1:  # 臭氣罩
-		if on:
-			for k in 9:
-				var u := fmod(_clock * 0.9 + k / 9.0, 1.0)
-				var p := foot + Vector2(cos(k * 2.4 + _clock) * (60 + 70 * u), -30 - u * 160)
-				Kit.glow(c, p, Vector2.ONE * (30 + 30 * u), Color(col, 0.7 * (1.0 - u)))
-		return true
-	if mv.low and on:  # 貼地的震波
-		var half: float = box[2] / 2.0
-		var mid: float = foot.x + d * (box[0] + half)
-		c.draw_set_transform(Vector2(mid, FLOOR), 0, Vector2(1, 0.2))
-		for k in 3:
-			var u := fmod(_clock * 3.0 + k / 3.0, 1.0)
-			c.draw_arc(Vector2.ZERO, half * u, 0, TAU, 48, Color(col, 1.0 - u), 14, true)
-		c.draw_set_transform(Vector2.ZERO)
-		return f.move == "ult"
-	return false
+# 貼地的招：地面震波，寬度就是判定框。回傳 true 表示不用再畫一般拳腳的光效
+func _draw_quake(c: CanvasItem, f: Dictionary, mv: Dictionary, ph: Array, col: Color) -> bool:
+	if ph[0] != 1:
+		return false
+	var half: float = mv.hitbox[2] / 2.0
+	c.draw_set_transform(Vector2(f.x + f.face * (mv.hitbox[0] + half), FLOOR), 0, Vector2(1, 0.2))
+	for k in 3:
+		var u := fmod(_clock * 3.0 + k / 3.0, 1.0)
+		c.draw_arc(Vector2.ZERO, half * u, 0, TAU, 48, Color(col, 1.0 - u), 14, true)
+	c.draw_set_transform(Vector2.ZERO)
+	return f.move == "ult"
 
 # 飛行道具：大小和位置就是判定框
 func _draw_shot(c: CanvasItem, i: int, col: Color) -> void:
 	var f: Dictionary = snap.f[i]
 	if f.shot_t <= 0:
 		return
-	var mv: Dictionary = Sim.character(f.shot_by).moves[f.shot]
+	if MoveFx.has(f.shot_by):  # 實體的，畫在 _draw_tongues
+		return
 	var d: float = f.shot_dir
-	var landed: bool = f.shot_phase == 1 and not mv.arc.is_empty()
-	var box: Array = mv.burst if landed else mv.hitbox
-	var centre := Vector2(f.shot_x + d * (box[0] + box[2] / 2.0), FLOOR + f.shot_y + box[1] + box[3] / 2.0)
-	if landed and mv.trap > 30:  # 陷阱：一灘貼在地上
-		c.draw_set_transform(Vector2(centre.x, FLOOR), 0, Vector2(1, 0.25))
-		c.draw_circle(Vector2.ZERO, box[2] / 2.0, Color(col, 0.7))
-		c.draw_arc(Vector2.ZERO, box[2] / 2.0 * (0.6 + 0.3 * sin(_clock * 6.0)), 0, TAU, 32, Color(1, 1, 1, 0.5), 4)
-		c.draw_set_transform(Vector2.ZERO)
-		return
-	if mv.fan > 0:  # 三顆分開畫
-		for k in 3:
-			if f.shot_mask & (1 << k):
-				continue
-			var at := centre + Vector2(0, (k - 1) * mv.fan * (mv.life - f.shot_t))
-			Kit.glow(c, at, Vector2.ONE * box[3], Color(col, 0.8))
-			c.draw_circle(at, box[3] * 0.4, Color(col, 0.9))
-			c.draw_circle(at, box[3] * 0.18, Color(1, 1, 1, 0.9))
-		return
-	var r := Vector2(box[2], box[3]) / 2.0
+	var place := _shot_place(f)
+	var centre := place.get_center()
+	var r := place.size / 2.0
 	Kit.glow(c, centre, r * 2.4, Color(col, 0.8))
 	for k in 3:  # 拖尾
 		c.draw_circle(centre - Vector2(d * r.x * (k + 1) * 0.7, 0), r.y * (0.8 - k * 0.2), Color(col, 0.3 - k * 0.08))

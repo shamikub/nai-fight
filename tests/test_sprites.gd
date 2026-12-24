@@ -21,9 +21,8 @@ func _go() -> void:
 	for code in Sim.CHARS:
 		var began := Time.get_ticks_msec()
 		var atlas := SpriteAtlas.of(code)
-		if atlas.still:  # 逐動作圖還沒到位：只要求單張圖和每個動作都挑得到
-			check(FileAccess.file_exists("res://assets/chars/%s_front.png" % code), "%s 缺正面圖" % code)
-			print("%s 暫用單張圖" % code)
+		check(not atlas.still, "%s 沒有逐動作圖" % code)
+		if atlas.still:
 			continue
 		var size: Vector2 = atlas.texture.get_size()
 		print("%s %d 格 %s 載入 %d ms，貼圖 %.1f MB" % [code, atlas.frames.size(), size, Time.get_ticks_msec() - began, atlas.texture.get_image().get_data_size() / 1048576.0])

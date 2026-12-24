@@ -3,6 +3,8 @@ extends "res://scripts/ui/screen.gd"
 
 const Sim := preload("res://scripts/sim.gd")
 const Audio := preload("res://scripts/audio.gd")
+const Pad := preload("res://scripts/pad.gd")
+const PadSkin := preload("res://scripts/ui/pad_skin.gd")
 
 signal saved(nickname: String, avatar: String, address: String)
 signal volume_changed(bus: String, value: float)
@@ -18,6 +20,7 @@ var _panel: Control
 var _save: Button
 var _note := ""
 var _good := true
+var _web := OS.has_feature("web")  # 網頁版不用填伺服器位址，那一格改放鍵位說明
 
 func _init() -> void:
 	super("設定", "bg_hangar")
@@ -34,6 +37,7 @@ func _ready() -> void:
 	address_field.placeholder_text = "IP 或網域，例如 203.0.113.5"
 	address_field.virtual_keyboard_type = LineEdit.KEYBOARD_TYPE_URL
 	_place(address_field, Rect2(704, 232, 500, 64))
+	address_field.visible = not _web
 	for row in [[music, Audio.MUSIC, 390], [sfx, Audio.SFX, 446]]:
 		var slider: HSlider = row[0]
 		var bus: String = row[1]
@@ -96,8 +100,15 @@ func _draw_panel() -> void:
 	Kit.panel(c, Rect2(656, 136, 588, 440), Kit.CYAN)
 	Kit.heading(c, "暱稱", Vector2(76, 204))
 	Kit.heading(c, "頭貼", Vector2(76, 362))
-	Kit.heading(c, "伺服器位址", Vector2(704, 204))
-	Kit.text(c, "和朋友填同一個位址，才會在同一個大廳。", Vector2(704, 334), 18, Kit.DIM)
+	if _web:
+		Kit.heading(c, "鍵盤操作", Vector2(704, 204))
+		for k in Pad.KEY_HELP.size():
+			var at := Vector2(722 + k % 4 * 124, 242 + k / 4 * 44)
+			PadSkin.keycap(c, Pad.KEY_HELP[k][0], at)
+			Kit.text(c, Pad.KEY_HELP[k][1], at + Vector2(24, 7), 20, Kit.TEXT, -1, HORIZONTAL_ALIGNMENT_LEFT, 700)
+	else:
+		Kit.heading(c, "伺服器位址", Vector2(704, 204))
+		Kit.text(c, "和朋友填同一個位址，才會在同一個大廳。", Vector2(704, 334), 18, Kit.DIM)
 	Kit.heading(c, "音量", Vector2(704, 376))
 	for row in [[music, "音樂", 414], [sfx, "音效", 470]]:
 		var y: int = row[2]
