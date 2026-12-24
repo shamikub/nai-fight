@@ -290,5 +290,19 @@ func run() -> void:
 	check(await until(func(): return b.ends.size() == 1) and b.ends[0] == [0, "對手離線"], "對戰中對手離線判勝")
 	check(await until(func(): return server.matches.is_empty() and b.sees("丙")[0] == fake.id()), "比賽清掉，名單只剩在線的人")
 
+	# 狂送指令不會放大成廣播
+	await settle()
+	var pushes := []
+	b.net.lobby_changed.connect(func(_p, _m): pushes.append(1))
+	for k in 20:
+		fake.net.set_character.rpc_id(1, fake.me.char)
+	await settle()
+	check(pushes.is_empty(), "角色沒變就不廣播")
+	for k in 300:
+		fake.net.set_character.rpc_id(1, "wa" if k % 2 else "dan")
+	check(await until(func(): return fake.me.char == "wa" and b.sees("丙") != []), "狂換角色後狀態正確")
+	await settle()
+	check(pushes.size() >= 1 and pushes.size() <= 20, "300 次換角合併成少數幾次廣播（%d 次）" % pushes.size())
+
 	print("failures=%d" % failures)
 	quit(1 if failures else 0)

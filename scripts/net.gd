@@ -11,6 +11,7 @@ const STAGES := 3
 const IDLE_TIMEOUT_MS := 10000  # 對戰中這麼久沒送輸入就判離線
 const PING_EVERY_MS := 500
 const INVITE_TIMEOUT_MS := 30000
+const LOBBY_EVERY_MS := 50  # 大廳狀態最多多久廣播一次
 const MODES := ["solo", "duo"]   # 單挑、雙人換角
 const OPEN_MODES := ["solo", "duo"]
 
@@ -35,6 +36,8 @@ var waiting := {}         # 伺服器：等待快速配對的人，模式 -> pee
 var lobby := {}           # 伺服器：在大廳或對戰中的玩家，peer id -> {"char", "partner", "avatar"}
 var invites := {}         # 伺服器：邀請編號 -> {"from", "to", "mode", "until"}；每人同時最多牽涉一個
 var invite_ms := INVITE_TIMEOUT_MS
+var _lobby_dirty := false
+var _lobby_sent := 0
 var _serial := 0
 var character := "xiao"    # 手機端：選的角色
 var _stage := 0
@@ -138,7 +141,7 @@ func _idle_sender() -> int:
 @rpc("any_peer", "call_remote", "reliable")
 func set_character(choice: String) -> void:
 	var id := _idle_sender()
-	if id != 0 and choice in Sim.CHARS:
+	if id != 0 and choice in Sim.CHARS and choice != lobby[id].char:
 		if choice == lobby[id].partner:  # 兩隻不能重複：原本的先發改當接替
 			lobby[id].partner = lobby[id].char
 		lobby[id].char = choice
@@ -277,7 +280,13 @@ func _say(id: int, text: String) -> void:
 	if _reachable(id):
 		notify_text.rpc_id(id, text)
 
+# 只記下有變動，由 _process 合併送出：有人狂送指令時，也不會放大成對全大廳的廣播
 func _push_lobby() -> void:
+	_lobby_dirty = true
+
+func _send_lobby() -> void:
+	_lobby_dirty = false
+	_lobby_sent = Time.get_ticks_msec()
 	var list := []
 	for id in lobby:
 		if gate.players.has(id):
@@ -360,6 +369,8 @@ func flush() -> void:
 func _process(_delta: float) -> void:
 	if multiplayer.is_server():
 		_expire_invites()
+		if _lobby_dirty and Time.get_ticks_msec() - _lobby_sent >= LOBBY_EVERY_MS:
+			_send_lobby()
 		return
 	var peer := multiplayer.multiplayer_peer
 	var now := Time.get_ticks_msec()
