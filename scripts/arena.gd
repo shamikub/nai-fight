@@ -124,35 +124,31 @@ func show_state(new_snap: Dictionary) -> void:
 		if f.face != p.face:
 			_turn[i] = TURN_TIME
 		_walked[i] = _walked[i] + (f.x - p.x) * f.face if f.act == "walk" and p.act == "walk" else 0.0
+		_sounds(i, f, p)
 		if f.hp < p.hp:
 			var lost: int = p.hp - f.hp
 			if f.act == "block":
 				_fx.impact(at + Vector2(f.face * 55, 0), CYAN, false)
-				sfx.play("block")
 				_shake = maxf(_shake, 3.0)
 			else:
 				var heavy := lost >= 10
 				_fx.impact(at + Vector2(f.face * 48, randf_range(-14, 14)), COLORS[foe], heavy)
 				_fx.add("text", at + Vector2(-20, -90), Color.WHITE, 30 + lost, 0.7, Vector2(randf_range(-40, 40), -260), lost)
-				sfx.play("heavy" if heavy else "hit")
 				_shake = maxf(_shake, minf(lost * 0.5, 9.0))
 				_hurt_flash[i] = 0.16
 		if f.act == "broken" and p.act != "broken":  # 破防
 			_fx.impact(at + Vector2(f.face * 40, 0), Color.WHITE, true)
-			sfx.play("heavy")
+			sfx.voice(foe_code(i), "hit_h")
 			_shake = maxf(_shake, 8.0)
 		if f.shot_t == 0 and p.shot_t > 0 and f.hp == p.hp:  # 飛行道具消散（打中時另有打擊特效）
 			_fx.impact(Vector2(p.shot_x + p.shot_dir * 60, FLOOR - 100), COLORS[snap.chars[i]], false)
 		if f.move != "" and (p.move != f.move or f.move_t < p.move_t):
 			if f.move == "ult":
-				sfx.play("ult")
+				sfx.play("charge")
 				_shake = 4.0
 				_fx.add("ring", at, COLORS[snap.chars[i]], 170.0, 0.4)
 			elif f.move in ["sk1", "sk2", "shot"]:
-				sfx.play("special")
 				_fx.add("ring", at, COLORS[snap.chars[i]], 80.0, 0.25)
-			else:
-				sfx.play("swing")
 		if p.y == 0 and f.y < 0:
 			sfx.play("jump")
 			_dust(f.x)
@@ -169,6 +165,47 @@ func show_state(new_snap: Dictionary) -> void:
 		sfx.play("go")
 	if snap.round != _prev.round:
 		_fx.clear()
+
+# 打在格擋以外的那一下
+static func heavy_hit(mv: Dictionary, move_t: int) -> bool:
+	if mv.hits > 1:  # 多段招：只有最後一下是重的
+		return move_t >= mv.startup + (mv.hits - 1) * mv.every
+	return mv.damage >= 9 or mv.knockdown
+
+func foe_code(i: int) -> String:
+	return snap.chars[1 - i]
+
+# 出招聲在第一個命中格（move_t 到達 startup）播；命中和受擊聲在扣血的那一格播
+func _sounds(i: int, f: Dictionary, p: Dictionary) -> void:
+	var code: String = snap.chars[i]
+	if f.move != "":
+		var mv: Dictionary = Sim.character(code).moves[f.move]
+		if f.move_t >= mv.startup and (p.move != f.move or p.move_t < mv.startup):
+			if f.move == "ult":
+				sfx.voice(code, "ult")
+			elif f.move in ["sk1", "sk2", "shot"]:
+				sfx.voice(code, "cast")
+			else:
+				sfx.voice(code, "swing_h" if heavy_hit(mv, mv.startup) else "swing_l")
+	if f.act == "block" and (p.act != "block" or f.stun > p.stun):
+		sfx.play("block")
+	elif f.hp < p.hp and f.act != "block":
+		_hit_sound(i)
+		sfx.voice(code, "hurt")
+
+# 命中聲是打人那隻的：飛行道具算丟的人（換人後仍是原本那隻）
+func _hit_sound(i: int) -> void:
+	var a: Dictionary = snap.f[1 - i]
+	var pa: Dictionary = _prev.f[1 - i]
+	var code := foe_code(i)
+	var id: String = a.move if a.move != "" else pa.move
+	var move_t: int = a.move_t if a.move != "" else pa.move_t
+	if pa.shot_t > 0 and (a.shot_t == 0 or a.shot_mask != pa.shot_mask):
+		code = pa.shot_by
+		id = pa.shot
+		move_t = 0
+	var mv: Dictionary = Sim.character(code).moves.get(id, {})
+	sfx.voice(code, "hit_h" if not mv.is_empty() and heavy_hit(mv, move_t) else "hit_l")
 
 func _dust(x: float) -> void:
 	for k in 7:

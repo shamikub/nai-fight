@@ -62,4 +62,6 @@ func _go() -> void:
 	print("亂打用到 %d 種格子" % seen.size())
 	SpriteAtlas.keep([])
 	print("test_sprites ", "FAILED" if bad else "OK")
+	await process_frame  # 剛跑完長迴圈，第一格的 delta 很大，先跳過計時器才準
+	await create_timer(2.0).timeout  # 讓音訊執行緒放掉剛播過的聲音
 	quit(1 if bad else 0)
