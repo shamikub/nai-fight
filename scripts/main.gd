@@ -27,6 +27,7 @@ var screen := ""      # pages 的其中一頁，或 match、result
 var session: RefCounted  # 對戰中的 Rollback；null 代表不在對戰
 var side := 0
 var character := "wa"
+var partner := "xiao"    # 雙人換角的第二隻，不會和 character 相同
 var avatar := "wa"
 var volume := 0.8
 var _round := 0           # 第幾場：結算畫面的計時器用來確認自己沒過期
@@ -38,8 +39,10 @@ var _retry_at := 0
 var bot := false          # 只給自動化連線測試用，不是遊戲模式
 var _bot_invite := ""     # --invite <暱稱>：看到他閒置就邀請
 var _bot_accept := false  # --accept：收到邀請就接受
+var _bot_mode := "solo"   # --mode duo：邀請雙人換角
 var _bot_asked := false
 var _bot_played := false
+var _bot_swaps := 0       # 雙人換角測試：看到幾次換人上場
 
 func _ready() -> void:
 	net = Net.new()
@@ -75,6 +78,7 @@ func _ready() -> void:
 		character = _arg(args, "--char", "xiao")
 		_bot_invite = _arg(args, "--invite", "")
 		_bot_accept = "--accept" in args
+		_bot_mode = _arg(args, "--mode", "solo")
 		if "--home" in args:  # 停在首頁，只上線等邀請
 			_join()
 		else:
@@ -95,6 +99,8 @@ func _load_settings() -> void:
 	cfg.load(SETTINGS)
 	_server = str(cfg.get_value("net", "address", ""))
 	character = _known(cfg.get_value("net", "character", ""))
+	partner = _known(cfg.get_value("net", "partner", "xiao"))
+	_keep_apart()
 	avatar = _known(cfg.get_value("ui", "avatar", character))
 	volume = clampf(float(cfg.get_value("ui", "volume", 0.8)), 0.0, 1.0)
 
@@ -109,6 +115,7 @@ func _store() -> void:
 	cfg.load(SETTINGS)
 	cfg.set_value("net", "address", _server)
 	cfg.set_value("net", "character", character)
+	cfg.set_value("net", "partner", partner)
 	cfg.set_value("ui", "avatar", avatar)
 	cfg.set_value("ui", "volume", volume)
 	cfg.save(SETTINGS)
@@ -178,7 +185,9 @@ func _build_ui() -> void:
 	lobby.open_modes = Net.OPEN_MODES
 	lobby.character_picked.connect(_pick)
 	lobby.invite_requested.connect(func(id, mode): net.invite_player.rpc_id(1, id, mode))
-	lobby.quick_match.connect(func(on): net.find_match.rpc_id(1, on))
+	lobby.quick_match.connect(func(on, mode): net.find_match.rpc_id(1, on, mode))
+	lobby.team_picked.connect(_pick_team)
+	popup.team_picked.connect(_pick_team)
 	popup.answered.connect(func(serial, yes): net.answer_invite.rpc_id(1, serial, yes))
 	popup.cancelled.connect(func(serial): net.cancel_invite.rpc_id(1, serial))
 	_set_volume(volume)
@@ -200,7 +209,7 @@ func _fit() -> void:
 
 func _open(page: String) -> void:
 	if screen == "lobby" and page != "lobby" and net.online:
-		net.find_match.rpc_id(1, false)  # 離開大廳就取消排隊，但保持上線
+		net.find_match.rpc_id(1, false, "solo")  # 離開大廳就取消排隊，但保持上線
 	screen = page
 	session = null
 	if page != "lobby":
@@ -222,6 +231,8 @@ func _refresh_home(problem := "") -> void:
 	home.online = "online" if net.online else ("connecting" if _linked != "" else "offline")
 	home.status_text = problem
 	popup.my_avatar = avatar
+	popup.my_lead = character
+	popup.my_partner = partner
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST:  # Android 返回鍵
@@ -233,12 +244,35 @@ func _notification(what: int) -> void:
 			_open("home")
 
 func _pick(code: String) -> void:
+	if code == partner:  # 兩隻不能重複：原本的先發改當接替
+		partner = character
 	character = code
-	pages.home.select(code)
+	_keep_apart()
+	_send_team()
+
+# 雙人換角選角：點接替 = 兩隻對調，點沒選的 = 換掉接替
+func _pick_team(code: String) -> void:
+	if code == character:
+		return
+	if code == partner:
+		_pick(code)
+		return
+	partner = code
+	_send_team()
+
+func _keep_apart() -> void:
+	if partner == character:
+		partner = Sim.CHARS[1] if Sim.CHARS[0] == character else Sim.CHARS[0]
+
+func _send_team() -> void:
+	pages.home.select(character)
 	arena.sfx.play("select")
-	net.character = code
+	net.character = character
+	popup.my_lead = character
+	popup.my_partner = partner
 	if net.online:
-		net.set_character.rpc_id(1, code)
+		net.set_character.rpc_id(1, character)
+		net.set_partner.rpc_id(1, partner)
 	_store()
 
 # ---- 連線 ----
@@ -283,8 +317,9 @@ func _on_lobby(players: Array, me: Dictionary) -> void:
 	pages.lobby.update(players, me)
 	pages.home.others = maxi(players.size() - 1, 0)
 	popup.show_invite(me.invite)
-	if me.char != character:  # 連線途中換過角色
+	if me.char != character or me.partner != partner:  # 連線途中換過角色
 		net.set_character.rpc_id(1, character)
+		net.set_partner.rpc_id(1, partner)
 	if me.avatar != avatar:
 		net.set_avatar.rpc_id(1, avatar)
 	if screen == "home" and _want_lobby:
@@ -328,17 +363,23 @@ func _on_started(s: int, chars: Array, stage: int) -> void:
 	arena.side = s
 	arena.stage = stage
 	arena.visible = true
+	var sim := Sim.new(chars)
+	sim.freeze = Sim.INTRO_TICKS
+	pad.duo = sim.duo()
+	pad.swap_ready = 1.0
 	hud.side = s
 	hud.names = names
 	hud.visible = true
 	pad.visible = true
-	var sim := Sim.new(chars)
-	sim.freeze = Sim.INTRO_TICKS
 	session = Rollback.new(sim, s)
 	_show(sim.snapshot())
 	print("test: started side=%d" % s)
 
 func _show(shot: Dictionary) -> void:
+	if bot and arena.snap.has("f"):
+		for i in 2:
+			if shot.f[i].act == "swap" and arena.snap.f[i].act != "swap":
+				_bot_swaps += 1
 	arena.show_state(shot)
 	hud.show_state(shot)
 
@@ -358,6 +399,9 @@ func _on_ended(winner: int, reason: String, state: Dictionary) -> void:
 	if bot:
 		var hp: Array = [state.f[0].hp, state.f[1].hp] if not state.is_empty() else []
 		print("test: ended winner=%d hp=%s" % [winner, hp])
+		if pad.duo and not state.is_empty():  # 輸家兩隻都倒過 = 中間換上過一次
+			var loser: Dictionary = state.f[1 - winner] if winner >= 0 else state.f[0]
+			print("test: duo swaps=%d ko=%d" % [_bot_swaps, int(loser.hp == 0 and loser.bench_hp == 0)])
 		if session != null:
 			print("test: side=%d ping=%dms frame=%d %s" % [side, net.ping_ms, session.frame, session.stats()])
 		if _bot_invite.is_empty() and not _bot_accept:
@@ -413,6 +457,8 @@ func _physics_process(_delta: float) -> void:
 	pad.stocks = Sim.stocks(shot.f[side].meter)
 	var cd: int = Sim.character(shot.chars[side]).moves.shot.cooldown
 	pad.cooldown = float(shot.f[side].cd) / cd
+	if pad.duo:
+		pad.swap_ready = 0.0 if shot.f[side].bench_hp <= 0 else 1.0 - float(shot.f[side].swap_cd) / Sim.SWAP_CD
 
 # ---- 自動化測試 ----
 
@@ -424,14 +470,16 @@ func _bot_lobby(players: Array, me: Dictionary) -> void:
 	elif _bot_invite.is_empty():
 		if not _bot_asked:
 			_bot_asked = true
-			net.find_match.rpc_id(1, true)
+			net.find_match.rpc_id(1, true, _bot_mode)
 	elif me.invite.is_empty():
 		for p in players:
 			if p[1] == _bot_invite and not p[3]:
-				net.invite_player.rpc_id(1, p[0], "solo")
+				net.invite_player.rpc_id(1, p[0], _bot_mode)
 
-# 0 號走近後連續出招（會用到大招），1 號站著偶爾防禦
+# 0 號走近後連續出招（會用到大招），1 號站著偶爾防禦；雙人模式雙方偶爾換人
 func _bot_input() -> int:
+	if pad.duo and session.frame % 400 >= 300 and session.frame % 400 < 303:
+		return Sim.SWAP
 	if side != 0:
 		return Sim.RIGHT if session.frame % 90 < 12 else 0
 	if absf(arena.snap.f[1].x - arena.snap.f[0].x) > 150.0:
