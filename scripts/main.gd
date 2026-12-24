@@ -15,6 +15,7 @@ const Lobby := preload("res://scripts/ui/lobby.gd")
 const Invite := preload("res://scripts/ui/invite.gd")
 const Hud := preload("res://scripts/ui/hud.gd")
 const Warmup := preload("res://scripts/ui/warmup.gd")
+const Result := preload("res://scripts/ui/result.gd")
 const SETTINGS := "user://settings.cfg"
 const RETRY_MS := 5000
 
@@ -24,6 +25,7 @@ var hud: Control
 var pad: Control
 var pages := {}       # home、settings、dojo、lobby
 var popup: Control
+var result: Control   # 勝負演出
 var screen := ""      # pages 的其中一頁，或 match、result
 var session: RefCounted  # 對戰中的 Rollback；null 代表不在對戰
 var side := 0
@@ -171,6 +173,8 @@ func _build_ui() -> void:
 		pages[key].visible = false
 		add_child(pages[key])
 		pages[key].back.connect(_open.bind("home"))
+	result = Result.new()
+	add_child(result)
 	popup = Invite.new()
 	add_child(popup)
 	var home: Control = pages.home
@@ -224,6 +228,7 @@ func _open(page: String) -> void:
 	arena.reset()
 	hud.visible = false
 	hud.reset()
+	result.close()
 	pad.visible = false
 	pad.clear()
 	_refresh_home()
@@ -420,11 +425,26 @@ func _on_ended(winner: int, reason: String, state: Dictionary) -> void:
 	pad.visible = false
 	pad.clear()
 	var ended_round := _round
+	var last_shot: Dictionary = hud.snap
+	var outcome := "draw" if winner == -1 else ("win" if winner == side else "lose")
+	var show_it := not last_shot.is_empty()
+	if show_it and not bot:
+		for i in 2:
+			Result.warm(last_shot.chars[i], "win" if i == winner else "lose")
 	await get_tree().create_timer(1.7 if reason.is_empty() else 0.1).timeout  # 先看完 K.O.
 	if screen != "result" or _round != ended_round:
 		return
-	hud.banner("平手" if winner == -1 else ("你贏了" if winner == side else "你輸了"), 2.4, "gold" if winner == side else "ice")
-	await get_tree().create_timer(2.2).timeout
+	if show_it:
+		var who := func(i: int) -> Dictionary:
+			var code: String = last_shot.chars[i]
+			return {"code": code, "name": hud.names[i] if str(hud.names[i]) != "" else Kit.NAMES[code]}
+		result.play(outcome, who.call(side), who.call(1 - side), "%d : %d" % [last_shot.f[side].wins, last_shot.f[1 - side].wins], arena.stage, 2.2 if bot else 6.5)
+		arena.sfx.play("win" if outcome == "win" else "lose")
+		get_tree().create_timer(0.4).timeout.connect(func():  # 已經被演出蓋住，不用再畫
+			if screen == "result" and _round == ended_round:
+				arena.visible = false
+				hud.visible = false)
+		await result.finished
 	if screen != "result" or _round != ended_round:
 		return
 	_open("lobby" if net.online else "home")

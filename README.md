@@ -41,6 +41,7 @@ Android 1v1 線上格鬥（Godot 4.8）。使用 rollback netcode：手機立即
 ## 素材
 
 `assets/chars` 是奶家 3D 模型直接算圖（小奶蛙模型取自 naiwahub.com），`assets/stages` 是本機 FLUX 生成的場景。
+`assets/result` 是勝負動畫，用同一批模型擺姿勢算圖（做法見 `tools/result`）。
 naiwahub.com 未標示授權，公開散布 APK 有侵權風險。特效與音效由程式即時產生。
 
 字型 `assets/fonts` 是 Noto Sans TC 的常用字子集（SIL OFL，授權文字在同一資料夾）。

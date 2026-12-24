@@ -6,7 +6,8 @@ const Kit := preload("res://scripts/ui/kit.gd")
 const Sim := preload("res://scripts/sim.gd")
 const Fx := preload("res://scripts/fx.gd")
 const MetalText := preload("res://scripts/ui/metal_text.gd")
-const BANNERS := ["ROUND 12345", "READY", "FIGHT!", "K.O.", "TIME UP", "破防！", "平手", "你贏了", "你輸了"]
+const BANNERS := ["ROUND 12345", "READY", "FIGHT!", "K.O.", "TIME UP", "破防！"]
+const RESULTS := ["平手", "你贏了", "你輸了"]  # 結算畫面的大標題（字級不同）
 const DIGITS := "0123456789"
 
 var _frames := 0
@@ -17,9 +18,10 @@ func _ready() -> void:
 	for code in Sim.CHARS:
 		Kit.head(code)
 	# 同一個字只會點陣化一次，全部橫幅接成一串就好
-	var banner := MetalText.new("".join(BANNERS), 128, "gold", 8.0)
-	banner.size = Vector2(1100, 190)
-	add_child(banner)
+	for row in [[BANNERS, 128], [RESULTS, 150]]:
+		var label := MetalText.new("".join(row[0]), row[1], "gold", 8.0)
+		label.size = Vector2(1100, 210)
+		add_child(label)
 
 func _draw() -> void:
 	for code in Sim.CHARS:  # 必殺招式名

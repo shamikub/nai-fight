@@ -32,10 +32,32 @@ func _ready() -> void:
 		wav.mix_rate = RATE
 		wav.data = data
 		_sounds[key] = wav
+	_sounds["win"] = _tune([[523.0, 0.13], [659.0, 0.13], [784.0, 0.13], [1047.0, 0.24], [784.0, 0.12], [1047.0, 0.6]], 0.0)
+	_sounds["lose"] = _tune([[392.0, 0.32], [370.0, 0.32], [349.0, 0.32], [330.0, 0.95]], 0.035)
 	for i in 8:
 		var p := AudioStreamPlayer.new()
 		add_child(p)
 		_players.append(p)
+
+# 短旋律：每個音 [頻率, 秒數]；bend 是往下滑和抖音的幅度
+func _tune(notes: Array, bend: float) -> AudioStreamWAV:
+	var data := PackedByteArray()
+	var phase := 0.0
+	for note in notes:
+		var count := int(note[1] * RATE)
+		var from := data.size()
+		data.resize(from + count * 2)
+		for i in count:
+			var k := float(i) / count
+			phase += TAU * note[0] * (1.0 - bend * k + bend * 0.5 * sin(i * 0.0017)) / RATE
+			var v := (sin(phase) + 0.4 * sin(phase * 2.0) + 0.22 * sin(phase * 3.0)) / 1.62
+			v *= 0.6 * pow(1.0 - k, 0.7) * minf(1.0, i / 120.0)
+			data.encode_s16(from + i * 2, int(v * 32000))
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = RATE
+	wav.data = data
+	return wav
 
 func play(key: String) -> void:
 	if _players.is_empty():
