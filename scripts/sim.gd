@@ -1,4 +1,4 @@
-# 對戰規則。只有伺服器執行 step()，手機端只負責畫出結果。
+# 對戰規則。伺服器和手機端都執行 step()（rollback netcode），同樣的狀態加輸入必須算出同樣的結果。
 extends RefCounted
 
 enum { LEFT = 1, RIGHT = 2, JUMP = 4, PUNCH = 8, KICK = 16, BLOCK = 32, SPECIAL = 64 }
@@ -128,3 +128,19 @@ func _apply_hit(i: int, atk: Dictionary) -> void:
 
 func snapshot() -> Dictionary:
 	return {"f": fighters.duplicate(true), "time": time_left, "winner": winner}
+
+# ---- 連線用介面（見「遊戲規格與架構」）。整合時以戰鬥系統版本為準。 ----
+
+func save_state() -> Dictionary:
+	var d := snapshot()
+	d.prev = _prev.duplicate()
+	return d
+
+func load_state(d: Dictionary) -> void:
+	fighters = d.f.duplicate(true)
+	time_left = d.time
+	winner = d.winner
+	_prev = d.prev.duplicate()
+
+func checksum() -> int:
+	return hash(var_to_bytes(save_state()))

@@ -1,18 +1,25 @@
-# 連線層：伺服器負責配對與判定，手機端只送按鍵、收畫面狀態。
+# 連線層：伺服器負責配對、立刻轉發輸入、跑權威模擬；手機端用 rollback.gd 預測與回滾。
+# 對戰中的輸入走 unreliable（靠封包內的冗餘輸入補掉包），其餘走 reliable。
 extends Node
 
 const Sim := preload("res://scripts/sim.gd")
+const Match := preload("res://scripts/match.gd")
 const DEFAULT_PORT := 7777
-const PROTOCOL := 1
+const PROTOCOL := 2
+const IDLE_TIMEOUT_MS := 10000  # 對戰中這麼久沒送輸入就判離線
+const PING_EVERY_MS := 500
 
 signal status(text: String)
 signal match_started(side: int)
-signal state_received(state: Dictionary)
-signal match_ended(winner: int, reason: String)
+signal inputs_received(first: int, inputs: PackedByteArray, has: int, advantage: int)
+signal state_corrected(frame: int, state: Dictionary)
+signal match_ended(winner: int, reason: String, state: Dictionary)
 signal connection_lost(text: String)
 
 var waiting := 0          # 伺服器：等待配對的 peer id（0 = 沒有人）
-var matches := {}         # 伺服器：peer id -> match
+var matches := {}         # 伺服器：peer id -> {match, peers, seen}
+var ping_ms := -1         # 手機端：到伺服器的來回時間
+var _last_ping := 0
 
 func start_server(port: int) -> Error:
 	var peer := ENetMultiplayerPeer.new()
@@ -22,6 +29,7 @@ func start_server(port: int) -> Error:
 	multiplayer.server_relay = false  # 玩家之間不需要知道彼此
 	multiplayer.multiplayer_peer = peer
 	multiplayer.peer_disconnected.connect(_on_peer_left)
+	Engine.max_fps = 1000  # 收到封包後 1ms 內處理，又不會占滿一顆 CPU
 	print("server listening on udp %d" % port)
 	return OK
 
@@ -31,6 +39,7 @@ func join(address: String, port: int) -> Error:
 	var err := peer.create_client(address, port)
 	if err != OK:
 		return err
+	ping_ms = -1
 	multiplayer.multiplayer_peer = peer
 	multiplayer.connected_to_server.connect(_on_connected)
 	multiplayer.connection_failed.connect(_on_failed)
@@ -66,22 +75,24 @@ func find_match(version: int) -> void:
 		return
 	var id := multiplayer.get_remote_sender_id()
 	if version != PROTOCOL:
-		ended.rpc_id(id, -1, "版本不符，請更新 App")
+		ended.rpc_id(id, -1, "版本不符，請更新 App", {})
 		return
 	if matches.has(id) or waiting == id:
 		return
 	if waiting == 0:
 		waiting = id
 		return
-	var m := {"sim": Sim.new(), "peers": [waiting, id], "latch": [0, 0], "held": [0, 0]}
+	var m := {"match": Match.new(Sim.new()), "peers": [waiting, id],
+		"seen": [Time.get_ticks_msec(), Time.get_ticks_msec()]}
 	waiting = 0
 	for side in 2:
 		matches[m.peers[side]] = m
 		started.rpc_id(m.peers[side], side)
 	print("match start %s" % [m.peers])
 
-@rpc("any_peer", "call_remote", "unreliable_ordered")
-func send_input(bits: int) -> void:
+# 收到就轉給對手，不等伺服器的 tick
+@rpc("any_peer", "call_remote", "unreliable")
+func send_input(first: int, bits: PackedByteArray, ack: int, advantage: int) -> void:
 	if not multiplayer.is_server():
 		return
 	var id := multiplayer.get_remote_sender_id()
@@ -89,31 +100,70 @@ func send_input(bits: int) -> void:
 		return
 	var m: Dictionary = matches[id]
 	var side: int = m.peers.find(id)
-	m.held[side] = bits & Sim.INPUT_MASK
-	m.latch[side] |= m.held[side]  # 兩個 tick 之間的短按不能漏掉
+	m.seen[side] = Time.get_ticks_msec()
+	var out: Array = m.match.receive(side, first, bits, ack, advantage)
+	relay.rpc_id(m.peers[1 - side], out[0], out[1], out[2], out[3])
+	flush()
+	for i in 2:
+		_correct(m, i)
+	if m.match.sim.winner != -2:
+		_finish(m, m.match.sim.winner, "")
+
+@rpc("any_peer", "call_remote", "reliable")
+func report_checksum(at: int, sum: int) -> void:
+	if not multiplayer.is_server():
+		return
+	var id := multiplayer.get_remote_sender_id()
+	if matches.has(id):
+		var m: Dictionary = matches[id]
+		var side: int = m.peers.find(id)
+		m.match.report(side, at, sum)
+		_correct(m, side)
+
+func _correct(m: Dictionary, side: int) -> void:
+	var fix: Array = m.match.correction(side)
+	if not fix.is_empty():
+		print("resync side=%d frame=%d" % [side, fix[0]])
+		corrected.rpc_id(m.peers[side], fix[0], fix[1])
+
+@rpc("any_peer", "call_remote", "unreliable")
+func ping(sent: int) -> void:
+	if multiplayer.is_server():
+		pong.rpc_id(multiplayer.get_remote_sender_id(), sent)
+		flush()
+
+# 立刻送出排隊中的封包，不等下一個 frame
+func flush() -> void:
+	var peer := multiplayer.multiplayer_peer as ENetMultiplayerPeer
+	if peer != null and peer.host != null:
+		peer.host.flush()
+
+func _process(_delta: float) -> void:
+	if multiplayer.is_server():
+		return
+	var peer := multiplayer.multiplayer_peer
+	var now := Time.get_ticks_msec()
+	if peer is ENetMultiplayerPeer and peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED \
+			and now - _last_ping >= PING_EVERY_MS:
+		_last_ping = now
+		ping.rpc_id(1, now)
 
 func _physics_process(_delta: float) -> void:
 	if matches.is_empty() or not multiplayer.is_server():
 		return
-	var done := []
+	var now := Time.get_ticks_msec()
 	for m in matches.values():
-		if m in done:
-			continue
-		done.append(m)
-		m.sim.step(m.latch)
-		m.latch = m.held.duplicate()
-		var snap: Dictionary = m.sim.snapshot()
-		for id in m.peers:
-			state.rpc_id(id, snap)
-		if m.sim.winner != -2:
-			_finish(m, m.sim.winner, "")
+		for side in 2:
+			if matches.has(m.peers[side]) and now - m.seen[side] > IDLE_TIMEOUT_MS:
+				_finish(m, 1 - side, "對手離線")
 
 func _finish(m: Dictionary, winner: int, reason: String, gone := 0) -> void:
+	var final: Dictionary = m.match.sim.save_state()
 	for id in m.peers:
 		matches.erase(id)
 		if id != gone:
-			ended.rpc_id(id, winner, reason)
-	print("match end winner=%d %s" % [winner, reason])
+			ended.rpc_id(id, winner, reason, final)
+	print("match end winner=%d frame=%d resyncs=%d %s" % [winner, m.match.frame, m.match.resyncs, reason])
 
 func _on_peer_left(id: int) -> void:
 	if waiting == id:
@@ -128,10 +178,18 @@ func _on_peer_left(id: int) -> void:
 func started(side: int) -> void:
 	match_started.emit(side)
 
-@rpc("authority", "call_remote", "unreliable_ordered")
-func state(snap: Dictionary) -> void:
-	state_received.emit(snap)
+@rpc("authority", "call_remote", "unreliable")
+func relay(first: int, bits: PackedByteArray, has: int, advantage: int) -> void:
+	inputs_received.emit(first, bits, has, advantage)
 
 @rpc("authority", "call_remote", "reliable")
-func ended(winner: int, reason: String) -> void:
-	match_ended.emit(winner, reason)
+func corrected(at: int, state: Dictionary) -> void:
+	state_corrected.emit(at, state)
+
+@rpc("authority", "call_remote", "unreliable")
+func pong(sent: int) -> void:
+	ping_ms = Time.get_ticks_msec() - sent
+
+@rpc("authority", "call_remote", "reliable")
+func ended(winner: int, reason: String, state: Dictionary) -> void:
+	match_ended.emit(winner, reason, state)

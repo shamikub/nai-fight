@@ -3,6 +3,8 @@ extends Node2D
 const Net := preload("res://scripts/net.gd")
 const Arena := preload("res://scripts/arena.gd")
 const Pad := preload("res://scripts/pad.gd")
+const Sim := preload("res://scripts/sim.gd")
+const Rollback := preload("res://scripts/rollback.gd")
 const SETTINGS := "user://settings.cfg"
 
 var net: Node
@@ -12,7 +14,8 @@ var menu: VBoxContainer
 var address: LineEdit
 var button: Button
 var message: Label
-var playing := false
+var ping_label: Label
+var session: RefCounted  # 對戰中的 Rollback；null 代表不在對戰
 var side := 0
 var bot := false  # 只給自動化連線測試用，不是遊戲模式
 
@@ -30,7 +33,8 @@ func _ready() -> void:
 	_build_ui()
 	net.status.connect(func(t): message.text = t)
 	net.match_started.connect(_on_started)
-	net.state_received.connect(_on_state)
+	net.inputs_received.connect(_on_inputs)
+	net.state_corrected.connect(_on_corrected)
 	net.match_ended.connect(_on_ended)
 	net.connection_lost.connect(_show_menu)
 	if "--test-client" in args:
@@ -79,6 +83,12 @@ func _build_ui() -> void:
 	message = Label.new()
 	message.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	menu.add_child(message)
+	ping_label = Label.new()
+	ping_label.position = Vector2(540, 70)
+	ping_label.custom_minimum_size = Vector2(200, 0)
+	ping_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	ping_label.add_theme_font_size_override("font_size", 22)
+	add_child(ping_label)
 
 func _connect() -> void:
 	var text := address.text.strip_edges()
@@ -99,20 +109,31 @@ func _connect() -> void:
 func _on_started(s: int) -> void:
 	side = s
 	arena.side = s
-	playing = true
+	session = Rollback.new(Sim.new(), s)
+	arena.snap = session.sim.save_state()
+	arena.queue_redraw()
 	menu.visible = false
 	pad.visible = true
 	print("test: started side=%d" % s)
 
-func _on_state(snap: Dictionary) -> void:
-	arena.snap = snap
-	arena.queue_redraw()
+func _on_inputs(first: int, inputs: PackedByteArray, has: int, advantage: int) -> void:
+	if session != null:
+		session.receive(first, inputs, has, advantage)
 
-func _on_ended(winner: int, reason: String) -> void:
+func _on_corrected(at: int, state: Dictionary) -> void:
+	if session != null:
+		session.resync(at, state)
+
+func _on_ended(winner: int, reason: String, state: Dictionary) -> void:
 	var text := "平手" if winner == -1 else ("你贏了！" if winner == side else "你輸了")
+	if not state.is_empty():  # 最後畫面以伺服器為準
+		arena.snap = state
+		arena.queue_redraw()
 	if bot:
-		var hp: Array = [arena.snap.f[0].hp, arena.snap.f[1].hp] if not arena.snap.is_empty() else []
+		var hp: Array = [state.f[0].hp, state.f[1].hp] if not state.is_empty() else []
 		print("test: ended winner=%d hp=%s" % [winner, hp])
+		if session != null:
+			print("test: side=%d ping=%dms frame=%d %s" % [side, net.ping_ms, session.frame, session.stats()])
 		get_tree().quit(0)
 		return
 	net.leave()
@@ -122,7 +143,7 @@ func _show_menu(text: String) -> void:
 	if bot:
 		printerr("test: " + text)
 		get_tree().quit(1)
-	playing = false
+	session = null
 	pad.visible = false
 	pad.clear()
 	menu.visible = true
@@ -130,18 +151,32 @@ func _show_menu(text: String) -> void:
 	message.text = text
 
 func _physics_process(_delta: float) -> void:
-	if not playing:
+	if ping_label == null:
+		return
+	ping_label.text = "ping %d ms" % net.ping_ms if net.ping_ms >= 0 and not (menu.visible and not button.disabled) else ""
+	if session == null:
+		return
+	multiplayer.poll()  # 先收對手的輸入再模擬，少一個 frame 的延遲
+	if session == null:  # poll 期間比賽可能結束了
 		return
 	var bits: int = pad.bits()
 	if bot:
 		bits = _bot_input()
 	pad.queue_redraw()
-	net.send_input.rpc_id(1, bits)
+	session.tick(bits)
+	var out: Array = session.outgoing()  # 停下來等對手時也要送，對方才收得到
+	net.send_input.rpc_id(1, out[0], out[1], out[2], out[3])
+	var report: Array = session.checksum_report()
+	if not report.is_empty():
+		net.report_checksum.rpc_id(1, report[0], report[1])
+	net.flush()
+	arena.snap = session.sim.save_state()
+	arena.queue_redraw()
 
-# 自動化測試：0 號走近後連續踢，1 號站著
+# 自動化測試：0 號走近後連續踢，1 號站著偶爾防禦（讓對方的預測會猜錯）
 func _bot_input() -> int:
-	if side != 0 or arena.snap.is_empty():
-		return 0
+	if side != 0:
+		return Arena.Sim.BLOCK if session.frame % 90 < 12 else 0
 	if absf(arena.snap.f[1].x - arena.snap.f[0].x) > 150.0:
 		return Arena.Sim.RIGHT
-	return Arena.Sim.KICK if Engine.get_physics_frames() % 40 < 6 else 0
+	return Arena.Sim.KICK if session.frame % 40 < 6 else 0
