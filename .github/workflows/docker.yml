@@ -1,0 +1,42 @@
+# 每次併進 main：建伺服器映像、確認起得來，再存成 artifact 給雲端主機下載。
+name: docker
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  # 和資料夾名稱相同，沿用原本的玩家資料 volume
+  COMPOSE_PROJECT_NAME: naijia-battle
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose build
+      - name: 確認伺服器起得來
+        run: |
+          docker compose up -d --no-build
+          for i in $(seq 20); do
+            docker compose logs server | grep -q 'server listening' && break
+            sleep 1
+          done
+          docker compose logs
+          docker compose logs server | grep -q 'server listening'
+          ! docker compose logs | grep -E 'SCRIPT ERROR|ERROR:'
+          docker compose down -v
+      - name: 打包
+        run: |
+          mkdir out
+          docker save $(docker compose config --images) | gzip > out/images.tar.gz
+          cp docker-compose.yml out/
+          ls -lh out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: naijia-server-${{ github.sha }}
+          path: out
+          compression-level: 0
+          retention-days: 90
