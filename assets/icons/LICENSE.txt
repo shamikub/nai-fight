@@ -1,0 +1,7 @@
+按鍵圖示取自 https://game-icons.net ，授權 CC BY 3.0（https://creativecommons.org/licenses/by/3.0/）。已去掉黑底。
+fist = mailed-fist (Lorc)
+kick = high-kick (Delapouite)
+shot = burning-dot (Lorc)
+sk1 = sprint (Lorc)
+sk2 = fist (Skoll)
+ult = power-lightning (Lorc)

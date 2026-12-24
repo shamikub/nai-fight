@@ -32,6 +32,7 @@ Android 1v1 線上格鬥（Godot 4.8）。使用 rollback netcode：手機立即
 naiwahub.com 未標示授權，公開散布 APK 有侵權風險。特效與音效由程式即時產生。
 
 字型 `assets/fonts` 是 Noto Sans TC 的常用字子集（SIL OFL，授權文字在同一資料夾）。
+按鍵圖示 `assets/icons` 取自 game-icons.net（CC BY 3.0，作者見同資料夾）。
 
 ## 測試
 

@@ -218,34 +218,8 @@ static func draw_tag(c: CanvasItem, s: String, at: Vector2, accent: Color, size 
 static func icon(c: CanvasItem, kind: String, at: Vector2, s: float, col := Color.WHITE) -> void:
 	var w := maxf(s * 0.15, 2.0)
 	match kind:
-		"fist":  # 側面拳頭：四指、拇指、護腕
-			c.draw_colored_polygon(_round(Rect2(at + Vector2(-0.42, -0.62) * s, Vector2(1.18, 1.06) * s), s * 0.3), col)
-			var line := col.darkened(0.6)
-			for k in 3:
-				c.draw_line(at + Vector2(0.24, -0.36 + k * 0.26) * s, at + Vector2(0.74, -0.36 + k * 0.26) * s, line, maxf(s * 0.07, 1.5))
-			c.draw_colored_polygon(_round(Rect2(at + Vector2(-0.24, -0.08) * s, Vector2(0.62, 0.3) * s), s * 0.15), line)
-			c.draw_colored_polygon(_round(Rect2(at + Vector2(-0.24, -0.12) * s, Vector2(0.56, 0.24) * s), s * 0.12), col)
-			c.draw_colored_polygon(_round(Rect2(at + Vector2(-0.94, -0.46) * s, Vector2(0.4, 0.76) * s), s * 0.1), col)
-		"kick":
-			c.draw_colored_polygon(PackedVector2Array([at + Vector2(-0.5, -0.85) * s, at + Vector2(0.02, -0.85) * s,
-				at + Vector2(0.06, 0.02) * s, at + Vector2(0.72, 0.2) * s, at + Vector2(0.85, 0.52) * s, at + Vector2(-0.5, 0.52) * s]), col)
-			c.draw_line(at + Vector2(-0.56, 0.74) * s, at + Vector2(0.88, 0.74) * s, col, w)
-		"shot":
-			c.draw_circle(at + Vector2(0.34, 0) * s, 0.44 * s, col)
-			for k in 3:
-				var y := (-0.34 + k * 0.34) * s
-				c.draw_line(at + Vector2(-0.88 + absf(k - 1) * 0.24, 0) * s + Vector2(0, y), at + Vector2(-0.2, 0) * s + Vector2(0, y), col, w)
-		"sk1":  # 衝刺
-			for k in 2:
-				var x := (-0.55 + k * 0.62) * s
-				c.draw_polyline(PackedVector2Array([at + Vector2(x, -0.6 * s), at + Vector2(x + 0.55 * s, 0), at + Vector2(x, 0.6 * s)]), col, w * 1.6, true)
-		"sk2":  # 升龍
-			for k in 2:
-				var y := (0.6 - k * 0.62) * s
-				c.draw_polyline(PackedVector2Array([at + Vector2(-0.6 * s, y), at + Vector2(0, y - 0.55 * s), at + Vector2(0.6 * s, y)]), col, w * 1.6, true)
-		"ult":
-			c.draw_colored_polygon(PackedVector2Array([at + Vector2(0.2, -1.0) * s, at + Vector2(-0.58, 0.16) * s, at + Vector2(-0.06, 0.16) * s,
-				at + Vector2(-0.22, 1.0) * s, at + Vector2(0.6, -0.24) * s, at + Vector2(0.08, -0.24) * s]), col)
+		"fist", "kick", "shot", "sk1", "sk2", "ult":  # 向量圖，來源見 assets/icons/LICENSE.txt
+			c.draw_texture_rect(image("res://assets/icons/%s.svg" % kind), Rect2(at - Vector2.ONE * s * 1.1, Vector2.ONE * s * 2.2), false, col)
 		"gear":
 			for k in 8:
 				var v := Vector2.from_angle(k * TAU / 8.0)
