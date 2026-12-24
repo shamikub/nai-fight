@@ -85,6 +85,7 @@ Godot 網頁版一定要 HTTPS。憑證有三種，由 `play` 服務依序選用
 跳起後可按拳、腳。按住下 = 格擋，擋太多會破防。
 電腦測試按鍵：A/D 移動、W 跳、S 格擋、J 拳、K 腳、L 遠程、U/I 技1/2、O 或空白鍵必殺、H 換人。
 招式數值在 `data/moves/*.json`。介面共用元件在 `scripts/ui/kit.gd`，新頁面請套用。
+「設定」可以分開調音樂和音效的音量；切到背景時聲音停住，回來接著播。
 「設定」可以開「流暢度顯示」：畫面下方顯示最近一秒的每秒格數和最慢一格的時間。
 手機、網頁與伺服器的版本要一致（目前協定版本 9）。
 
@@ -92,7 +93,12 @@ Godot 網頁版一定要 HTTPS。憑證有三種，由 `play` 服務依序選用
 
 `assets/chars` 是奶家 3D 模型擺姿勢算圖（模型取自 naiwahub.com，做法見 `tools/sprites/README.md`），`assets/stages` 是本機 FLUX 生成的場景。
 `assets/result` 是勝負動畫，用同一批模型擺姿勢算圖（做法見 `tools/result`）。
-naiwahub.com 未標示授權，公開散布 APK 有侵權風險。特效與音效由程式即時產生。
+naiwahub.com 未標示授權，公開散布 APK 有侵權風險。特效由程式即時產生。
+
+聲音：`assets/audio` 的角色音效（八隻各 9 個）和 5 首背景音樂都是 `tools/audio/make_audio.py`
+自己合成的，沒有用任何第三方素材，也沒有人聲；每個檔案的來源、授權、大小見 `assets/audio/README.md`。
+格擋、跳躍、K.O.、按鈕等共通音效在啟動時由 `scripts/sfx.gd` 合成。
+改音色：改腳本後執行 `python3 tools/audio/make_audio.py`（需要 numpy、scipy、ffmpeg）。
 
 字型 `assets/fonts` 是 Noto Sans TC 的常用字子集（SIL OFL，授權文字在同一資料夾）。
 按鍵圖示 `assets/icons` 取自 game-icons.net（CC BY 3.0，作者見同資料夾）。
