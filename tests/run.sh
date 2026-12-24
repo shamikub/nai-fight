@@ -37,6 +37,8 @@ fight() {
 	grep -h -E '^test:' "$log/a" "$log/b"
 	grep -q 'test: ended winner=0' "$log/a"
 	grep -q 'test: ended winner=0' "$log/b"
+	# 雙方開局狂按嗆聲：每支手機對每一方都只該收到一次
+	for c in a b; do for s in 0 1; do [ "$(grep -c "^test: emote from=$s id=$s\$" "$log/$c")" = 1 ]; done; done
 	! grep -E 'SCRIPT ERROR|^ERROR' "$log/server" "$log/a" "$log/b"
 }
 

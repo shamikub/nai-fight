@@ -14,6 +14,7 @@ const Dojo := preload("res://scripts/ui/dojo.gd")
 const Lobby := preload("res://scripts/ui/lobby.gd")
 const Invite := preload("res://scripts/ui/invite.gd")
 const Hud := preload("res://scripts/ui/hud.gd")
+const Emote := preload("res://scripts/ui/emote.gd")
 const SETTINGS := "user://settings.cfg"
 const RETRY_MS := 5000
 
@@ -21,6 +22,7 @@ var net: Node
 var arena: Node2D
 var hud: Control
 var pad: Control
+var emote: Control
 var pages := {}       # home、settings、dojo、lobby
 var popup: Control
 var screen := ""      # pages 的其中一頁，或 match、result
@@ -66,6 +68,7 @@ func _ready() -> void:
 	net.inputs_received.connect(_on_inputs)
 	net.state_corrected.connect(_on_corrected)
 	net.match_ended.connect(_on_ended)
+	net.emote_received.connect(_on_emote)
 	net.connection_lost.connect(_on_lost)
 	net.refused.connect(_on_refused)
 	net.lobby_changed.connect(_on_lobby)
@@ -164,6 +167,10 @@ func _build_ui() -> void:
 	add_child(hud)
 	pad = Pad.new()
 	add_child(pad)
+	emote = Emote.new()
+	emote.arena = arena
+	emote.picked.connect(func(id): net.send_emote.rpc_id(1, id))
+	add_child(emote)
 	pages = {"home": Home.new(), "settings": Settings.new(), "dojo": Dojo.new(), "lobby": Lobby.new()}
 	for key in pages:
 		pages[key].visible = false
@@ -224,6 +231,7 @@ func _open(page: String) -> void:
 	hud.reset()
 	pad.visible = false
 	pad.clear()
+	emote.reset()
 	_refresh_home()
 
 func _refresh_home(problem := "") -> void:
@@ -375,6 +383,7 @@ func _on_started(s: int, chars: Array, stage: int) -> void:
 	hud.names = names
 	hud.visible = true
 	pad.visible = true
+	emote.visible = true
 	session = Rollback.new(sim, s)
 	_show(sim.snapshot())
 	print("test: started side=%d" % s)
@@ -417,6 +426,7 @@ func _on_ended(winner: int, reason: String, state: Dictionary) -> void:
 	session = null
 	pad.visible = false
 	pad.clear()
+	emote.reset()
 	var ended_round := _round
 	await get_tree().create_timer(1.7 if reason.is_empty() else 0.1).timeout  # 先看完 K.O.
 	if screen != "result" or _round != ended_round:
@@ -431,6 +441,14 @@ func _on_ended(winner: int, reason: String, state: Dictionary) -> void:
 	if bot:
 		print("test: back in lobby")
 		get_tree().quit(0)
+
+func _on_emote(from: int, id: int) -> void:
+	if session == null:
+		return
+	emote.show_bubble(from, id)
+	arena.sfx.play("select")
+	if bot:
+		print("test: emote from=%d id=%d" % [from, id])
 
 func _physics_process(_delta: float) -> void:
 	if hud == null:
@@ -448,6 +466,8 @@ func _physics_process(_delta: float) -> void:
 	var bits: int = pad.bits()
 	if bot:
 		bits = _bot_input()
+		if session.frame >= 60 and session.frame < 90:  # 故意狂按，伺服器只該放行一次
+			net.send_emote.rpc_id(1, side)
 	pad.queue_redraw()
 	session.tick(bits)
 	var out: Array = session.outgoing()  # 停下來等對手時也要送，對方才收得到

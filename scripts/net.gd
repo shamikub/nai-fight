@@ -6,11 +6,13 @@ const Sim := preload("res://scripts/sim.gd")
 const Match := preload("res://scripts/match.gd")
 const Gate := preload("res://scripts/auth/gate.gd")
 const SpectateFeed := preload("res://scripts/spectate_feed.gd")
+const Emote := preload("res://scripts/ui/emote.gd")
 const DEFAULT_PORT := 7777
-const PROTOCOL := 8
+const PROTOCOL := 9
 const STAGES := 3
 const IDLE_TIMEOUT_MS := 10000  # 對戰中這麼久沒送輸入就判離線
 const PING_EVERY_MS := 500
+const EMOTE_GAP_MS := 2500    # 伺服器限頻；比手機端冷卻短一點，容許網路抖動
 const INVITE_TIMEOUT_MS := 30000
 const SPECTATE_EVERY := 2       # 每幾個 physics tick 送一次觀戰快照（30 Hz）
 const LOBBY_EVERY_MS := 50  # 大廳狀態最多多久廣播一次
@@ -22,6 +24,7 @@ signal match_started(side: int, chars: Array, stage: int)
 signal inputs_received(first: int, inputs: PackedByteArray, has: int, advantage: int)
 signal state_corrected(frame: int, state: Dictionary)
 signal match_ended(winner: int, reason: String, state: Dictionary)
+signal emote_received(side: int, id: int)
 signal connection_lost(text: String)
 # 畫面要用的介面（大廳頁、邀請彈窗只需要這些）：
 # 上線 join(位址, 埠)、下線 leave()；連上並通過驗證就列入名單，不必停在大廳頁。
@@ -43,7 +46,7 @@ var _lobby_sent := 0
 var _serial := 0
 var character := "xiao"    # 手機端：選的角色
 var _stage := 0
-var matches := {}         # 伺服器：peer id -> {match, peers, seen, id, names, stage}
+var matches := {}         # 伺服器：peer id -> {match, peers, seen, emoted, id, names, stage}
 var feed: RefCounted      # 伺服器：觀戰推送（單向）
 var _match_serial := 0
 var _ticks := 0
@@ -269,6 +272,7 @@ func _start(first: int, second: int, mode := "solo") -> void:
 	_stage = (_stage + 1) % STAGES
 	var m := {"match": Match.new(sim), "peers": peers, "mode": mode,
 		"seen": [Time.get_ticks_msec(), Time.get_ticks_msec()], "stage": _stage,
+		"emoted": [-EMOTE_GAP_MS, -EMOTE_GAP_MS],
 		"names": peers.map(func(p): return gate.players[p].name if gate.players.has(p) else "")}
 	_match_serial += 1
 	m["id"] = _match_serial
@@ -362,6 +366,28 @@ func _correct(m: Dictionary, side: int) -> void:
 	if not fix.is_empty():
 		print("resync side=%d frame=%d" % [side, fix[0]])
 		corrected.rpc_id(m.peers[side], fix[0], fix[1])
+
+static func emote_allowed(emote: int, last_ms: int, now_ms: int) -> bool:
+	return emote >= 0 and emote < Emote.TEXTS.size() and now_ms - last_ms >= EMOTE_GAP_MS
+
+# 嗆聲不進模擬，只限頻後轉給對戰雙方
+@rpc("any_peer", "call_remote", "reliable")
+func send_emote(emote: int) -> void:
+	if not multiplayer.is_server():
+		return
+	var id := multiplayer.get_remote_sender_id()
+	if not matches.has(id):
+		return
+	var m: Dictionary = matches[id]
+	var side: int = m.peers.find(id)
+	var now := Time.get_ticks_msec()
+	if not emote_allowed(emote, m.emoted[side], now):
+		return
+	m.emoted[side] = now
+	for p in m.peers:
+		if _reachable(p):
+			emoted.rpc_id(p, side, emote)
+	flush()
 
 @rpc("any_peer", "call_remote", "unreliable")
 func ping(sent: int) -> void:
@@ -460,6 +486,10 @@ func relay(first: int, bits: PackedByteArray, has: int, advantage: int) -> void:
 @rpc("authority", "call_remote", "reliable")
 func corrected(at: int, state: Dictionary) -> void:
 	state_corrected.emit(at, state)
+
+@rpc("authority", "call_remote", "reliable")
+func emoted(side: int, emote: int) -> void:
+	emote_received.emit(side, emote)
 
 @rpc("authority", "call_remote", "unreliable")
 func pong(sent: int) -> void:
