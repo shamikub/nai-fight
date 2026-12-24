@@ -5,8 +5,8 @@ const Sim := preload("res://scripts/sim.gd")
 const Fx := preload("res://scripts/fx.gd")
 const Sfx := preload("res://scripts/sfx.gd")
 const FLOOR := 600.0
-const CHAR_NAMES := {"long": "奶龍", "wa": "奶蛙", "dan": "奶蛋", "shu": "奶鼠"}
-const COLORS := {"long": Color(1.0, 0.55, 0.1), "wa": Color(0.2, 1.0, 0.55),
+const CHAR_NAMES := {"xiao": "小奶蛙", "wa": "奶蛙", "dan": "奶蛋", "shu": "奶鼠"}
+const COLORS := {"xiao": Color(1.0, 0.55, 0.1), "wa": Color(0.2, 1.0, 0.55),
 	"dan": Color(1.0, 0.85, 0.2), "shu": Color(1.0, 0.3, 0.75)}
 const STAGE_FILES := ["bg_hangar", "bg_reactor", "bg_rooftop"]
 const CYAN := Color(0.25, 0.9, 1.0)
@@ -99,7 +99,7 @@ func show_state(new_snap: Dictionary) -> void:
 		var foe: String = snap.chars[1 - i]
 		if f.hp < p.hp:
 			var lost: int = p.hp - f.hp
-			if f.act in ["block", "crouch_block"]:
+			if f.act == "block":
 				_fx.impact(at + Vector2(f.face * 55, 0), CYAN, false)
 				sfx.play("block")
 				_shake = maxf(_shake, 3.0)
@@ -113,6 +113,14 @@ func show_state(new_snap: Dictionary) -> void:
 			if f.combo >= 2:
 				_combo_show[1 - i] = f.combo
 				_combo_t[1 - i] = 1.4
+		if f.act == "broken" and p.act != "broken":  # 破防
+			_fx.impact(at + Vector2(f.face * 40, 0), Color.WHITE, true)
+			_banner = "破防！"
+			_banner_t = 0.8
+			sfx.play("heavy")
+			_shake = maxf(_shake, 14.0)
+		if f.shot_t == 0 and p.shot_t > 0 and f.hp == p.hp:  # 飛行道具消散（打中時另有打擊特效）
+			_fx.impact(Vector2(p.shot_x + p.shot_dir * 60, FLOOR - 100), COLORS[snap.chars[i]], false)
 		if f.move != "" and (p.move != f.move or f.move_t < p.move_t):
 			if f.move == "ult":
 				sfx.play("ult")
@@ -120,7 +128,7 @@ func show_state(new_snap: Dictionary) -> void:
 				_banner_t = 1.0
 				_shake = 10.0
 				_fx.add("ring", at, COLORS[snap.chars[i]], 420.0, 0.6)
-			elif f.move.begins_with("sp"):
+			elif f.move in ["sk1", "sk2", "shot"]:
 				sfx.play("special")
 				_fx.add("ring", at, COLORS[snap.chars[i]], 140.0, 0.35)
 			else:
@@ -244,14 +252,13 @@ func _pose(i: int) -> Dictionary:
 		"jump":
 			o.scale = Vector2(0.94, 1.08)
 			o.rot = d * 0.1
-		"crouch":
-			o.scale = Vector2(1.14, 0.7)
-		"block":
+		"guard", "block":
 			o.rot = -d * 0.1
 			o.off.x = -d * 8.0
-		"crouch_block":
-			o.scale = Vector2(1.14, 0.68)
-			o.rot = -d * 0.1
+			o.scale = Vector2(1.06, 0.94)
+		"broken":
+			o.rot = d * 0.16 * sin(_clock * 9.0)
+			o.scale = Vector2(1.08, 0.9)
 		"hurt":
 			var k := clampf(1.0 - f.t / 18.0, 0.0, 1.0)
 			o.rot = -d * (0.1 + 0.3 * k)
@@ -274,10 +281,9 @@ func _pose(i: int) -> Dictionary:
 	var ph := _phase(f, mv)
 	var wind: float = ph[1] if ph[0] == 0 else 0.0
 	var go: float = 1.0 if ph[0] == 1 else (1.0 - ph[1] if ph[0] == 2 else 0.0)
-	var power := 1.6 if mv.button & (Sim.HP | Sim.HK) else 1.0
-	var low: bool = mv.stance == "crouch"
-	var base := Vector2(1.12, 0.72) if low else Vector2.ONE
-	var kick: bool = mv.button & (Sim.LK | Sim.HK) != 0
+	var power := 1.6 if f.move in ["punch3", "kick2", "sk1", "sk2", "ult"] else 1.0
+	var base := Vector2.ONE
+	var kick: bool = mv.command.ends_with("K") and mv.command != "SK1" and mv.command != "SK2"
 	o.scale = base * Vector2(1.0 - 0.06 * wind + 0.14 * go, 1.0 + 0.05 * wind - 0.09 * go)
 	if kick:  # 出腳：身體後仰、腳往前送
 		o.rot = d * (0.12 * wind - 0.38 * power * go)
@@ -286,13 +292,10 @@ func _pose(i: int) -> Dictionary:
 	else:
 		o.rot = d * (-0.2 * power * wind + 0.24 * power * go)
 		o.off.x = d * (-16 * power * wind + 40 * power * go)
-	if f.move == "sp2":
+	if f.move == "sk2":
 		o.off.y = -90.0 * go
 		o.rot = d * go * 0.45
 		o.scale = Vector2(0.9, 1.15) if go > 0 else Vector2(1.1, 0.85)
-	elif f.move == "sp3":
-		o.rot = d * go * (TAU if ph[0] == 1 and snap.chars[i] == "dan" else 0.5) * (ph[1] if snap.chars[i] == "dan" else 1.0)
-		o.pivot = 90.0
 	elif f.move == "ult":
 		o.off.y = -50.0 * (wind + go)
 		o.scale = Vector2.ONE * (1.0 + 0.22 * maxf(wind, go))
@@ -319,7 +322,7 @@ func _draw_fighter(c: CanvasItem, i: int) -> void:
 		tint = Color(2.2, 0.9, 0.9)
 	elif f.meter >= Sim.MAX_METER:
 		tint = Color(1.12, 1.12, 1.18)
-	if f.move in ["sp3", "ult", "sp2"]:  # 殘影
+	if f.move in ["sk1", "ult", "sk2"]:  # 殘影
 		for k in [2, 1]:
 			c.draw_set_transform(origin + Vector2(-d * 30 * k, 0), o.rot, o.scale * flip)
 			c.draw_texture_rect(tex, rect, false, Color(COLORS[code], 0.22 / k))
@@ -360,23 +363,27 @@ func _draw_over(c: CanvasItem) -> void:
 		var col: Color = COLORS[snap.chars[i]]
 		var d: float = f.face
 		var foot := Vector2(f.x, FLOOR + f.y)
-		if f.act in ["block", "crouch_block"]:  # 六角能量盾
-			var centre := foot + Vector2(d * 62, -100 if f.act == "block" else -70)
+		_draw_shot(c, i, col)
+		if f.act in ["guard", "block"]:  # 六角能量盾，越接近破防越紅
+			var centre := foot + Vector2(d * 62, -100)
+			var shield := Color(1.0, 0.25, 0.2).lerp(CYAN, float(f.guard) / Sim.GUARD_MAX)
 			var hex := PackedVector2Array()
 			for k in 7:
-				hex.append(centre + Vector2.from_angle(k * TAU / 6.0) * Vector2(46, 82 if f.act == "block" else 62))
-			c.draw_polyline(hex, Color(CYAN, 0.9), 5)
-			c.draw_colored_polygon(hex.slice(0, 6), Color(CYAN, 0.16))
+				hex.append(centre + Vector2.from_angle(k * TAU / 6.0) * Vector2(46, 82))
+			c.draw_polyline(hex, Color(shield, 0.9), 5)
+			c.draw_colored_polygon(hex.slice(0, 6), Color(shield, 0.16))
 		if f.move == "":
 			continue
 		var mv: Dictionary = Sim.character(snap.chars[i]).moves[f.move]
 		var ph := _phase(f, mv)
+		if f.move == "shot":
+			continue
 		var box: Array = mv.hitbox
 		var y: float = foot.y + box[1] + box[3] / 2.0
 		var near := Vector2(f.x + d * box[0], y)
 		var far := Vector2(f.x + d * (box[0] + box[2]), y)
 		if ph[0] == 0:
-			if f.move.begins_with("sp") or f.move == "ult":  # 蓄力
+			if f.move in ["sk1", "sk2", "ult"]:  # 蓄力
 				var r: float = (90.0 if f.move == "ult" else 50.0) * (1.2 - ph[1])
 				c.draw_arc(foot + Vector2(d * 30, -100), r, 0, TAU, 32, Color(col, ph[1]), 5)
 				c.draw_circle(foot + Vector2(d * 30, -100), 14 * ph[1], Color(col, 0.8))
@@ -397,11 +404,11 @@ func _draw_over(c: CanvasItem) -> void:
 					c.draw_circle(tip, w, colour)
 				for k in 4:
 					_bolt(c, near, tip + Vector2(0, randf_range(-h, h)), col, 3, 26)
-			"sp1":
+			"sk1":
 				_bolt(c, near, tip, col, 7, 9)
 				c.draw_line(near, tip, Color(col, 0.6 * a), box[3] * 0.7)
 				_gauntlet(c, tip, d, 34, col, a)
-			"sp2":
+			"sk2":
 				var base := Vector2(f.x + d * (box[0] + box[2] / 2.0), FLOOR)
 				var top := Vector2(base.x, foot.y + box[1])
 				c.draw_line(base, top, Color(col, 0.3 * a), box[2] * 0.9)
@@ -409,15 +416,10 @@ func _draw_over(c: CanvasItem) -> void:
 				for k in 3:
 					_bolt(c, base + Vector2(randf_range(-30, 30), 0), top, col, 3, 20)
 				_gauntlet(c, top + Vector2(d * 30, 20), d, 40, col, a)
-			"sp3":
-				for k in 4:
-					var p := near.lerp(tip, (k + 1) / 4.0)
-					c.draw_arc(p, box[3] * (0.4 + k * 0.16), -1.2 if d > 0 else PI - 1.2, 1.2 if d > 0 else PI + 1.2, 20, Color(col, a), 8)
-				c.draw_line(near, tip, Color(col, 0.35 * a), box[3] * 0.8)
 			_:
-				var heavy: bool = mv.button & (Sim.HP | Sim.HK) != 0
+				var heavy: bool = f.move in ["punch3", "kick2"]
 				var size := 30.0 if heavy else 21.0
-				if mv.button & (Sim.LK | Sim.HK):  # 腳：刀光弧線
+				if mv.command.ends_with("K"):  # 腳：刀光弧線
 					var centre := Vector2(f.x, y)
 					var r := absf(tip.x - f.x)
 					var from := -0.75 if d > 0 else PI - 0.75
@@ -425,10 +427,25 @@ func _draw_over(c: CanvasItem) -> void:
 					c.draw_arc(centre, r - 4, from + 0.2, from + 1.3, 28, Color(1, 1, 1, a), 4)
 					c.draw_line(near, tip, Color(col, 0.35 * a), 10)
 				else:
-					if f.move == "c_hp":
-						tip = Vector2(f.x + d * (box[0] + box[2] * 0.6), foot.y + box[1] + 30)
 					c.draw_line(near, tip + Vector2(-d * size, 0), Color(col, 0.45 * a), size * 0.6)
 					_gauntlet(c, tip, d, size, col, a)
+
+# 飛行道具：大小和位置就是判定框
+func _draw_shot(c: CanvasItem, i: int, col: Color) -> void:
+	var f: Dictionary = snap.f[i]
+	if f.shot_t <= 0:
+		return
+	var box: Array = Sim.character(snap.chars[i]).moves[f.shot].hitbox
+	var d: float = f.shot_dir
+	var centre := Vector2(f.shot_x + d * (box[0] + box[2] / 2.0), FLOOR + box[1] + box[3] / 2.0)
+	var r := Vector2(box[2], box[3]) / 2.0
+	for k in 3:  # 拖尾
+		c.draw_circle(centre - Vector2(d * r.x * (k + 1) * 0.7, 0), r.y * (0.8 - k * 0.2), Color(col, 0.3 - k * 0.08))
+	c.draw_set_transform(centre, 0, Vector2(r.x / r.y, 1.0))
+	c.draw_circle(Vector2.ZERO, r.y, Color(col, 0.55))
+	c.draw_circle(Vector2.ZERO, r.y * 0.55, Color(1, 1, 1, 0.9))
+	c.draw_arc(Vector2.ZERO, r.y, _clock * 12.0, _clock * 12.0 + 4.0, 24, Color(col, 1.0), 4)
+	c.draw_set_transform(Vector2.ZERO)
 
 # ---- HUD ----
 
@@ -481,6 +498,12 @@ func _draw_hud(c: CanvasItem) -> void:
 			if part > 0.0:
 				var fill := mc if part >= 1.0 else Color(CYAN, 0.55)
 				_slant(c, cell if left else cell + 92 * (1.0 - part), 71, 92 * part, 10, 3, fill)
+		# 格擋耐久
+		var gx := 122.0 if left else 958.0
+		c.draw_rect(Rect2(gx, 92, 200, 7), Color(0.02, 0.05, 0.1, 0.85))
+		var left_over: float = 200.0 * f.guard / Sim.GUARD_MAX
+		c.draw_rect(Rect2(gx if left else gx + 200 - left_over, 92, left_over, 7),
+			Color(1.0, 0.25, 0.2) if f.act == "broken" or f.guard < Sim.GUARD_MAX / 3 else Color(0.8, 0.9, 1.0))
 		var count := "MAX" if full else "×%d" % Sim.stocks(f.meter)
 		_label(c, count, Vector2(434 if left else 786, 83), 60, 18, mc)
 		for k in int(snap.need):  # 勝場

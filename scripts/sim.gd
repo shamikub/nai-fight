@@ -2,15 +2,16 @@
 # 座標內部單位是 1/100 像素（SUB），畫面用 snapshot() 取得像素值。
 extends RefCounted
 
-enum { LEFT = 1, RIGHT = 2, UP = 4, DOWN = 8, LP = 16, HP = 32, LK = 64, HK = 128 }
+enum { LEFT = 1, RIGHT = 2, UP = 4, DOWN = 8, PUNCH = 16, KICK = 32, SHOT = 64, SPECIAL = 128 }
+# 技能鍵和必殺鍵同時送兩個位元（SPECIAL 不會單獨出現），輸入維持 1 byte
+const SK1 := SPECIAL | PUNCH
+const SK2 := SPECIAL | KICK
+const ULT := SPECIAL | SHOT
 const JUMP := UP
-const PUNCH := LP
-const KICK := LK
 const INPUT_MASK := 255
-const DIR_MASK := 15
 const BUTTON_MASK := 240
 
-const CHARS := ["long", "wa", "dan", "shu"]
+const CHARS := ["xiao", "wa", "dan", "shu"]
 const TICKS := 60
 const ROUND_TICKS := 99 * TICKS
 const MAX_HP := 180
@@ -26,27 +27,28 @@ const BODY_W := 110 * SUB
 const JUMP_V := -1700
 const GRAVITY := 90
 const BUFFER := 6           # 按鍵最多提早這麼多 tick 仍算數
-const HISTORY := 16         # 指令輸入的時間窗
 const KNOCKDOWN_TICKS := 40 # 倒地後到起身，期間無敵
 const AIR_POP := -800       # 空中被打中時的上彈速度
-const MOTIONS := ["623", "236", "214"]  # 同時符合時排前面的優先
-const BUTTON_ORDER := [HK, HP, LK, LP]
-const BUTTON_NAMES := {"LP": LP, "HP": HP, "LK": LK, "HK": HK}
-# 兩鍵同按＝招式（手機上的技能鍵就是送這兩個位元），不必搖桿指令
-const CHORDS := [[HP | HK, "ult"], [LP | LK, "sp1"], [LP | HP, "sp2"], [LK | HK, "sp3"]]
+const MAX_COMBO := 8        # 連段第 8 下強制打倒（倒地無敵），任何情況都沒有無限連
+const GUARD_MAX := 1000     # 格擋耐久；擋一下扣招式的 guard，扣到 0 破防
+const GUARD_REGEN := 4      # 沒在格擋時每 tick 回復
+const BREAK_TICKS := 60     # 破防後不能動多久，結束時耐久回滿
+const BUTTON_ORDER := [SHOT, KICK, PUNCH]
+# 招式資料的 command -> 按鍵位元
+const COMMANDS := {"P": PUNCH, "K": KICK, "S": SHOT, "SK1": SK1, "SK2": SK2, "ULT": ULT}
 # 每個角色的主要連招（招式表畫面和自動測試共用；測試保證每一套都接得上）
 const COMBOS := {
-	"long": ["lp hp sp1", "c_lk c_lp c_hp sp2", "lk hk", "c_lk c_hk", "lp c_hp sp1", "lp hp ult"],
-	"wa": ["lk hk", "c_lp c_hp sp1", "c_lk c_hk", "lp lk sp3", "lp hp sp1", "lk hp ult"],
-	"dan": ["lp hp sp1", "c_lk c_lp c_hp sp1", "hp sp3", "c_lk c_hk", "lk hk", "lp hp ult"],
-	"shu": ["lk hp hk sp3", "c_lk c_lp c_hp sp1", "lp lk hp sp1", "c_lp c_lk c_hk", "lp lk hp ult"],
+	"xiao": ["punch punch2 punch3 sk1", "punch punch2 kick2", "kick shot", "kick kick2", "j_kick punch punch2 sk2", "punch punch2 punch3 ult"],
+	"wa": ["kick kick2", "kick shot", "kick sk1 punch punch2", "punch punch2 sk2", "j_kick kick sk1 punch", "punch punch2 ult"],
+	"dan": ["punch punch2 sk1", "punch punch2 sk2", "kick kick2", "kick ult", "j_punch punch punch2 shot", "punch kick2"],
+	"shu": ["punch punch2 punch3 kick kick2", "punch punch2 kick2", "kick punch punch2 sk1", "punch punch2 punch3 sk2", "j_punch punch punch2 shot", "kick punch punch2 punch3 ult"],
 }
-# 受擊框寬高（像素），依角色體型：[站寬, 站高]；蹲下高度七成，空中四分之三
-const BODY := {"long": [130, 195], "wa": [96, 228], "dan": [140, 190], "shu": [112, 205]}
-const FIGHTER_KEYS := ["x", "y", "vx", "vy", "push", "hp", "face", "act", "t", "stun", "hit",
-	"air_used", "low", "prev", "dirs", "buf", "motions", "age", "combo", "meter", "wins"]
-const NEUTRAL := ["idle", "walk", "crouch"]
-const GUARDABLE := ["idle", "walk", "crouch", "block", "crouch_block"]
+# 受擊框寬高（像素），依角色體型
+const BODY := {"xiao": [120, 170], "wa": [96, 228], "dan": [140, 190], "shu": [112, 205]}
+const FIGHTER_KEYS := ["x", "y", "vx", "vy", "push", "recoil", "hp", "face", "act", "t", "stun", "hit",
+	"air_used", "prev", "buf", "age", "combo", "meter", "wins", "guard", "cd", "shot", "shot_x", "shot_t", "shot_dir"]
+const NEUTRAL := ["idle", "walk", "guard"]
+const GUARDABLE := ["idle", "walk", "guard", "block"]
 
 static var _data := {}  # 角色代號 -> {"walk": int, "moves": {id: move}}
 
@@ -59,7 +61,7 @@ var round_no := 1
 var freeze := 0    # 倒數中，雙方不能動
 var pause := 0     # 回合結束後的停頓
 
-func _init(characters: Array = ["long", "wa"]) -> void:
+func _init(characters: Array = ["xiao", "wa"]) -> void:
 	chars = characters.duplicate()
 	for c in chars:
 		character(c)
@@ -69,8 +71,8 @@ func _init(characters: Array = ["long", "wa"]) -> void:
 func _fresh(i: int) -> Dictionary:
 	return {"x": (360 if i == 0 else 920) * SUB, "y": 0, "vx": 0, "vy": 0, "push": 0,
 		"hp": MAX_HP, "face": 1 if i == 0 else -1, "act": "idle", "t": 0, "stun": 0, "hit": false,
-		"air_used": false, "low": false, "prev": 0, "dirs": [], "buf": 0, "motions": [], "age": 0,
-		"combo": 0, "meter": 0, "wins": 0}
+		"air_used": false, "recoil": false, "prev": 0, "buf": 0, "age": 0, "combo": 0, "meter": 0, "wins": 0,
+		"guard": GUARD_MAX, "cd": 0, "shot": "", "shot_x": 0, "shot_t": 0, "shot_dir": 1}
 
 func _next_round() -> void:
 	for i in 2:
@@ -105,42 +107,34 @@ static func character(code: String) -> Dictionary:
 	_data[code] = out
 	return out
 
-# command：LP｜2+LP（蹲）｜j.LP（空中）｜236+LP（指令技，面向右的數字鍵方向）
+# command：P（拳）｜K（腳）｜S（遠程）｜SK1｜SK2｜ULT｜j.P｜j.K（跳起時）
+# chain = true 的招只能從別招的 cancel_into 接出來
 static func _parse_move(src: Dictionary) -> Dictionary:
-	for key in ["id", "command", "startup", "active", "recovery", "damage", "hitstun", "blockstun",
-			"push", "hitbox", "height", "cancel_into"]:
+	for key in ["id", "name", "command", "startup", "active", "recovery", "damage", "hitstun", "blockstun",
+			"push", "hitbox", "cancel_into"]:
 		if not src.has(key):
 			return {}
 	var cmd: String = src.command
 	var stance := "stand"
-	var motion := ""
 	if cmd.begins_with("j."):
 		stance = "air"
 		cmd = cmd.substr(2)
-	elif cmd.begins_with("2+"):
-		stance = "crouch"
-		cmd = cmd.substr(2)
-	elif cmd == "HP+HK":
-		stance = "stand"
-		cmd = "HP"
-	elif "+" in cmd:
-		motion = cmd.get_slice("+", 0)
-		cmd = cmd.get_slice("+", 1)
-		if not motion in MOTIONS:
-			return {}
-	if not BUTTON_NAMES.has(cmd) or not src.height in ["high", "mid", "low"] or src.hitbox.size() != 4:
+	if not COMMANDS.has(cmd) or src.hitbox.size() != 4:
 		return {}
-	var mv := {"id": String(src.id), "stance": stance, "motion": motion, "button": BUTTON_NAMES[cmd],
-		"height": String(src.height), "cancel_into": Array(src.cancel_into),
-		"knockdown": bool(src.get("knockdown", false)), "hitbox": [],
-		# 起手／命中／收招的逐格張數，只給畫面播圖用
-		"frames": Array(src.get("frames", [])).map(func(v): return int(v))}
+	var mv := {"id": String(src.id), "name": String(src.name), "command": cmd, "stance": stance,
+		"button": COMMANDS[cmd], "cancel_into": Array(src.cancel_into), "chain": bool(src.get("chain", false)),
+		"knockdown": bool(src.get("knockdown", false)), "hitbox": []}
 	for v in src.hitbox:
 		mv.hitbox.append(int(v))
 	for key in ["startup", "active", "recovery", "damage", "hitstun", "blockstun", "push"]:
 		mv[key] = int(src[key])
 	mv["chip"] = int(src.get("chip", mv.damage / 5))
+	mv["guard"] = int(src.get("guard", mv.damage * 20))  # 削多少格擋耐久
 	mv["cost"] = int(src.get("cost", 0))
+	mv["dash"] = int(src.get("dash", 0))          # 起手和判定期間每 tick 往前衝幾像素
+	mv["cooldown"] = int(src.get("cooldown", 0))  # 出招起算，幾 tick 內不能再用
+	mv["speed"] = int(src.get("speed", 0))        # > 0 = 飛行道具，每 tick 飛幾像素
+	mv["life"] = int(src.get("life", 0))          # 飛行道具存在幾 tick
 	mv["total"] = mv.startup + mv.active + mv.recovery
 	return mv
 
@@ -173,11 +167,21 @@ func step(inputs: Array) -> void:
 	for i in 2:
 		_physics(i)
 	_separate()
+	for i in 2:
+		_fly(i)
+	_clash()
 	# 先記下雙方打中的招式再一起套用，同一 tick 對打才公平
 	var hits := [_contact(0), _contact(1)]
+	var shots := [_shot_contact(0), _shot_contact(1)]
 	for i in 2:
 		if not hits[i].is_empty():
-			_apply_hit(i, hits[i])
+			fighters[i].hit = true
+			_apply_hit(i, hits[i], signi(fighters[1 - i].x - fighters[i].x), true)
+	for i in 2:
+		if not shots[i].is_empty():
+			var dir: int = fighters[i].shot_dir
+			_clear_shot(fighters[i])
+			_apply_hit(i, shots[i], dir, false)
 	time_left -= 1
 	var a: int = fighters[0].hp
 	var b: int = fighters[1].hp
@@ -185,6 +189,8 @@ func step(inputs: Array) -> void:
 		_end_round(-1 if a == b else (0 if a > b else 1))
 
 func _end_round(who: int) -> void:
+	for f in fighters:
+		_clear_shot(f)
 	if who >= 0:
 		fighters[who].wins += 1
 		_set_act(fighters[who], "win")
@@ -205,18 +211,20 @@ func _end_round(who: int) -> void:
 
 func _control(i: int, input: int, other_x: int) -> void:
 	var f: Dictionary = fighters[i]
-	var pressed: int = input & ~int(f.prev)
+	var pressed: int = input & ~int(f.prev) & BUTTON_MASK
+	# 按著拳再按技能鍵：SPECIAL 是新按的，拳那個位元也要算進來
+	if pressed and input & SPECIAL:
+		pressed = input & BUTTON_MASK
 	f.prev = input
-	f.dirs.append(input & DIR_MASK)
-	if f.dirs.size() > HISTORY:
-		f.dirs.pop_front()
+	f.cd = maxi(f.cd - 1, 0)
 	_advance(i)
 	if f.act in NEUTRAL and f.y == 0:
 		f.face = 1 if other_x >= f.x else -1
 
-	if pressed & BUTTON_MASK:
-		f.buf = (f.buf if f.age <= 2 else 0) | (pressed & BUTTON_MASK)
-		f.motions = MOTIONS.filter(func(m): return _motion_done(f, m))
+	if pressed:
+		# 兩鍵前後只差 1、2 tick 視為同按；技能鍵不和其他鍵混在一起
+		var merge: bool = f.age <= 2 and not (int(f.buf) | pressed) & SPECIAL
+		f.buf = (f.buf if merge else 0) | pressed
 		f.age = 0
 	elif f.buf:
 		f.age += 1
@@ -224,9 +232,12 @@ func _control(i: int, input: int, other_x: int) -> void:
 			_clear_buffer(f)
 
 	if f.buf:
-		var id := _pick(i, input)
+		var id := _pick(i)
 		if id != "" and _can_start(i, id):
-			f.meter -= move(i, id).cost
+			var mv := move(i, id)
+			f.meter -= mv.cost
+			if mv.cooldown > 0:
+				f.cd = mv.cooldown
 			_set_act(f, id)
 			_clear_buffer(f)
 
@@ -237,12 +248,14 @@ func _control(i: int, input: int, other_x: int) -> void:
 			f.vx = dir * character(chars[i]).walk * SUB * 3 / 2  # 跳躍水平速度是走路的 1.5 倍
 			_set_act(f, "jump")
 		elif input & DOWN:
-			_change_act(f, "crouch")
+			_change_act(f, "guard")
 		elif dir != 0:
 			f.x += dir * character(chars[i]).walk * SUB
 			_change_act(f, "walk")
 		else:
 			_change_act(f, "idle")
+	if not f.act in ["guard", "block", "broken"]:
+		f.guard = mini(f.guard + GUARD_REGEN, GUARD_MAX)
 
 # 推進目前動作的時間，結束就回到待機
 func _advance(i: int) -> void:
@@ -250,45 +263,52 @@ func _advance(i: int) -> void:
 	f.t += 1
 	var mv := move(i, f.act)
 	if not mv.is_empty():
+		if mv.speed > 0 and f.t == mv.startup:
+			f.shot = mv.id
+			f.shot_x = f.x
+			f.shot_dir = f.face
+			f.shot_t = mv.life
 		if f.t >= mv.total:
 			_set_act(f, "jump" if f.y < 0 else "idle")
-	elif f.act in ["hurt", "block", "crouch_block"] or (f.act == "knockdown" and f.y == 0):
+		elif mv.dash != 0 and not f.hit and f.t < mv.startup + mv.active:
+			# 衝到對手面前就停，不穿過去
+			var o: Dictionary = fighters[1 - i]
+			if (o.x - f.x) * f.face > BODY_W or o.y < -100 * SUB:
+				f.x = clampi(f.x + f.face * mv.dash * SUB, MIN_X, MAX_X)
+	elif f.act in ["hurt", "block", "broken"] or (f.act == "knockdown" and f.y == 0):
 		f.stun -= 1
 		if f.stun <= 0:
+			if f.act == "broken":
+				f.guard = GUARD_MAX
 			f.combo = 0
 			_set_act(f, "idle")
 
-func _motion_done(f: Dictionary, motion: String) -> bool:
-	var next := 0
-	for d in f.dirs:
-		var h := (int(d & RIGHT != 0) - int(d & LEFT != 0)) * int(f.face)
-		var v := int(d & UP != 0) - int(d & DOWN != 0)
-		if 5 + h + 3 * v == motion.unicode_at(next) - 48:
-			next += 1
-			if next == motion.length():
-				return true
-	return false
-
-# 依暫存的按鍵和目前姿勢挑招式：指令技優先，其次一般招
-func _pick(i: int, input: int) -> String:
+# 依暫存的按鍵挑招式：技能鍵優先；出招中先找目前招式能接的招
+func _pick(i: int) -> String:
 	var f: Dictionary = fighters[i]
 	var airborne: bool = f.y < 0 or f.act == "jump"
-	var stance := "air" if airborne else ("crouch" if input & DOWN else "stand")
-	var wanted: Array = [""] if airborne else f.motions + [""]
+	var stance := "air" if airborne else "stand"
 	var moves: Dictionary = character(chars[i]).moves
-	if not airborne:
-		for chord in CHORDS:
-			var id: String = chord[1]
-			if f.buf & chord[0] == chord[0] and moves.has(id) and f.meter >= moves[id].cost:
+	var cur := move(i, f.act)
+	var wanted: Array = BUTTON_ORDER
+	if f.buf & SPECIAL:
+		wanted = [ULT, SK2, SK1]
+	for button in wanted:
+		if f.buf & button != button:
+			continue
+		for id in cur.get("cancel_into", []):
+			if moves[id].button == button and _ready_to_use(f, moves[id]):
 				return id
-	for motion in wanted:
-		for button in BUTTON_ORDER:
-			if not f.buf & button:
-				continue
-			for mv in moves.values():
-				if mv.cost == 0 and mv.button == button and mv.motion == motion and (motion != "" or mv.stance == stance):
-					return mv.id
+		for mv in moves.values():
+			if mv.button == button and mv.stance == stance and not mv.chain and _ready_to_use(f, mv):
+				return mv.id
 	return ""
+
+# 怒氣、冷卻、飛行道具（同時只能有一顆）
+func _ready_to_use(f: Dictionary, mv: Dictionary) -> bool:
+	if f.meter < mv.cost or (mv.cooldown > 0 and f.cd > 0):
+		return false
+	return mv.speed == 0 or f.shot_t == 0
 
 func _can_start(i: int, id: String) -> bool:
 	var f: Dictionary = fighters[i]
@@ -319,7 +339,7 @@ func _physics(i: int) -> void:
 		f.push -= amount
 		# 被推到牆邊時，推不動的距離改由對手後退
 		var over: int = f.x - clampi(f.x, MIN_X, MAX_X)
-		if over != 0:
+		if over != 0 and f.recoil:
 			var o: Dictionary = fighters[1 - i]
 			o.x = clampi(o.x - over, MIN_X, MAX_X)
 	f.x = clampi(f.x, MIN_X, MAX_X)
@@ -349,28 +369,50 @@ func hurtbox(i: int) -> Rect2i:
 	var f: Dictionary = fighters[i]
 	if f.act == "knockdown":
 		return Rect2i()
-	var stance := "stand"
-	if f.y < 0:
-		stance = "air"
-	elif f.act in ["crouch", "crouch_block"] or (f.act == "hurt" and f.low) \
-			or move(i, f.act).get("stance", "") == "crouch":
-		stance = "crouch"
 	var body: Array = BODY[chars[i]]
 	var w: int = body[0]
 	var h: int = body[1]
-	if stance == "crouch":
-		h = h * 7 / 10
-	elif stance == "air":
+	if f.y < 0:
 		h = h * 3 / 4
 	return _rect(f, [-w / 2, -h, w, h])
 
-# 目前的打擊框；不在判定時間或已經打中過則為空
+# 目前的打擊框；不在判定時間、已經打中過、或是飛行道具招則為空
 func hitbox(i: int) -> Rect2i:
 	var f: Dictionary = fighters[i]
 	var mv := move(i, f.act)
-	if mv.is_empty() or f.hit or f.t < mv.startup or f.t >= mv.startup + mv.active:
+	if mv.is_empty() or mv.speed > 0 or f.hit or f.t < mv.startup or f.t >= mv.startup + mv.active:
 		return Rect2i()
 	return _rect(f, mv.hitbox)
+
+# i 放出去的飛行道具；沒有則為空
+func shotbox(i: int) -> Rect2i:
+	var f: Dictionary = fighters[i]
+	if f.shot_t <= 0:
+		return Rect2i()
+	return _rect({"x": f.shot_x, "y": 0, "face": f.shot_dir}, move(i, f.shot).hitbox)
+
+func _clear_shot(f: Dictionary) -> void:
+	f.shot = ""
+	f.shot_x = 0
+	f.shot_t = 0
+	f.shot_dir = 1
+
+func _fly(i: int) -> void:
+	var f: Dictionary = fighters[i]
+	if f.shot_t <= 0:
+		return
+	f.shot_x += f.shot_dir * move(i, f.shot).speed * SUB
+	f.shot_t -= 1
+	if f.shot_t <= 0 or f.shot_x < 0 or f.shot_x > MAX_X + MIN_X:
+		_clear_shot(f)
+
+# 兩顆飛行道具相撞就一起消失
+func _clash() -> void:
+	var a := shotbox(0)
+	var b := shotbox(1)
+	if a.has_area() and b.has_area() and a.intersects(b):
+		_clear_shot(fighters[0])
+		_clear_shot(fighters[1])
 
 func _contact(i: int) -> Dictionary:
 	var box := hitbox(i)
@@ -379,32 +421,35 @@ func _contact(i: int) -> Dictionary:
 		return {}
 	return move(i, fighters[i].act)
 
-func _guards(f: Dictionary, attacker_x: int, height: String) -> bool:
-	if f.y < 0 or not f.act in GUARDABLE:
-		return false
-	var back := LEFT if attacker_x >= f.x else RIGHT
-	if f.prev & (LEFT | RIGHT) != back:
-		return false
-	if height == "high":
-		return not f.prev & DOWN
-	if height == "low":
-		return f.prev & DOWN != 0
-	return true
+func _shot_contact(i: int) -> Dictionary:
+	var box := shotbox(i)
+	var target := hurtbox(1 - i)
+	if not box.has_area() or not target.has_area() or not box.intersects(target):
+		return {}
+	return move(i, fighters[i].shot)
 
-func _apply_hit(i: int, mv: Dictionary) -> void:
+func _guards(f: Dictionary) -> bool:
+	return f.y == 0 and f.act in GUARDABLE and f.prev & DOWN != 0
+
+# i 打中對手。dir：攻擊的方向；melee：對手在牆邊時攻擊方要後退
+func _apply_hit(i: int, mv: Dictionary, dir: int, melee: bool) -> void:
 	var f: Dictionary = fighters[i]
 	var o: Dictionary = fighters[1 - i]
-	f.hit = true
-	var away: int = signi(o.x - f.x) if o.x != f.x else f.face
-	o.push = away * mv.push * SUB
-	o.low = o.prev & DOWN != 0
-	if _guards(o, f.x, mv.height):
+	if dir == 0:
+		dir = f.face
+	o.push = dir * mv.push * SUB
+	o.recoil = melee
+	if _guards(o):
 		o.hp = maxi(o.hp - mv.chip, 0)
 		if mv.cost == 0:  # 必殺不論打中或被擋都不回氣，剛好耗一格
 			_gain(f, mv.damage / 2)
 		_gain(o, mv.damage / 2)
+		o.guard = maxi(o.guard - mv.guard, 0)
 		o.stun = mv.blockstun
-		_set_act(o, "crouch_block" if o.low else "block")
+		_set_act(o, "block")
+		if o.guard == 0:
+			o.stun = BREAK_TICKS
+			_set_act(o, "broken")
 		return
 	o.combo = o.combo + 1 if o.act in ["hurt", "knockdown"] else 1
 	var damage: int = scaled(mv.damage, o.combo)
@@ -413,14 +458,14 @@ func _apply_hit(i: int, mv: Dictionary) -> void:
 		_gain(f, mv.damage)
 	_gain(o, mv.damage * 3 / 4)
 	o.vx = 0
-	if o.y < 0 or mv.knockdown:
+	if o.y < 0 or mv.knockdown or o.combo >= MAX_COMBO:
 		if o.y < 0:
 			o.vy = AIR_POP
 		o.stun = KNOCKDOWN_TICKS
 		_set_act(o, "knockdown")
 	else:
-		# 超過 5 段後硬直逐下遞減，避免牆角無限連
-		o.stun = maxi(mv.hitstun - maxi(o.combo - 5, 0) * 2, 1)
+		# 超過 4 段後硬直逐下遞減
+		o.stun = maxi(mv.hitstun - maxi(o.combo - 4, 0) * 2, 1)
 		_set_act(o, "hurt")
 
 # 連段越長，每一下的傷害越低（最低五成）
@@ -444,7 +489,6 @@ func _change_act(f: Dictionary, act: String) -> void:
 
 func _clear_buffer(f: Dictionary) -> void:
 	f.buf = 0
-	f.motions = []
 	f.age = 0
 
 # ---- 狀態 ----
@@ -484,6 +528,7 @@ func snapshot() -> Dictionary:
 	for i in 2:
 		var f: Dictionary = out.f[i]
 		f.x /= SUB
+		f.shot_x /= SUB
 		f.y /= SUB
 		var mv := move(i, f.act)
 		f["move"] = mv.get("id", "")

@@ -51,7 +51,7 @@ func node(label: String) -> Node:
 	holder.add_child(net)
 	return net
 
-func connect_client(nickname: String, character := "long", identity: RefCounted = null) -> Client:
+func connect_client(nickname: String, character := "xiao", identity: RefCounted = null) -> Client:
 	var c := Client.new()
 	count += 1
 	c.net = node("c%d" % count)
@@ -99,7 +99,7 @@ func run() -> void:
 	check(server.start_server(port) == OK, "伺服器啟動")
 	check(server.invite_ms == 30000, "邀請逾時是 30 秒")
 
-	var a := await connect_client("甲", "long")
+	var a := await connect_client("甲", "xiao")
 	var b := await connect_client("乙", "wa")
 	var c := await connect_client("丙", "dan")
 	check(await until(func(): return a.players.size() == 3 and b.players.size() == 3 and c.players.size() == 3), "三人都看到完整名單")
@@ -163,7 +163,7 @@ func run() -> void:
 	await until(func(): return not b.invite().is_empty())
 	b.net.answer_invite.rpc_id(1, b.invite().serial, true)
 	check(await until(func(): return a.starts.size() == 1 and b.starts.size() == 1), "接受後開打")
-	check(a.starts[0] == [0, ["long", "shu"]] and b.starts[0] == [1, ["long", "shu"]], "雙方各用自己選的角色")
+	check(a.starts[0] == [0, ["xiao", "shu"]] and b.starts[0] == [1, ["xiao", "shu"]], "雙方各用自己選的角色")
 	check(a.names == ["甲", "乙"] and b.names == ["甲", "乙"], "對戰中顯示雙方暱稱")
 	check(await until(func(): return not c.sees("甲").is_empty() and c.sees("甲")[3] and c.sees("乙")[3]), "名單顯示對戰中")
 	check(c.starts.is_empty(), "第三人不受影響")
@@ -220,8 +220,8 @@ func run() -> void:
 	# 同一把金鑰重連：舊的那筆移除，不會出現分身
 	var key := Identity.open("")
 	key.set_nickname("戊")
-	var e1 := await connect_client("戊", "long", key)
-	var e2 := await connect_client("戊", "long", key)
+	var e1 := await connect_client("戊", "xiao", key)
+	var e2 := await connect_client("戊", "xiao", key)
 	await settle()
 	check(b.players.filter(func(p): return p[1] == "戊").size() == 1, "同一身分只列一次")
 	check(b.sees("戊")[0] == e2.id() and e1.id() != e2.id(), "留下的是新連線")

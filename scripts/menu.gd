@@ -3,31 +3,29 @@ extends Control
 
 const Sim := preload("res://scripts/sim.gd")
 const Arena := preload("res://scripts/arena.gd")
-const INFO := {"long": "均衡型", "wa": "長距離型", "dan": "重擊型", "shu": "速攻型"}
+const INFO := {"xiao": "突進型", "wa": "長距離型", "dan": "重擊型", "shu": "速攻型"}
 const TRAITS := {
-	"long": ["各種距離都能打，招式平均、好上手。", "用技1衝拳壓制，對手跳過來就用技2升龍。"],
-	"wa": ["手腳最長，適合站遠一點戳人。身形瘦高。", "技1舌頭打中會把對手拉到面前，再接拳腳。"],
-	"dan": ["單下傷害最高，但出手和走路都慢、身體寬。", "抓對手收招的空檔重擊；重腳能直接踢倒人。"],
-	"shu": ["走路最快、出手最快，單下傷害低、手短。", "貼身靠長連招累積傷害。"],
+	"xiao": ["個子最小、手短，靠技1頭槌衝一口氣貼上去。", "貼身後用拳三連；對手跳過來用技2彈上天。"],
+	"wa": ["手腳最長，適合站遠一點戳人。身形瘦高。", "技1舌頭打中會把對手拉到面前，馬上接拳。"],
+	"dan": ["單下傷害最高、削格擋最快，但出手和走路都慢。", "專打愛格擋的人：技2震地一下就削掉大半耐久。"],
+	"shu": ["走路最快、出手最快，單下傷害低、手短。", "貼身靠長連招累積傷害，起司鏢冷卻最短。"],
 }
-# 技1、技2、技3、必殺的名稱與用法；傷害、下段、倒地等由招式資料標出
+# 技1、技2、必殺的用法（名稱在招式資料裡）
 const SKILLS := {
-	"long": [["衝拳", "向前重擊"], ["升龍", "對空、出手快"], ["掃尾", "偷下盤"], ["光束", "超長距離"]],
-	"wa": [["鋼索舌", "遠距離抓人"], ["蛙跳頂", "對空"], ["長鞭", "中距離牽制"], ["巨舌", "幾乎打全場"]],
-	"dan": [["蛋殼衝撞", "慢但很痛"], ["頂飛", "對空、出手快"], ["震地", "遠距離偷下盤"], ["大爆發", "傷害最高"]],
-	"shu": [["突刺", "快速貼近"], ["竄天", "對空"], ["尾掃", "偷下盤"], ["亂打", "出手最快的必殺"]],
+	"xiao": {"shot": "泡泡牽制", "sk1": "衝過去撞倒", "sk2": "對空", "ult": "大範圍震波"},
+	"wa": {"shot": "遠距離牽制", "sk1": "遠距離抓人", "sk2": "對空", "ult": "幾乎打全場"},
+	"dan": {"shot": "又大又慢", "sk1": "慢但很痛", "sk2": "前後都打、削耐久", "ult": "傷害最高"},
+	"shu": {"shot": "飛得快、冷卻短", "sk1": "快速貼近", "sk2": "對空", "ult": "出手最快的必殺"},
 }
-const SKILL_IDS := ["sp1", "sp2", "sp3", "ult"]
-const SKILL_KEYS := ["技1", "技2", "技3", "必殺"]
-const INPUT_NAMES := {"lp": "輕拳", "hp": "重拳", "lk": "輕腳", "hk": "重腳", "c_lp": "↓輕拳", "c_hp": "↓重拳",
-	"c_lk": "↓輕腳", "c_hk": "↓重腳", "j_lp": "跳輕拳", "j_hp": "跳重拳", "j_lk": "跳輕腳", "j_hk": "跳重腳",
-	"sp1": "技1", "sp2": "技2", "sp3": "技3", "ult": "必殺"}
+const SKILL_IDS := ["shot", "sk1", "sk2", "ult"]
+const SKILL_KEYS := ["遠程", "技1", "技2", "必殺"]
+const INPUT_NAMES := {"P": "拳", "K": "腳", "S": "遠程", "SK1": "技1", "SK2": "技2", "ULT": "必殺", "j.P": "跳拳", "j.K": "跳腳"}
 const TEXT := Color(0.85, 0.95, 1.0)
 const DIM := Color(0.55, 0.72, 0.85)
 
 signal picked(code: String)
 
-var chosen := "long"
+var chosen := "xiao"
 var side_box: VBoxContainer  # 右邊的輸入欄位由 main.gd 放進來
 var _cards := {}
 var _detail: Control
@@ -94,20 +92,23 @@ static func skill_rows(code: String) -> Array:
 	for k in SKILL_IDS.size():
 		var mv: Dictionary = Sim.character(code).moves[SKILL_IDS[k]]
 		var tags := ["傷害%d" % mv.damage]
-		if mv.height == "low":
-			tags.append("下段")
 		if mv.knockdown:
 			tags.append("倒地")
 		if mv.push < 0:
 			tags.append("拉近")
 		if mv.cost > 0:
 			tags.append("耗1格怒氣")
-		rows.append([SKILL_KEYS[k], SKILLS[code][k][0], "%s｜%s" % [SKILLS[code][k][1], "・".join(PackedStringArray(tags))]])
+		if mv.cooldown > 0:
+			tags.append("冷卻%.1f秒" % (float(mv.cooldown) / Sim.TICKS))
+		rows.append([SKILL_KEYS[k], mv.name, "%s｜%s" % [SKILLS[code][SKILL_IDS[k]], "・".join(PackedStringArray(tags))]])
 	return rows
 
 static func combo_lines(code: String) -> Array:
+	var moves: Dictionary = Sim.character(code).moves
 	return Sim.COMBOS[code].map(func(route: String):
-		return " → ".join(PackedStringArray(Array(route.split(" ")).map(func(id): return INPUT_NAMES[id]))))
+		return " → ".join(PackedStringArray(Array(route.split(" ")).map(func(id):
+			var mv: Dictionary = moves[id]
+			return INPUT_NAMES[("j." if mv.stance == "air" else "") + mv.command]))))
 
 func _text(at: Vector2, text: String, font_size: int, colour := TEXT) -> void:
 	_detail.draw_string(ThemeDB.fallback_font, at, text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, colour)
@@ -132,5 +133,5 @@ func _draw_detail() -> void:
 	for k in lines.size():
 		_text(Vector2(430, 162 + k * 34), "%d. %s" % [k + 1, lines[k]], 19)
 	_detail.draw_line(Vector2(18, 374), Vector2(792, 374), Color(colour, 0.35), 1)
-	_text(Vector2(18, 400), "↓＋拳腳＝蹲攻擊（↓重腳掃倒）；跳起後按拳腳＝跳攻擊。後退＝防禦，下＋後退＝蹲防（擋下段）。", 16, DIM)
+	_text(Vector2(18, 400), "按住↓＝格擋（擋得住所有招式，擋太多會破防）。跳起後可按拳、腳。", 16, DIM)
 	_text(Vector2(18, 426), "出招、挨打都累積怒氣，最多 3 格、下一回合保留；必殺耗 1 格。三戰兩勝。", 16, DIM)
