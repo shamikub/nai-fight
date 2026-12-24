@@ -195,6 +195,24 @@ static func avatar(c: CanvasItem, code: String, at: Vector2, r: float, accent: C
 	outline(c, shape, accent, 3.0)
 	outline(c, hexagon(at, r + 6, PI / 6), Color(accent, 0.35), 1.5)
 
+# 雙人換角的選角格：四個頭像，選到的兩隻標上「先發」「接替」
+static func team_cell(c: CanvasItem, code: String, at: Vector2, lead: String, partner: String) -> void:
+	var on := code == lead or code == partner
+	avatar(c, code, at, 36 if on else 30, COLORS[code] if on else Color(0.32, 0.42, 0.58))
+	if on:
+		var tag := "先發" if code == lead else "接替"
+		var w := text_width(tag, 15, 700) + 24
+		draw_tag(c, tag, at + Vector2(-w / 2, 18), GOLD if code == lead else CYAN)
+	text(c, NAMES[code], Vector2(at.x - 43, at.y + 64), 17, COLORS[code] if on else DIM, 86, HORIZONTAL_ALIGNMENT_CENTER, 900 if on else 500)
+
+# 壓在圖上的小牌（底色不透明）
+static func draw_tag(c: CanvasItem, s: String, at: Vector2, accent: Color, size := 15) -> void:
+	var w := text_width(s, size, 700) + 24
+	var r := Rect2(at, Vector2(w, size + 9))
+	c.draw_colored_polygon(slant(r, 6), Color(accent.darkened(0.62), 0.98))
+	outline(c, slant(r, 6), accent, 1.5)
+	text(c, s, at + Vector2(0, size + 2), size, Color.WHITE, w, HORIZONTAL_ALIGNMENT_CENTER, 700)
+
 # ---- 圖示：以 at 為中心，s 約為半徑 ----
 
 static func icon(c: CanvasItem, kind: String, at: Vector2, s: float, col := Color.WHITE) -> void:

@@ -81,7 +81,7 @@ func reset() -> void:
 func show_state(new_snap: Dictionary) -> void:
 	_prev = snap
 	snap = new_snap
-	if _prev.is_empty() or _prev.get("chars") != snap.chars:
+	if _prev.is_empty():
 		queue_redraw()
 		return
 	for i in 2:
@@ -89,6 +89,10 @@ func show_state(new_snap: Dictionary) -> void:
 		var p: Dictionary = _prev.f[i]
 		var at := Vector2(f.x, FLOOR + f.y - 110)
 		var foe: String = snap.chars[1 - i]
+		if f.slot != p.slot:  # 換人上場：血量和招式是另一隻的，不和上一格比
+			sfx.play("jump")
+			_fx.add("ring", Vector2(f.x, FLOOR - 110), COLORS[snap.chars[i]], 220.0, 0.45)
+			continue
 		if f.hp < p.hp:
 			var lost: int = p.hp - f.hp
 			if f.act == "block":
@@ -248,6 +252,11 @@ func _pose(i: int) -> Dictionary:
 			o.rot = -d * 1.5 * k
 			o.off.y += -30.0 * k
 			o.pivot = 60.0 * k
+		"swap", "enter":  # 從上方落下，落地壓扁一下
+			var k := clampf(f.t / (Sim.SWAP_TICKS * 0.6), 0.0, 1.0)
+			o.off.y = -300.0 * (1.0 - k * k)
+			var squash := clampf(1.0 - absf(f.t - Sim.SWAP_TICKS * 0.6) / 6.0, 0.0, 1.0)
+			o.scale = Vector2(0.92, 1.12) if k < 1.0 else Vector2(1.0 + 0.14 * squash, 1.0 - 0.14 * squash)
 		"win":
 			o.off.y = -absf(sin(_clock * 7.0)) * 40.0
 			o.rot = 0.1 * sin(_clock * 7.0)
@@ -298,6 +307,8 @@ func _draw_fighter(c: CanvasItem, i: int) -> void:
 		tint = Color(2.2, 0.9, 0.9)
 	elif f.meter >= Sim.MAX_METER:
 		tint = Color(1.12, 1.12, 1.18)
+	if f.act == "enter":  # 自動進場中打不到：閃爍提示
+		tint.a = 0.55 + 0.45 * float(int(_clock * 14.0) % 2)
 	if f.move in ["sk1", "ult", "sk2"]:  # 殘影
 		for k in [2, 1]:
 			c.draw_set_transform(origin + Vector2(-d * 30 * k, 0), o.rot, o.scale * flip)
@@ -440,7 +451,7 @@ func _draw_shot(c: CanvasItem, i: int, col: Color) -> void:
 	var f: Dictionary = snap.f[i]
 	if f.shot_t <= 0:
 		return
-	var box: Array = Sim.character(snap.chars[i]).moves[f.shot].hitbox
+	var box: Array = Sim.character(f.shot_by).moves[f.shot].hitbox
 	var d: float = f.shot_dir
 	var centre := Vector2(f.shot_x + d * (box[0] + box[2] / 2.0), FLOOR + box[1] + box[3] / 2.0)
 	var r := Vector2(box[2], box[3]) / 2.0

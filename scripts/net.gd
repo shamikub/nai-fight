@@ -6,13 +6,13 @@ const Sim := preload("res://scripts/sim.gd")
 const Match := preload("res://scripts/match.gd")
 const Gate := preload("res://scripts/auth/gate.gd")
 const DEFAULT_PORT := 7777
-const PROTOCOL := 7
+const PROTOCOL := 8
 const STAGES := 3
 const IDLE_TIMEOUT_MS := 10000  # 對戰中這麼久沒送輸入就判離線
 const PING_EVERY_MS := 500
 const INVITE_TIMEOUT_MS := 30000
 const MODES := ["solo", "duo"]   # 單挑、雙人換角
-const OPEN_MODES := ["solo"]     # 雙人換角做好後加進來 (SHAM-66)
+const OPEN_MODES := ["solo", "duo"]
 
 signal status(text: String)
 signal match_started(side: int, chars: Array, stage: int)
@@ -23,16 +23,16 @@ signal connection_lost(text: String)
 # 畫面要用的介面（大廳頁、邀請彈窗只需要這些）：
 # 上線 join(位址, 埠)、下線 leave()；連上並通過驗證就列入名單，不必停在大廳頁。
 # 送給伺服器（.rpc_id(1, …)）：invite_player(peer id, 模式)、answer_invite(編號, 接受)、
-#   cancel_invite(編號)、set_character(代號)、set_avatar(代號)、find_match(開或關)
+#   cancel_invite(編號)、set_character(代號)、set_partner(代號)、set_avatar(代號)、find_match(開或關, 模式)
 # players: [[peer id, 暱稱, ID 短碼, 對戰中, 頭貼]]（含自己）
-# me: {"id", "char", "avatar", "waiting",
+# me: {"id", "char", "partner"（雙人換角的接替角色）, "avatar", "waiting",
 #      "invite": {} 或 {"serial", "incoming", "name", "tag", "mode", "avatar", "left_ms"}}
 signal lobby_changed(players: Array, me: Dictionary)
 signal notice(text: String)
 signal refused(text: String)  # 伺服器不讓這支手機上線（版本、身分）；不要自動重連
 
-var waiting := 0          # 伺服器：等待快速配對的 peer id（0 = 沒有人）
-var lobby := {}           # 伺服器：在大廳或對戰中的玩家，peer id -> {"char"}
+var waiting := {}         # 伺服器：等待快速配對的人，模式 -> peer id
+var lobby := {}           # 伺服器：在大廳或對戰中的玩家，peer id -> {"char", "partner", "avatar"}
 var invites := {}         # 伺服器：邀請編號 -> {"from", "to", "mode", "until"}；每人同時最多牽涉一個
 var invite_ms := INVITE_TIMEOUT_MS
 var _serial := 0
@@ -125,7 +125,7 @@ func enter_lobby(version: int, choice: String) -> void:
 			_on_peer_left(other)
 			if _reachable(other):
 				refuse.rpc_id(other, "這個身分在別的地方上線了")
-	lobby[id] = {"char": choice, "avatar": choice}
+	lobby[id] = {"char": choice, "partner": _other_than(choice), "avatar": choice}
 	_push_lobby()
 
 # 回傳送出 RPC 的大廳玩家；不在大廳或正在對戰回傳 0
@@ -139,8 +139,21 @@ func _idle_sender() -> int:
 func set_character(choice: String) -> void:
 	var id := _idle_sender()
 	if id != 0 and choice in Sim.CHARS:
+		if choice == lobby[id].partner:  # 兩隻不能重複：原本的先發改當接替
+			lobby[id].partner = lobby[id].char
 		lobby[id].char = choice
 		_push_lobby()
+
+# 雙人換角的第二隻
+@rpc("any_peer", "call_remote", "reliable")
+func set_partner(choice: String) -> void:
+	var id := _idle_sender()
+	if id != 0 and choice in Sim.CHARS and choice != lobby[id].char and choice != lobby[id].partner:
+		lobby[id].partner = choice
+		_push_lobby()
+
+static func _other_than(code: String) -> String:
+	return Sim.CHARS[1] if Sim.CHARS[0] == code else Sim.CHARS[0]
 
 # 頭貼用角色代號，別人在名單和邀請裡看得到
 @rpc("any_peer", "call_remote", "reliable")
@@ -152,21 +165,27 @@ func set_avatar(choice: String) -> void:
 		lobby[id].avatar = choice
 		_push_lobby()
 
-# 快速配對：和下一個也按快速配對的人開打
+# 快速配對：和下一個也按快速配對、而且同一模式的人開打
 @rpc("any_peer", "call_remote", "reliable")
-func find_match(on: bool) -> void:
+func find_match(on: bool, mode := "solo") -> void:
 	var id := _idle_sender()
-	if id == 0:
+	if id == 0 or not mode in OPEN_MODES:
 		return
+	var other: int = waiting.get(mode, 0)
 	if not on:
-		if waiting == id:
-			waiting = 0
-	elif waiting != 0 and waiting != id:
-		_start(waiting, id)
+		_stop_waiting(id)
+	elif other != 0 and other != id:
+		_start(other, id, mode)
 		return
 	elif _invite_of(id) == 0:
-		waiting = id
+		_stop_waiting(id)
+		waiting[mode] = id
 	_push_lobby()
+
+func _stop_waiting(id: int) -> void:
+	for mode in waiting.keys():
+		if waiting[mode] == id:
+			waiting.erase(mode)
 
 # 邀請者一律是送出這個 RPC 的連線（已通過金鑰驗證），客戶端無法指定成別人
 @rpc("any_peer", "call_remote", "reliable")
@@ -190,8 +209,7 @@ func invite_player(target: int, mode: String) -> void:
 	if matches.has(target) or _invite_of(target) != 0:
 		_say(id, "對方忙線中")
 		return
-	if waiting == id:
-		waiting = 0
+	_stop_waiting(id)
 	_serial += 1
 	invites[_serial] = {"from": id, "to": target, "mode": mode, "until": Time.get_ticks_msec() + invite_ms}
 	_push_lobby()
@@ -233,9 +251,10 @@ func _start(first: int, second: int, mode := "solo") -> void:
 	var peers := [first, second]
 	for id in peers:
 		invites.erase(_invite_of(id))
-		if waiting == id:
-			waiting = 0
-	var chars := [lobby[first].char, lobby[second].char]
+		_stop_waiting(id)
+	var chars := []
+	for id in peers:
+		chars.append([lobby[id].char, lobby[id].partner] if mode == "duo" else lobby[id].char)
 	var sim := Sim.new(chars)
 	sim.freeze = Sim.INTRO_TICKS
 	_stage = (_stage + 1) % STAGES
@@ -277,7 +296,8 @@ func _push_lobby() -> void:
 				"left_ms": maxi(0, v.until - Time.get_ticks_msec())}
 		if not _reachable(id):
 			continue
-		lobby_state.rpc_id(id, list, {"id": id, "char": lobby[id].char, "avatar": lobby[id].avatar, "waiting": waiting == id, "invite": info})
+		lobby_state.rpc_id(id, list, {"id": id, "char": lobby[id].char, "partner": lobby[id].partner,
+			"avatar": lobby[id].avatar, "waiting": id in waiting.values(), "invite": info})
 
 func _expire_invites() -> void:
 	var now := Time.get_ticks_msec()
@@ -370,8 +390,7 @@ func _finish(m: Dictionary, winner: int, reason: String, gone := 0) -> void:
 func _on_peer_left(id: int) -> void:
 	if not lobby.erase(id):
 		return
-	if waiting == id:
-		waiting = 0
+	_stop_waiting(id)
 	var serial := _invite_of(id)
 	if serial != 0:
 		var v: Dictionary = invites[serial]

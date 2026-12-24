@@ -47,6 +47,7 @@ func _init() -> void:
 	_test_match()
 	_test_rage()
 	_test_state()
+	_test_duo()
 	_test_pad()
 	print("failures=%d" % failures)
 	quit(1 if failures else 0)
@@ -517,11 +518,158 @@ func _test_state() -> void:
 	check(snap.f[0].move == "kick" and snap.f[0].move_t == 2 and snap.f[0].x == 500, "snapshot 提供像素座標與招式 id")
 	check(s.fighters[0].act == "kick", "snapshot 不改動狀態")
 
+func duo(dist := 130, a := ["xiao", "wa"], b := ["dan", "shu"]) -> Sim:
+	var s := Sim.new([a, b])
+	s.fighters[0].x = 500 * Sim.SUB
+	s.fighters[1].x = (500 + dist) * Sim.SUB
+	return s
+
+func _test_duo() -> void:
+	var s := duo(600)
+	check(s.duo() and s.chars == ["xiao", "dan"] and s.fighters[0].bench_hp == Sim.MAX_HP
+		and s.rounds_to_win == 1 and s.time_left == Sim.DUO_TICKS, "雙人模式：前面那隻先上場、一場定勝負")
+	var solo := close(600)
+	solo.step([Sim.SWAP, 0])
+	check(not solo.duo() and solo.fighters[0].act == "idle" and solo.chars == ["xiao", "wa"], "單挑按換人沒有作用")
+
+	s.fighters[0].hp = 100
+	s.fighters[0].meter = 250
+	s.fighters[0].guard = 400
+	s.step([Sim.SWAP, 0])
+	var f: Dictionary = s.fighters[0]
+	check(s.chars[0] == "wa" and f.act == "swap" and f.hp == Sim.MAX_HP and f.bench_hp == 100, "換人：換上隊友，場下保留血量")
+	check(f.meter == 250 and f.guard == Sim.GUARD_MAX and f.bench_guard >= 400, "怒氣整隊共用，格擋耐久各自計算")
+	check(s.hurtbox(0).has_area(), "主動換人的進場打得到")
+	run(s, Sim.PUNCH, 0, 1)
+	check(s.fighters[0].act == "swap", "進場動作中不能出招")
+	run(s, 0, 0, Sim.SWAP_TICKS)
+	check(s.fighters[0].act == "idle", "進場動作結束回到待機")
+	run(s, Sim.SWAP, 0, 1)
+	check(s.chars[0] == "wa", "冷卻中不能換")
+	run(s, 0, 0, Sim.SWAP_CD)
+	run(s, Sim.SWAP, 0, 1)
+	check(s.chars[0] == "xiao" and s.fighters[0].hp == 100 and s.fighters[0].meter == 250, "冷卻 5 秒後換回，血量不變")
+	run(s, 0, 0, Sim.SWAP_CD + 1)
+	run(s, Sim.SWAP, 0, 1)
+	run(s, Sim.SWAP, 0, Sim.SWAP_CD + 60)
+	check(s.chars[0] == "wa", "按住換人鍵只換一次")
+
+	s = duo()
+	run(s, Sim.PUNCH, 0, 2)
+	run(s, Sim.SWAP, 0, 1)
+	check(s.chars[0] == "xiao" and s.fighters[0].act == "punch", "出招中不能換")
+	s = duo()
+	run(s, Sim.PUNCH, 0, s.move(0, "punch").startup + 1)
+	run(s, 0, Sim.SWAP, 1)
+	check(s.fighters[1].act == "hurt" and s.chars[1] == "dan", "受擊中不能換")
+	s = duo()
+	s.fighters[1].guard = 1
+	run(s, Sim.PUNCH, Sim.DOWN, s.move(0, "punch").startup + 1)
+	run(s, 0, Sim.SWAP, 1)
+	check(s.fighters[1].act == "broken" and s.chars[1] == "dan", "破防中不能換")
+	s = duo(600)
+	run(s, Sim.UP, 0, 3)
+	run(s, Sim.SWAP, 0, 1)
+	check(s.chars[0] == "xiao", "空中不能換")
+
+	s = duo(600)
+	var want_move := s.move(0, "shot")
+	run(s, Sim.SHOT, 0, want_move.total + 1)
+	check(s.fighters[0].shot_t > 0, "飛行道具還在飛")
+	run(s, Sim.SWAP, 0, 1)
+	run(s, 0, 0, 90)
+	check(s.chars[0] == "wa" and lost(s, 1) == want_move.damage, "換人後飛行道具照原角色的傷害命中")
+
+	# KO：倒地後下一隻自動進場
+	s = duo()
+	s.fighters[1].hp = 1
+	s.fighters[1].meter = 120
+	run(s, Sim.PUNCH, 0, s.move(0, "punch").startup + 1)
+	check(s.winner == -2 and s.fighters[1].act == "knockdown" and s.fighters[1].down == Sim.KO_TICKS, "倒一隻還沒輸")
+	check(not s.hurtbox(1).has_area(), "倒下後打不到")
+	run(s, 0, Sim.RIGHT | Sim.SWAP, Sim.KO_TICKS - 1)
+	check(s.chars[1] == "dan", "倒下期間不能操作")
+	s.step([0, 0])
+	f = s.fighters[1]
+	check(s.chars[1] == "shu" and f.act == "enter" and f.hp == Sim.MAX_HP and f.bench_hp == 0, "下一隻自動進場")
+	check(f.meter > 120, "怒氣留給下一隻")
+	check(not s.hurtbox(1).has_area(), "自動進場中打不到")
+	run(s, 0, 0, Sim.ENTER_TICKS)
+	check(s.fighters[1].act == "idle" and s.hurtbox(1).has_area(), "進場結束可以行動")
+	run(s, 0, Sim.SWAP, 1)
+	check(s.chars[1] == "shu", "隊友倒下後不能換")
+	s.fighters[1].x = s.fighters[0].x + 130 * Sim.SUB
+	s.fighters[1].hp = 1
+	run(s, 0, 0, 30)
+	run(s, Sim.PUNCH, 0, 20)
+	check(s.winner == 0 and s.fighters[0].wins == 1, "兩隻都倒下才輸")
+
+	# 兩邊同一 tick 倒下
+	s = duo(130, ["wa", "xiao"], ["wa", "xiao"])
+	s.fighters[0].hp = 1
+	s.fighters[1].hp = 1
+	run(s, Sim.PUNCH, Sim.PUNCH, 20)
+	check(s.winner == -2 and s.fighters[0].down > 0 and s.fighters[1].down > 0, "同時倒下各自換下一隻")
+	run(s, 0, 0, Sim.KO_TICKS + Sim.ENTER_TICKS)
+	s.fighters[0].x = 500 * Sim.SUB
+	s.fighters[1].x = 630 * Sim.SUB
+	s.fighters[0].hp = 1
+	s.fighters[1].hp = 1
+	run(s, Sim.PUNCH, Sim.PUNCH, 20)
+	check(s.winner == -1, "最後兩隻同時倒下算平手")
+
+	s = duo(600)
+	s.fighters[0].hp = 50
+	s.fighters[0].bench_hp = 100
+	s.fighters[1].hp = 100
+	s.fighters[1].bench_hp = 10
+	s.time_left = 1
+	s.step([0, 0])
+	check(s.winner == 0, "時間到比全隊剩下的血")
+
+	# 存讀狀態與回滾
+	var a := duo(130)
+	var mixed := func(sim: Sim, from: int, to: int) -> Array:
+		var sums := []
+		for t in range(from, to):
+			var inputs: Array[int] = [noise(t, 0), noise(t, 1)]
+			for i in 2:
+				if (t + i * 137) % 400 < 3:
+					inputs[i] = Sim.SWAP
+			sim.step(inputs)
+			sums.append(sim.checksum())
+		return sums
+	mixed.call(a, 0, 300)
+	var saved := a.save_state()
+	var sum := a.checksum()
+	var want: Array = mixed.call(a, 300, 3000)
+	var b := Sim.new()
+	b.load_state(bytes_to_var(var_to_bytes(saved)))
+	check(b.duo() and b.checksum() == sum and mixed.call(b, 300, 3000) == want, "雙人模式讀檔後逐 tick 一致")
+	var ok := true
+	for k in 3:
+		a.load_state(saved)
+		for t in 8:
+			a.step([Sim.SWAP, noise(t + 999 + k, 1)])
+		a.load_state(saved)
+		ok = ok and mixed.call(a, 300, 3000) == want
+	check(ok, "雙人模式回滾重算結果一致")
+	b.load_state(saved)
+	for key in ["slot", "bench_hp", "bench_guard", "bench_cd", "swap_cd", "down"]:
+		b.fighters[0][key] += 1
+		check(b.checksum() != sum, "checksum 涵蓋 %s" % key)
+		b.fighters[0][key] -= 1
+	b.teams[0].reverse()
+	check(b.checksum() != sum, "checksum 涵蓋隊伍")
+	check(not has_float(a.save_state()), "雙人狀態裡沒有浮點數")
+
 func _test_pad() -> void:
+	check(Pad.combine([Sim.SWAP]) == Sim.SWAP and Pad.combine([Sim.SWAP, Sim.PUNCH]) == Sim.PUNCH
+		and Pad.combine([Sim.SWAP, Sim.SK1]) == Sim.SK1, "換人鍵不會和攻擊鍵湊成技能")
 	check(Pad.stick_bits(Vector2(80, 80)) == Sim.RIGHT | Sim.DOWN and Pad.stick_bits(Vector2(-90, 0)) == Sim.LEFT
 		and Pad.stick_bits(Vector2(0, -90)) == Sim.UP and Pad.stick_bits(Vector2(5, 5)) == 0, "搖桿八方向與死區")
 	var names := Pad.BUTTONS.map(func(b): return b[1])
-	check(names == ["拳", "腳", "遠程", "技1", "技2", "必殺"], "六顆按鍵")
+	check(names == ["拳", "腳", "遠程", "技1", "技2", "必殺", "換人"], "六顆招式鍵加換人鍵")
 	var apart := true
 	for a in Pad.BUTTONS:
 		apart = apart and Pad.button_at(a[2]) == a[0] and Rect2(0, 0, 1280, 720).encloses(Rect2(a[2] - Vector2.ONE * a[3], Vector2.ONE * a[3] * 2))
