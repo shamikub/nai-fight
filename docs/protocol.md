@@ -13,7 +13,12 @@
 | `unreliable` 訊息 | 掉了就算了 | TCP 一定會送達、照順序；對方收太慢（積超過 4 KB）時伺服器直接丟掉 |
 | 斷線偵測 | ENet 逾時，3～8 秒 | 伺服器每 3 秒 ping；瀏覽器端 8 秒沒收到 `pong` 就算斷線 |
 | 加密 | 無 | 有（到 `play` 為止） |
-| 人數上限 | 64 | 64 |
+| 連線上限（防灌爆） | 256 | 256 |
+
+在線人數和同時對戰場數另有上限，兩種傳輸合計（預設 80 人、30 場，見 README）。超過時：
+
+- 人數滿了：`enter_lobby` 收到 `refuse`。同一把金鑰重連不受影響（舊連線會先移出）。
+- 場次滿了：雙方收到 `notify_text`，邀請和排隊取消，不會開打。已經開打的場不受影響。
 
 瀏覽器只能用 TCP：網路掉包時後面的訊息要等重送，畫面會比手機容易停頓。手機不受影響，它仍然走 UDP。
 
@@ -60,9 +65,9 @@
 
 | 訊息 | 送法 | 說明 |
 |---|---|---|
-| `lobby_state(players, me)` | reliable | 大廳有變動就送，最多每 50 ms 一次。內容見下 |
+| `lobby_state(players, me)` | reliable | 大廳有變動就送，最多每 50 ms 一次；對戰中只在剛開打時送一次，打完再送最新的。內容見下 |
 | `notify_text(text)` | reliable | 要顯示給玩家看的一句話 |
-| `refuse(text)` | reliable | 不讓上線（版本不符、同一身分在別處上線）；客戶端不要自動重連 |
+| `refuse(text)` | reliable | 不讓上線（版本不符、伺服器已滿、同一身分在別處上線）；客戶端不要自動重連 |
 | `Gate._receive_names(names)` | reliable | 開打前送雙方暱稱，依 side 順序 |
 | `started(side: int, chars: Array, stage: int)` | reliable | 開打。邀請者是 side 0。單挑 `["xiao","wa"]`；雙人換角 `[["xiao","wa"],["dan","shu"]]` |
 | `relay(first, bits, has, advantage)` | unreliable | 對手的輸入，伺服器收到就轉 |
