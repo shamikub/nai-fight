@@ -6,9 +6,12 @@
     venv/bin/python tools/sprites/render.py xiao little.blend out/xiao        # 每格一張 768x768
     venv/bin/python tools/sprites/atlas.py xiao out/xiao assets/chars --sheet xiao.jpg
 
-- 模型（奶蛙 `frog`、小奶蛙 `little`、奶蛋 `egg`、奶鼠 `mouse`）從 naiwahub.com 的 3D 模型頁下載。**沒有標示授權，不要放進 repo。**
+- 模型（奶蛙 `frog`、小奶蛙 `little`、奶蛋 `egg`、奶鼠 `mouse`、奶霸 `boss`、奶屎 `poo`、奶格瑪 `sigma`、奶豆 `bean`）從 naiwahub.com 的 3D 模型頁下載。**沒有標示授權，不要放進 repo。**
 - 開檔時不執行模型內的腳本。多開幾份平行算：`--part 0/3`、`--part 1/3`、`--part 2/3`；只算幾格：`--only idle_0,punch_a_0`。
-- 改過姿勢後，先看總覽圖再交付。
+- 選角用的 `<代號>_front.png`、`<代號>_side.png`：`render.py` 加 `--portrait`。
+- 改過姿勢後，先看總覽圖，再把每一招在遊戲裡截圖逐張看（沒有螢幕時前面加 `xvfb-run -a`）：
+
+      godot --path . --script tests/preview_moves.gd -- 輸出目錄 ba,shi
 
 ## 規則
 
@@ -33,7 +36,8 @@
 |---|---|
 | `rig.py` | 每隻角色的關節位置（`RIGS`）與變形。新角色先加在這裡 |
 | `poses.py` | 每個動作的姿勢。格名規則寫在檔頭 |
-| `render.py` | 算圖、燈光。奶蛙的手臂和身側相連，算圖前先切開補面 |
+| `poses_new.py` | 奶霸、奶屎、奶格瑪、奶豆的姿勢。這四隻的模型有的沒手沒腳，用整個身體做動作 |
+| `render.py` | 算圖、燈光。奶蛙的手臂和身側相連，算圖前先切開補面；奶霸貼圖上的手套殘影先補掉 |
 | `import_spec.py` | 把依規格生的圖換進圖集 |
 | `atlas.py` | 裁邊、排成 `<代號>.webp`＋`<代號>.json`，並出總覽圖 |
 
@@ -44,3 +48,4 @@
 
 遊戲端讀圖集的是 `scripts/sprite_atlas.gd`，挑格子的是 `scripts/arena.gd` 的 `_frame()`。
 招式沒有自己的圖時，會退回站立圖加傾斜。檢查：`tests/test_sprites.gd`。
+招式特效：奶霸、奶屎、奶格瑪、奶豆在 `scripts/move_fx.gd`，其他角色在 `scripts/arena.gd` 的 `_draw_over()`。範圍都取自招式資料的判定框，改數值不用改圖。
