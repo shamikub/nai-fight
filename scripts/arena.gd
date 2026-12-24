@@ -130,7 +130,7 @@ func show_state(new_snap: Dictionary) -> void:
 			_dust(f.x)
 		elif p.y < 0 and f.y == 0:
 			_dust(f.x)
-		if f.meter >= Sim.MAX_METER and p.meter < Sim.MAX_METER:
+		if Sim.stocks(f.meter) > Sim.stocks(p.meter):  # 又集滿一格
 			_fx.add("ring", at, CYAN, 200.0, 0.5)
 			sfx.play("go")
 	if snap.round == _prev.round and snap.pause > 0 and _prev.pause == 0 or snap.winner != -2 and _prev.winner == -2:
@@ -471,15 +471,18 @@ func _draw_hud(c: CanvasItem) -> void:
 		var head := Rect2(box.position.x + (box.size.x - side_len) / 2.0, box.position.y, side_len, side_len)
 		c.draw_texture_rect_region(fronts[code], Rect2(px + 2, 16, 92, 92), head)
 		c.draw_rect(Rect2(px, 14, 96, 96), col, false, 3)
-		# 氣條
+		# 怒氣：三格，從靠頭像那側開始填
 		var full: bool = f.meter >= Sim.MAX_METER
-		var mx := 122.0 if left else 858.0
-		_slant(c, mx - 4, 68, 308, 16, 5, Color(0.02, 0.05, 0.1, 0.85))
-		var mw: float = 300.0 * f.meter / Sim.MAX_METER
 		var mc := CYAN.lerp(Color.WHITE, 0.5 + 0.5 * sin(_clock * 14.0)) if full else CYAN
-		_slant(c, mx if left else mx + 300 - mw, 71, mw, 10, 3, mc)
-		if full:
-			_label(c, "MAX", Vector2(mx + 312 if left else mx - 70, 83), 60, 18, mc)
+		for k in Sim.MAX_METER / Sim.METER_STOCK:
+			var cell := 122.0 + k * 104 if left else 1058.0 - k * 104
+			_slant(c, cell - 4, 68, 100, 16, 5, Color(0.02, 0.05, 0.1, 0.85))
+			var part := clampf(float(f.meter - k * Sim.METER_STOCK) / Sim.METER_STOCK, 0.0, 1.0)
+			if part > 0.0:
+				var fill := mc if part >= 1.0 else Color(CYAN, 0.55)
+				_slant(c, cell if left else cell + 92 * (1.0 - part), 71, 92 * part, 10, 3, fill)
+		var count := "MAX" if full else "×%d" % Sim.stocks(f.meter)
+		_label(c, count, Vector2(434 if left else 786, 83), 60, 18, mc)
 		for k in int(snap.need):  # 勝場
 			var pip := Vector2(600 - k * 26 if left else 680 + k * 26, 75)
 			c.draw_circle(pip, 9, Color(0.02, 0.05, 0.1, 0.9))

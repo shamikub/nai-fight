@@ -215,7 +215,7 @@ func _physics_process(_delta: float) -> void:
 	net.flush()
 	var shot: Dictionary = session.sim.snapshot()
 	arena.show_state(shot)
-	pad.meter_full = shot.f[side].meter >= Sim.MAX_METER
+	pad.stocks = Sim.stocks(shot.f[side].meter)
 
 # 自動化測試：0 號走近後連續出招（會用到大招），1 號站著偶爾防禦
 func _bot_input() -> int:
@@ -223,6 +223,6 @@ func _bot_input() -> int:
 		return Sim.RIGHT if session.frame % 90 < 12 else 0
 	if absf(arena.snap.f[1].x - arena.snap.f[0].x) > 150.0:
 		return Sim.RIGHT
-	if arena.snap.f[0].meter >= Sim.MAX_METER and session.frame % 20 < 3:
+	if arena.snap.f[0].meter >= Sim.METER_STOCK and session.frame % 20 < 3:
 		return Sim.HP | Sim.HK
 	return Sim.LK if session.frame % 40 < 6 else 0
