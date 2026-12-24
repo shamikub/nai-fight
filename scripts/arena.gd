@@ -36,6 +36,9 @@ func _ellipse(c: Vector2, rx: float, ry: float, color: Color) -> void:
 func _frog(f: Dictionary, base: Color) -> void:
 	var d: float = f.face
 	var p := Vector2(f.x, FLOOR + f.y)
+	# 暫代圖形用整體壓扁表示蹲下和倒地
+	var squash := 0.7 if f.act in ["crouch", "crouch_block"] else (0.35 if f.act == "knockdown" else 1.0)
+	draw_set_transform(Vector2(0, p.y * (1.0 - squash)), 0.0, Vector2(1.0, squash))
 	var c := Color("ff8a75") if f.act == "hurt" else base
 	var dark := c.darkened(0.25)
 	var reach := 0.0
@@ -58,7 +61,7 @@ func _frog(f: Dictionary, base: Color) -> void:
 	var hand := p + Vector2(48 * d, -75)
 	if f.act == "punch":
 		hand = hand.lerp(p + Vector2(125 * d, -105), reach)
-	elif f.act == "block":
+	elif f.act in ["block", "crouch_block"]:
 		hand = p + Vector2(70 * d, -140)
 	draw_line(p + Vector2(15 * d, -105), hand, dark, 18)
 	_ellipse(hand, 15, 15, dark)
@@ -66,3 +69,4 @@ func _frog(f: Dictionary, base: Color) -> void:
 		var tip := p + Vector2((50 + 190 * reach) * d, -130)
 		draw_line(p + Vector2(40 * d, -133), tip, Color("e8607a"), 14)
 		_ellipse(tip, 16, 12, Color("e8607a"))
+	draw_set_transform(Vector2.ZERO)
