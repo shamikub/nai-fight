@@ -13,6 +13,8 @@ const STAGE_FILES := ["bg_hangar", "bg_reactor", "bg_rooftop"]
 const CYAN := Color(0.25, 0.9, 1.0)
 const LAND_TIME := 0.1
 const TURN_TIME := 0.12
+# 揮拳那格拳頭前緣的位置（相對腳底，面向右）；沒寫的角色用判定框前端
+const FIST := {"wa": Vector2(118, -153), "xiao": Vector2(106, -68), "shu": Vector2(106, -76), "dan": Vector2(116, -96)}
 
 var snap: Dictionary = {}
 var side := 0
@@ -246,6 +248,9 @@ func _frame(i: int, atlas: RefCounted) -> String:
 		var mv: Dictionary = Sim.character(snap.chars[i]).moves[f.move]
 		var ph := _phase(f, mv)
 		# 招式的圖分三段：起手 <招式>_s、打擊 <招式>_a、收招 <招式>_r
+		if ph[0] == 2 and f.move.contains("punch") or ph[0] == 2 and f.move.contains("kick"):
+			# 打擊只有三、四格（約 0.05 秒），收招前段多停一下打擊的圖，才看得清楚拳腳
+			ph = [1, 0.99] if ph[1] < 0.4 else [2, (ph[1] - 0.4) / 0.6]
 		var act: String = f.move + ["_s", "_a", "_r"][ph[0]]
 		if atlas.has(act):
 			return atlas.at(act, ph[1])
@@ -485,10 +490,9 @@ func _draw_over(c: CanvasItem) -> void:
 				var size := 15.0 if heavy else 10.0
 				if mv.command.ends_with("K"):  # 腳：腳尖帶一小段弧光
 					_slash(c, Vector2(lerpf(f.x, tip.x, 0.66) - d * size * 5.0, y), size * 5.0, d, size, col, a * 0.6, 0.5)
-				else:  # 拳：幾條速度線和一小點光
-					var fist := near.lerp(tip, 0.72)
-					_speed_lines(c, near, fist, size, col, 0.6 * a)
-					_impact_head(c, fist, d, size, col, a * 0.65)
+				else:  # 拳：拳頭前面一小點光，不畫在身上
+					var fist: Vector2 = FIST.get(snap.chars[i], Vector2(tip.x - f.x, y - foot.y) * Vector2(d, 1))
+					_impact_head(c, foot + fist * Vector2(d, 1), d, size, col, a * 0.65)
 
 # 動作後面的速度線：細、短，不蓋住角色
 func _speed_lines(c: CanvasItem, from: Vector2, to: Vector2, spread: float, col: Color, a: float) -> void:
