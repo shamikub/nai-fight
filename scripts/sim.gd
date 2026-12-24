@@ -13,7 +13,11 @@ const BUTTON_MASK := 240
 const CHARS := ["long", "wa", "dan", "shu"]
 const TICKS := 60
 const ROUND_TICKS := 99 * TICKS
-const MAX_HP := 100
+const MAX_HP := 180
+const MAX_METER := 100          # 氣條滿了才能放大招
+const ROUNDS_TO_WIN := 2        # 三戰兩勝
+const ROUND_PAUSE := 150        # KO 後停多久換下一回合
+const INTRO_TICKS := 90         # 回合開始前的倒數，期間不能動
 const SUB := 100
 const MIN_X := 80 * SUB
 const MAX_X := 1200 * SUB
@@ -27,39 +31,57 @@ const AIR_POP := -800       # 空中被打中時的上彈速度
 const MOTIONS := ["623", "236", "214"]  # 同時符合時排前面的優先
 const BUTTON_ORDER := [HK, HP, LK, LP]
 const BUTTON_NAMES := {"LP": LP, "HP": HP, "LK": LK, "HK": HK}
-# 受擊框 [x, y, w, h]（像素，腳底中心為原點，y 往上為負）
-const HURTBOX := {
-	"stand": [-55, -200, 110, 200],
-	"crouch": [-60, -140, 120, 140],
-	"air": [-50, -190, 100, 150],
+# 兩鍵同按＝招式（手機上的技能鍵就是送這兩個位元），不必搖桿指令
+const CHORDS := [[HP | HK, "ult"], [LP | LK, "sp1"], [LP | HP, "sp2"], [LK | HK, "sp3"]]
+# 每個角色的主要連招（招式表畫面和自動測試共用；測試保證每一套都接得上）
+const COMBOS := {
+	"long": ["lp hp sp1", "c_lk c_lp c_hp sp2", "lk hk", "c_lk c_hk", "lp c_hp sp1", "lp hp ult"],
+	"wa": ["lk hk", "c_lp c_hp sp1", "c_lk c_hk", "lp lk sp3", "lp hp sp1", "lk hp ult"],
+	"dan": ["lp hp sp1", "c_lk c_lp c_hp sp1", "hp sp3", "c_lk c_hk", "lk hk", "lp hp ult"],
+	"shu": ["lk hp hk sp3", "c_lk c_lp c_hp sp1", "lp lk hp sp1", "c_lp c_lk c_hk", "lp lk hp ult"],
 }
+# 受擊框寬高（像素），依角色體型：[站寬, 站高]；蹲下高度七成，空中四分之三
+const BODY := {"long": [130, 195], "wa": [96, 228], "dan": [140, 190], "shu": [112, 205]}
 const FIGHTER_KEYS := ["x", "y", "vx", "vy", "push", "hp", "face", "act", "t", "stun", "hit",
-	"air_used", "low", "prev", "dirs", "buf", "motions", "age", "combo"]
+	"air_used", "low", "prev", "dirs", "buf", "motions", "age", "combo", "meter", "wins"]
 const NEUTRAL := ["idle", "walk", "crouch"]
 const GUARDABLE := ["idle", "walk", "crouch", "block", "crouch_block"]
-
-# 暫代圖形（arena.gd）只認得這兩種攻擊動作，snapshot() 把招式換算過去；換成逐格圖後可刪
-const ATTACKS := {
-	"punch": {"total": 30, "from": 10, "to": 19},
-	"kick": {"total": 30, "from": 10, "to": 19},
-}
 
 static var _data := {}  # 角色代號 -> {"walk": int, "moves": {id: move}}
 
 var chars: Array = []
 var fighters: Array = []
 var time_left := ROUND_TICKS
-var winner := -2  # -2 進行中，-1 平手，0/1 勝方
+var winner := -2  # 整場比賽：-2 進行中，-1 平手，0/1 勝方
+var rounds_to_win := ROUNDS_TO_WIN
+var round_no := 1
+var freeze := 0    # 倒數中，雙方不能動
+var pause := 0     # 回合結束後的停頓
 
 func _init(characters: Array = ["long", "wa"]) -> void:
 	chars = characters.duplicate()
 	for c in chars:
 		character(c)
 	for i in 2:
-		fighters.append({"x": (360 if i == 0 else 920) * SUB, "y": 0, "vx": 0, "vy": 0, "push": 0,
-			"hp": MAX_HP, "face": 1 if i == 0 else -1, "act": "idle", "t": 0, "stun": 0, "hit": false,
-			"air_used": false, "low": false, "prev": 0, "dirs": [], "buf": 0, "motions": [], "age": 0,
-			"combo": 0})
+		fighters.append(_fresh(i))
+
+func _fresh(i: int) -> Dictionary:
+	return {"x": (360 if i == 0 else 920) * SUB, "y": 0, "vx": 0, "vy": 0, "push": 0,
+		"hp": MAX_HP, "face": 1 if i == 0 else -1, "act": "idle", "t": 0, "stun": 0, "hit": false,
+		"air_used": false, "low": false, "prev": 0, "dirs": [], "buf": 0, "motions": [], "age": 0,
+		"combo": 0, "meter": 0, "wins": 0}
+
+func _next_round() -> void:
+	for i in 2:
+		var old: Dictionary = fighters[i]
+		var f := _fresh(i)
+		f.meter = old.meter  # 氣條和勝場帶到下一回合
+		f.wins = old.wins
+		f.prev = old.prev
+		fighters[i] = f
+	time_left = ROUND_TICKS
+	round_no += 1
+	freeze = INTRO_TICKS
 
 # ---- 招式資料 ----
 
@@ -97,6 +119,9 @@ static func _parse_move(src: Dictionary) -> Dictionary:
 	elif cmd.begins_with("2+"):
 		stance = "crouch"
 		cmd = cmd.substr(2)
+	elif cmd == "HP+HK":
+		stance = "stand"
+		cmd = "HP"
 	elif "+" in cmd:
 		motion = cmd.get_slice("+", 0)
 		cmd = cmd.get_slice("+", 1)
@@ -114,6 +139,7 @@ static func _parse_move(src: Dictionary) -> Dictionary:
 	for key in ["startup", "active", "recovery", "damage", "hitstun", "blockstun", "push"]:
 		mv[key] = int(src[key])
 	mv["chip"] = int(src.get("chip", mv.damage / 5))
+	mv["cost"] = int(src.get("cost", 0))
 	mv["total"] = mv.startup + mv.active + mv.recovery
 	return mv
 
@@ -125,6 +151,20 @@ func move(i: int, id: String) -> Dictionary:
 
 func step(inputs: Array) -> void:
 	if winner != -2:
+		return
+	if freeze > 0:
+		freeze -= 1
+		for i in 2:
+			fighters[i].prev = int(inputs[i]) & INPUT_MASK
+		return
+	if pause > 0:
+		# 回合已分勝負：只讓擊飛、倒地的動作演完
+		pause -= 1
+		for i in 2:
+			fighters[i].t += 1
+			_physics(i)
+		if pause == 0:
+			_next_round()
 		return
 	var xs := [fighters[0].x, fighters[1].x]  # 雙方都依移動前的位置決定面向
 	for i in 2:
@@ -141,9 +181,26 @@ func step(inputs: Array) -> void:
 	var a: int = fighters[0].hp
 	var b: int = fighters[1].hp
 	if a <= 0 or b <= 0 or time_left <= 0:
-		winner = -1 if a == b else (0 if a > b else 1)
-		if winner >= 0:
-			_set_act(fighters[winner], "win")
+		_end_round(-1 if a == b else (0 if a > b else 1))
+
+func _end_round(who: int) -> void:
+	if who >= 0:
+		fighters[who].wins += 1
+		_set_act(fighters[who], "win")
+	for i in 2:
+		if fighters[i].hp <= 0:
+			fighters[i].stun = ROUND_PAUSE * 2
+			_set_act(fighters[i], "knockdown")
+	var w0: int = fighters[0].wins
+	var w1: int = fighters[1].wins
+	if w0 >= rounds_to_win or w1 >= rounds_to_win:
+		winner = 0 if w0 > w1 else 1
+	elif round_no >= rounds_to_win * 2 + 1:  # 一直平手時不能無限打下去
+		winner = -1 if w0 == w1 else (0 if w0 > w1 else 1)
+	elif rounds_to_win == 1:
+		winner = who
+	else:
+		pause = ROUND_PAUSE
 
 func _control(i: int, input: int, other_x: int) -> void:
 	var f: Dictionary = fighters[i]
@@ -157,7 +214,7 @@ func _control(i: int, input: int, other_x: int) -> void:
 		f.face = 1 if other_x >= f.x else -1
 
 	if pressed & BUTTON_MASK:
-		f.buf = pressed & BUTTON_MASK
+		f.buf = (f.buf if f.age <= 2 else 0) | (pressed & BUTTON_MASK)
 		f.motions = MOTIONS.filter(func(m): return _motion_done(f, m))
 		f.age = 0
 	elif f.buf:
@@ -168,6 +225,7 @@ func _control(i: int, input: int, other_x: int) -> void:
 	if f.buf:
 		var id := _pick(i, input)
 		if id != "" and _can_start(i, id):
+			f.meter -= move(i, id).cost
 			_set_act(f, id)
 			_clear_buffer(f)
 
@@ -217,12 +275,17 @@ func _pick(i: int, input: int) -> String:
 	var stance := "air" if airborne else ("crouch" if input & DOWN else "stand")
 	var wanted: Array = [""] if airborne else f.motions + [""]
 	var moves: Dictionary = character(chars[i]).moves
+	if not airborne:
+		for chord in CHORDS:
+			var id: String = chord[1]
+			if f.buf & chord[0] == chord[0] and moves.has(id) and f.meter >= moves[id].cost:
+				return id
 	for motion in wanted:
 		for button in BUTTON_ORDER:
 			if not f.buf & button:
 				continue
 			for mv in moves.values():
-				if mv.button == button and mv.motion == motion and (motion != "" or mv.stance == stance):
+				if mv.cost == 0 and mv.button == button and mv.motion == motion and (motion != "" or mv.stance == stance):
 					return mv.id
 	return ""
 
@@ -291,7 +354,14 @@ func hurtbox(i: int) -> Rect2i:
 	elif f.act in ["crouch", "crouch_block"] or (f.act == "hurt" and f.low) \
 			or move(i, f.act).get("stance", "") == "crouch":
 		stance = "crouch"
-	return _rect(f, HURTBOX[stance])
+	var body: Array = BODY[chars[i]]
+	var w: int = body[0]
+	var h: int = body[1]
+	if stance == "crouch":
+		h = h * 7 / 10
+	elif stance == "air":
+		h = h * 3 / 4
+	return _rect(f, [-w / 2, -h, w, h])
 
 # 目前的打擊框；不在判定時間或已經打中過則為空
 func hitbox(i: int) -> Rect2i:
@@ -329,11 +399,17 @@ func _apply_hit(i: int, mv: Dictionary) -> void:
 	o.low = o.prev & DOWN != 0
 	if _guards(o, f.x, mv.height):
 		o.hp = maxi(o.hp - mv.chip, 0)
+		_gain(f, mv.damage / 2)
+		_gain(o, mv.damage / 2)
 		o.stun = mv.blockstun
 		_set_act(o, "crouch_block" if o.low else "block")
 		return
-	o.hp = maxi(o.hp - mv.damage, 0)
 	o.combo = o.combo + 1 if o.act in ["hurt", "knockdown"] else 1
+	var damage: int = scaled(mv.damage, o.combo)
+	o.hp = maxi(o.hp - damage, 0)
+	if mv.cost == 0:
+		_gain(f, mv.damage)
+	_gain(o, mv.damage * 3 / 4)
 	o.vx = 0
 	if o.y < 0 or mv.knockdown:
 		if o.y < 0:
@@ -341,8 +417,16 @@ func _apply_hit(i: int, mv: Dictionary) -> void:
 		o.stun = KNOCKDOWN_TICKS
 		_set_act(o, "knockdown")
 	else:
-		o.stun = mv.hitstun
+		# 超過 5 段後硬直逐下遞減，避免牆角無限連
+		o.stun = maxi(mv.hitstun - maxi(o.combo - 5, 0) * 2, 1)
 		_set_act(o, "hurt")
+
+# 連段越長，每一下的傷害越低（最低五成）
+static func scaled(damage: int, combo: int) -> int:
+	return damage * maxi(100 - 10 * (combo - 1), 50) / 100
+
+func _gain(f: Dictionary, amount: int) -> void:
+	f.meter = mini(f.meter + amount, MAX_METER)
 
 func _set_act(f: Dictionary, act: String) -> void:
 	# 空中出過招，落地前不能再出
@@ -364,17 +448,22 @@ func _clear_buffer(f: Dictionary) -> void:
 # ---- 狀態 ----
 
 func save_state() -> Dictionary:
-	return {"chars": chars.duplicate(), "f": fighters.duplicate(true), "time": time_left, "winner": winner}
+	return {"chars": chars.duplicate(), "f": fighters.duplicate(true), "time": time_left, "winner": winner,
+		"round": round_no, "freeze": freeze, "pause": pause, "need": rounds_to_win}
 
 func load_state(d: Dictionary) -> void:
 	chars = d.chars.duplicate()
 	fighters = d.f.duplicate(true)
 	time_left = d.time
 	winner = d.winner
+	round_no = d.round
+	freeze = d.freeze
+	pause = d.pause
+	rounds_to_win = d.need
 
 # 32 位元 FNV-1a；欄位順序固定，不受 Dictionary 的插入順序影響
 func checksum() -> int:
-	var values: Array = [chars, time_left, winner]
+	var values: Array = [chars, time_left, winner, round_no, freeze, pause, rounds_to_win]
 	for f in fighters:
 		for key in FIGHTER_KEYS:
 			values.append(f[key])
@@ -383,8 +472,7 @@ func checksum() -> int:
 		h = ((h ^ byte) * 16777619) & 0xffffffff
 	return h
 
-# 畫面用：座標換成像素。出招中的角色 move = 招式 id、move_t = 招式進行到第幾 tick；
-# act / t 換算成上面 ATTACKS 的 punch / kick，給暫代圖形用
+# 畫面用：座標換成像素。出招中的角色 move = 招式 id、move_t = 招式進行到第幾 tick
 func snapshot() -> Dictionary:
 	var out := save_state()
 	for i in 2:
@@ -394,13 +482,5 @@ func snapshot() -> Dictionary:
 		var mv := move(i, f.act)
 		f["move"] = mv.get("id", "")
 		f["move_t"] = f.t if not mv.is_empty() else 0
-		if mv.is_empty():
-			continue
-		f.act = "kick" if mv.button & (LK | HK) else "punch"
-		if f.t < mv.startup:
-			f.t = f.t * 10 / mv.startup
-		elif f.t < mv.startup + mv.active:
-			f.t = 10
-		else:
-			f.t = 20 + (f.t - mv.startup - mv.active) * 10 / maxi(mv.recovery, 1)
+	out["chars"] = chars.duplicate()
 	return out

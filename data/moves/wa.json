@@ -1,9 +1,9 @@
 {
   "walk": 5,
   "moves": [
-    {"id": "lp", "command": "LP", "startup": 6, "active": 3, "recovery": 9, "damage": 4, "hitstun": 14, "blockstun": 11, "push": 12, "hitbox": [30, -165, 95, 35], "height": "mid", "cancel_into": ["lk"], "frames": [1, 1, 1]},
-    {"id": "hp", "command": "HP", "startup": 12, "active": 4, "recovery": 19, "damage": 11, "hitstun": 22, "blockstun": 16, "push": 26, "hitbox": [30, -170, 150, 50], "height": "mid", "cancel_into": ["sp1", "sp3"], "frames": [2, 1, 2]},
-    {"id": "lk", "command": "LK", "startup": 7, "active": 4, "recovery": 10, "damage": 6, "hitstun": 16, "blockstun": 12, "push": 16, "hitbox": [30, -115, 160, 40], "height": "mid", "cancel_into": ["hk", "sp1", "sp3"], "frames": [1, 1, 1]},
+    {"id": "lp", "command": "LP", "startup": 6, "active": 3, "recovery": 9, "damage": 4, "hitstun": 14, "blockstun": 11, "push": 12, "hitbox": [30, -165, 95, 35], "height": "mid", "cancel_into": ["lk", "hp"], "frames": [1, 1, 1]},
+    {"id": "hp", "command": "HP", "startup": 12, "active": 4, "recovery": 19, "damage": 11, "hitstun": 22, "blockstun": 16, "push": 26, "hitbox": [30, -170, 150, 50], "height": "mid", "cancel_into": ["sp1", "sp3", "ult"], "frames": [2, 1, 2]},
+    {"id": "lk", "command": "LK", "startup": 7, "active": 4, "recovery": 10, "damage": 6, "hitstun": 16, "blockstun": 12, "push": 16, "hitbox": [30, -115, 160, 40], "height": "mid", "cancel_into": ["hk", "sp1", "sp3", "hp"], "frames": [1, 1, 1]},
     {"id": "hk", "command": "HK", "startup": 14, "active": 5, "recovery": 20, "damage": 14, "hitstun": 24, "blockstun": 17, "push": 36, "hitbox": [30, -165, 190, 55], "height": "mid", "cancel_into": [], "frames": [2, 1, 2]},
     {"id": "c_lp", "command": "2+LP", "startup": 6, "active": 3, "recovery": 9, "damage": 4, "hitstun": 15, "blockstun": 11, "push": 10, "hitbox": [30, -95, 95, 35], "height": "mid", "cancel_into": ["c_hp"], "frames": [1, 1, 1]},
     {"id": "c_hp", "command": "2+HP", "startup": 10, "active": 5, "recovery": 19, "damage": 10, "hitstun": 22, "blockstun": 15, "push": 22, "hitbox": [10, -230, 110, 140], "height": "mid", "cancel_into": ["sp1"], "frames": [2, 1, 2]},
@@ -15,6 +15,7 @@
     {"id": "j_hk", "command": "j.HK", "startup": 11, "active": 12, "recovery": 8, "damage": 13, "hitstun": 22, "blockstun": 15, "push": 24, "hitbox": [0, -90, 185, 90], "height": "high", "cancel_into": [], "frames": [2, 1, 2]},
     {"id": "sp1", "command": "236+LP", "startup": 14, "active": 5, "recovery": 24, "damage": 10, "hitstun": 26, "blockstun": 18, "push": -90, "hitbox": [40, -150, 210, 30], "height": "mid", "cancel_into": [], "frames": [3, 2, 2]},
     {"id": "sp2", "command": "623+HP", "startup": 7, "active": 10, "recovery": 28, "damage": 15, "hitstun": 26, "blockstun": 18, "push": 28, "hitbox": [10, -270, 100, 200], "height": "mid", "cancel_into": [], "knockdown": true, "frames": [3, 2, 2]},
-    {"id": "sp3", "command": "214+LK", "startup": 13, "active": 8, "recovery": 22, "damage": 13, "hitstun": 25, "blockstun": 17, "push": 40, "hitbox": [30, -110, 215, 50], "height": "mid", "cancel_into": [], "frames": [3, 2, 2]}
+    {"id": "sp3", "command": "214+LK", "startup": 13, "active": 8, "recovery": 22, "damage": 13, "hitstun": 25, "blockstun": 17, "push": 40, "hitbox": [30, -110, 215, 50], "height": "mid", "cancel_into": [], "frames": [3, 2, 2]},
+    {"id": "ult", "command": "HP+HK", "startup": 12, "active": 12, "recovery": 34, "damage": 30, "hitstun": 30, "blockstun": 22, "push": -120, "hitbox": [40, -170, 420, 70], "height": "mid", "cancel_into": [], "knockdown": true, "cost": 100, "chip": 8, "frames": [3, 3, 3]}
   ]
 }

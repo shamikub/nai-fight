@@ -14,6 +14,7 @@ func close(dist := 130, chars := ["long", "wa"]) -> Sim:
 	var s := Sim.new(chars)
 	s.fighters[0].x = 500 * Sim.SUB
 	s.fighters[1].x = (500 + dist) * Sim.SUB
+	s.rounds_to_win = 1
 	return s
 
 func run(s: Sim, a: int, b: int, ticks: int) -> void:
@@ -59,6 +60,7 @@ func _init() -> void:
 	_test_combos()
 	_test_routes()
 	_test_round()
+	_test_match()
 	_test_state()
 	_test_pad()
 	print("failures=%d" % failures)
@@ -184,6 +186,7 @@ func _test_commands() -> void:
 		var ok := true
 		for mv in Sim.character(c).moves.values():
 			var s := close(400, [c, c])
+			s.fighters[0].meter = Sim.MAX_METER
 			if mv.stance == "air":
 				run(s, Sim.UP, 0, 3)
 			if mv.motion != "":
@@ -192,7 +195,7 @@ func _test_commands() -> void:
 					dirs.append(int(ch))
 				motion(s, 0, dirs, mv.button)
 			else:
-				s.step([mv.button | (Sim.DOWN if mv.stance == "crouch" else 0), 0])
+				s.step([(Sim.HP | Sim.HK if mv.cost > 0 else mv.button) | (Sim.DOWN if mv.stance == "crouch" else 0), 0])
 			ok = ok and s.fighters[0].act == mv.id
 		check(ok, "%s 每一招都按得出來" % c)
 
@@ -209,7 +212,7 @@ func _test_combos() -> void:
 	motion(s, 0, [2, 3, 6], Sim.LP)
 	check(s.fighters[0].act == "sp1", "重拳取消成指令技")
 	run(s, 0, 0, sp.startup)
-	check(s.fighters[1].combo == 3 and lost(s, 1) == lp.damage + hp.damage + sp.damage, "三段連招全部命中")
+	check(s.fighters[1].combo == 3 and lost(s, 1) == lp.damage + Sim.scaled(hp.damage, 2) + Sim.scaled(sp.damage, 3), "三段連招全部命中，傷害遞減")
 	run(s, 0, 0, 80)
 	check(s.fighters[1].combo == 0, "硬直結束連段歸零")
 	s = close(600)
@@ -230,15 +233,11 @@ func _test_combos() -> void:
 	run(s, Sim.LK, 0, 5)
 	check(s.fighters[0].act == "lk", "收招前幾格的按鍵會保留")
 
-# 招式表列的主要連招；前一招碰到對手的當下輸入下一招
-const ROUTES := {
-	"long": ["lp hp sp1", "c_lk c_lp c_hp sp1", "lk hk", "c_lk c_hk"],
-	"wa": ["lk hk", "c_lp c_hp sp1", "c_lk c_hk", "lp lk sp3", "hp sp1"],
-	"dan": ["lp hp sp1", "c_lk c_lp c_hp sp1", "hp sp3", "c_lk c_hk"],
-	"shu": ["lk hp hk sp3", "c_lk c_lp c_hp sp1", "lp lk hp sp1", "j_lk j_hk"],
-}
-
 func _perform(s: Sim, mv: Dictionary) -> void:
+	if mv.cost > 0:
+		s.fighters[0].meter = Sim.MAX_METER
+		s.step([Sim.HP | Sim.HK, 0])
+		return
 	if mv.motion == "":
 		s.step([mv.button | (Sim.DOWN if mv.stance == "crouch" else 0), 0])
 		return
@@ -248,8 +247,8 @@ func _perform(s: Sim, mv: Dictionary) -> void:
 	motion(s, 0, dirs, mv.button)
 
 func _test_routes() -> void:
-	for c in ROUTES:
-		for route: String in ROUTES[c]:
+	for c in Sim.COMBOS:
+		for route: String in Sim.COMBOS[c]:
 			var s := close(130, [c, "long"])
 			var total := 0
 			var ok := true
@@ -258,7 +257,7 @@ func _test_routes() -> void:
 				run(s, Sim.UP, 0, 16)
 			for id in route.split(" "):
 				var mv := s.move(0, id)
-				total += mv.damage
+				total += Sim.scaled(mv.damage, route.split(" ").find(id) + 1)
 				if not prev.is_empty():
 					# 一般招等打中再按；指令技照實際打法，在前一招打中前就開始搖
 					while s.fighters[0].act == prev.id and not s.fighters[0].hit and s.fighters[0].t < prev.total - 1 \
@@ -309,6 +308,37 @@ func play(s: Sim, from: int, to: int) -> Array:
 		sums.append(s.checksum())
 	return sums
 
+func _test_match() -> void:
+	var s := close()
+	s.rounds_to_win = 2
+	s.fighters[1].hp = 1
+	run(s, Sim.LP, 0, 20)
+	check(s.winner == -2 and s.fighters[0].wins == 1 and s.pause > 0, "第一回合 KO 後比賽還沒結束")
+	run(s, 0, 0, Sim.ROUND_PAUSE)
+	check(s.round_no == 2 and s.freeze > 0 and s.fighters[1].hp == Sim.MAX_HP, "換回合：血量回滿、倒數")
+	var x: int = s.fighters[0].x
+	run(s, Sim.RIGHT, 0, 30)
+	check(s.fighters[0].x == x, "倒數中不能動")
+	run(s, 0, 0, Sim.INTRO_TICKS)
+	s.fighters[0].x = 500 * Sim.SUB
+	s.fighters[1].x = 630 * Sim.SUB
+	s.fighters[1].hp = 1
+	run(s, Sim.LP, 0, 20)
+	check(s.winner == 0, "先拿兩回合獲勝")
+	for c in Sim.CHARS:
+		check(Sim.COMBOS[c].size() >= 5, "%s 至少五套連招" % c)
+	s = close()
+	run(s, Sim.HP | Sim.HK, 0, 2)
+	check(s.fighters[0].act != "ult", "氣不滿放不出大招")
+	for pair in [[Sim.LP | Sim.LK, "sp1"], [Sim.LP | Sim.HP, "sp2"], [Sim.LK | Sim.HK, "sp3"]]:
+		s = close(600)
+		s.step([pair[0], 0])
+		check(s.fighters[0].act == pair[1], "兩鍵出招 %s" % pair[1])
+	s = close(600)
+	s.fighters[0].meter = Sim.MAX_METER
+	s.step([Sim.HP | Sim.HK, 0])
+	check(s.fighters[0].act == "ult" and s.fighters[0].meter == 0, "大招消耗整條氣")
+
 func _test_state() -> void:
 	var a := close(130, ["dan", "shu"])
 	play(a, 0, 200)
@@ -349,8 +379,7 @@ func _test_state() -> void:
 	var s := close()
 	run(s, Sim.LK, 0, 3)
 	var snap := s.snapshot()
-	check(snap.f[0].move == "lk" and snap.f[0].act == "kick" and snap.f[0].move_t == 2 and snap.f[0].x == 500,
-		"snapshot 提供像素座標與招式 id")
+	check(snap.f[0].move == "lk" and snap.f[0].move_t == 2 and snap.f[0].x == 500, "snapshot 提供像素座標與招式 id")
 	check(s.fighters[0].act == "lk", "snapshot 不改動狀態")
 
 func _test_pad() -> void:

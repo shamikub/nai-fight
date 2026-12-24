@@ -5,6 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 G=${GODOT:-godot}
 PORT=${PORT:-7788}
+"$G" --headless --path . --import >/dev/null 2>&1
 "$G" --headless --path . --script tests/test_sim.gd
 "$G" --headless --path . --script tests/test_net.gd
 
