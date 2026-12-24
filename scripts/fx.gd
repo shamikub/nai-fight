@@ -2,6 +2,10 @@
 extends Node2D
 
 const Kit := preload("res://scripts/ui/kit.gd")
+const TEXT_STEP := 6  # 傷害數字只用固定幾種字級，才能在啟動時先點陣化（ui/warmup.gd）
+
+static func text_size(size: float) -> int:
+	return snappedi(int(size * 1.25), TEXT_STEP)
 
 var parts: Array = []  # {kind, pos, vel, life, max, color, size, angle}
 
@@ -65,4 +69,4 @@ func _draw() -> void:
 				c.a = k * 0.35
 				draw_circle(p.pos, p.size * (1.6 - k), c)
 			"text":
-				draw_string(Kit.font(900, true), p.pos, str(p.angle as int), HORIZONTAL_ALIGNMENT_CENTER, -1, int(p.size * 1.25), c)
+				draw_string(Kit.font(900, true), p.pos, str(p.angle as int), HORIZONTAL_ALIGNMENT_CENTER, -1, text_size(p.size), c)

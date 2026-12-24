@@ -15,7 +15,7 @@ Android 1v1 線上格鬥（Godot 4.8）。使用 rollback netcode：手機立即
 
 ## 網頁觀戰
 
-瀏覽器開 `http://<主機>:7778`，看到進行中的對戰（暱稱、角色、回合、勝場），點一場即時觀看，打完回清單。
+瀏覽器開 `http://<主機>:7778`，看到進行中的對戰（暱稱、角色、回合、勝場），點一場即時觀看（單挑和雙人換角都可以），打完回清單。
 不用安裝 App，也不用 HTTPS 或網域。
 
 - 唯讀：遊戲伺服器只用 UDP 把快照單向送給 `web/spectate.py`，不從那邊收任何東西。
@@ -52,7 +52,14 @@ naiwahub.com 未標示授權，公開散布 APK 有侵權風險。特效與音�
     GODOT=/path/to/godot tests/run.sh
     GODOT=/path/to/godot tests/test_identity.sh
 
-`tests/bench_spectate.py` 量測觀戰對對戰延遲的影響。`run.sh` 包含網頁觀戰、模擬延遲、抖動、掉包的測試，以及實際走 UDP 打兩場（爛網路那場需要 `python3`）。
+`run.sh` 包含模擬規則、回滾一致性、大廳邀請、網頁觀戰、模擬延遲與掉包的測試，以及實際走 UDP 打單挑和雙人換角
+（爛網路與網頁觀戰需要 `python3`）。
+
+效能量測（不在 `run.sh` 裡）：
+
+    godot --headless --path . --script tests/bench_sim.gd                      # 單步、回滾 8 frame 耗時
+    GODOT=/path/to/godot tests/bench_load.py 20 40                               # 伺服器 20 場的 CPU、記憶體、延遲
+    GODOT=/path/to/godot tests/bench_spectate.py                                 # 觀戰對對戰延遲的影響
 
 ## 打包 APK
 

@@ -14,6 +14,7 @@ const Dojo := preload("res://scripts/ui/dojo.gd")
 const Lobby := preload("res://scripts/ui/lobby.gd")
 const Invite := preload("res://scripts/ui/invite.gd")
 const Hud := preload("res://scripts/ui/hud.gd")
+const Warmup := preload("res://scripts/ui/warmup.gd")
 const Result := preload("res://scripts/ui/result.gd")
 const SETTINGS := "user://settings.cfg"
 const RETRY_MS := 5000
@@ -160,6 +161,7 @@ func _save_settings(nickname: String, face: String, address: String) -> void:
 
 func _build_ui() -> void:
 	ThemeDB.fallback_font = Kit.font(500)
+	add_child(Warmup.new())
 	arena = Arena.new()
 	add_child(arena)
 	hud = Hud.new()

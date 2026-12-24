@@ -69,20 +69,25 @@ class Stream:
         self.sock.close()
 
 
-def watch(port):
+def watch(port, duo=False):
     lobby = Stream(port)
     _, matches = lobby.until(lambda n, d: n == "list" and d)
     match = matches[0]
     check(all(match["names"]) and len(match["chars"]) == 2, f"清單看得到對戰 {match['names']} {match['chars']}")
     viewer = Stream(port, match["id"])
-    states, last = 0, None
+    states, last, slots = 0, None, set()
     while True:
         name, data = viewer.event()
         if name not in ("state", "ping"):
             last = name, data
             break
         states += name == "state"
+        if name == "state" and data["s"]["teams"]:
+            slots.add(tuple(f["slot"] for f in data["s"]["f"]))
     check(states > 30, f"收到 {states} 個快照")
+    if duo:
+        check(matches[0]["duo"] and len(slots) > 1, f"雙人換角看得到換人 {sorted(slots)}")
+        check({"bench_hp", "swap_cd", "down", "shot_by"} <= set(last[1]["s"]["f"][0]), "快照帶著隊友欄位")
     check(last[0] == "end" and last[1]["s"]["winner"] == 0, "收到結束與勝方")
     check(not set(last[1]["s"]["f"][0]) & {"prev", "buf", "age"}, "快照不含按鍵暫存")
     lobby.until(lambda n, d: n == "list" and not d)
@@ -106,7 +111,7 @@ def unit():
 
     fighter = {"wins": 0, "x": 360}
     state = {"m": 1, "names": ['<img src=x onerror=alert(1)>', "乙\r\n\r\nevent: x"], "stage": 0,
-             "s": {"chars": ["xiao", "wa"], "round": 1, "f": [fighter, fighter]}}
+             "s": {"chars": ["xiao", "wa"], "teams": [], "round": 1, "f": [fighter, fighter]}}
     try:
         server.stdout.readline()
         for path, kind in [("/", "text/html"), ("/app.js", "javascript"), ("/style.css", "text/css"),
@@ -164,14 +169,22 @@ def unit():
             expr = expr.replace(ref, str(value(text, ref)))
         return eval(expr, {"__builtins__": {}})
 
-    for name in ["TICKS", "ROUND_TICKS", "MAX_HP", "METER_STOCK", "MAX_METER", "GUARD_MAX"]:
+    for name in ["TICKS", "ROUND_TICKS", "DUO_TICKS", "SWAP_CD", "SWAP_TICKS", "MAX_HP", "METER_STOCK", "MAX_METER", "GUARD_MAX"]:
         check(value(sim, name) == value(js, name), f"常數 {name} 和 sim.gd 一致")
     check("innerHTML" not in js, "頁面不用 innerHTML")
+
+    # .dockerignore 先排除全部再放行：兩個映像要 COPY 的東西都要放得進建置內容
+    allowed = [line[1:] for line in (ROOT / ".dockerignore").read_text(encoding="utf-8").split() if line.startswith("!")]
+    for dockerfile in ["server/Dockerfile", "web/Dockerfile"]:
+        lines = (ROOT / dockerfile).read_text(encoding="utf-8").splitlines()
+        sources = [s for line in lines if line.startswith("COPY ") for s in line.split()[1:-1]]
+        missing = [s for s in sources if not (ROOT / s).exists() or not any(s == a or s.startswith(a + "/") for a in allowed)]
+        check(not missing, f"{dockerfile} 要複製的檔案都在建置內容裡 {missing}")
 
 
 if __name__ == "__main__":
     if sys.argv[1:2] == ["watch"]:
-        watch(int(sys.argv[2]))
+        watch(int(sys.argv[2]), sys.argv[3:] == ["duo"])
     else:
         unit()
     print("spectate test " + ("FAILED" if failures else "OK"))

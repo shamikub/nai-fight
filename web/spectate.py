@@ -102,7 +102,7 @@ class Hub(asyncio.DatagramProtocol):
             match = int(msg["m"])
             s = msg["s"]
             info = {"id": match, "names": [str(n) for n in msg["names"][:2]], "chars": s["chars"],
-                    "round": s["round"], "wins": [f["wins"] for f in s["f"]]}
+                    "round": s["round"], "wins": [f["wins"] for f in s["f"]], "duo": bool(s.get("teams"))}
         except (ValueError, KeyError, TypeError, UnicodeError):
             return
         if "\n" in text or "\r" in text:  # 會打亂 SSE 的分行
