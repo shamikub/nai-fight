@@ -92,7 +92,7 @@ func _send(p: Player) -> void:
 	p.sent[next] = Time.get_ticks_usec()
 	p.bits.append(p.held)
 	var first := maxi(0, next - 7)
-	p.net.send_input.rpc_id(1, first, p.bits.slice(first), p.got, 0)
+	p.net.send_input.rpc_id(1, 0, first, p.bits.slice(first), p.got, 0)
 	p.net.flush()
 	if next % 30 == 0:
 		# 和真的手機一樣每 30 frame 回報一次；這裡沒有跑模擬，用不會被比對的 frame 編號
