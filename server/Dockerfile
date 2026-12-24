@@ -12,7 +12,8 @@ WORKDIR /game
 COPY project.godot main.tscn ./
 COPY scripts scripts
 COPY data data
-RUN useradd -m game
+RUN useradd -m game && mkdir /data && chown game /data
 USER game
+ENV NAIJIA_DATA=/data/players.json
 EXPOSE 7777/udp
 CMD ["godot", "--headless", "--path", "/game", "--", "--server"]

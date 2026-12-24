@@ -5,6 +5,9 @@ const Arena := preload("res://scripts/arena.gd")
 const Pad := preload("res://scripts/pad.gd")
 const Sim := preload("res://scripts/sim.gd")
 const Rollback := preload("res://scripts/rollback.gd")
+const Identity := preload("res://scripts/auth/identity.gd")
+const AuthPanel := preload("res://scripts/auth/panel.gd")
+const NameTags := preload("res://scripts/auth/name_tags.gd")
 const SETTINGS := "user://settings.cfg"
 
 var net: Node
@@ -16,6 +19,7 @@ var button: Button
 var message: Label
 var ping_label: Label
 var session: RefCounted  # 對戰中的 Rollback；null 代表不在對戰
+var name_tags: Node2D
 var side := 0
 var bot := false  # 只給自動化連線測試用，不是遊戲模式
 
@@ -37,8 +41,13 @@ func _ready() -> void:
 	net.state_corrected.connect(_on_corrected)
 	net.match_ended.connect(_on_ended)
 	net.connection_lost.connect(_show_menu)
+	net.gate.players_announced.connect(name_tags.show_names)
 	if "--test-client" in args:
 		bot = true
+		# NAIJIA_IDENTITY 指定存放身分的資料夾；沒設就用拋棄式身分
+		net.identity = Identity.open(OS.get_environment("NAIJIA_IDENTITY"))
+		net.identity.set_nickname(_arg(args, "--name", "測試員"))
+		net.gate.players_announced.connect(func(n): print("test: names=%s" % ",".join(PackedStringArray(n))))
 		address.text = _arg(args, "--test-client", "127.0.0.1")
 		_connect()
 
@@ -53,6 +62,8 @@ func _build_ui() -> void:
 	ThemeDB.fallback_font = font
 	arena = Arena.new()
 	add_child(arena)
+	name_tags = NameTags.new()
+	add_child(name_tags)
 	pad = Pad.new()
 	pad.visible = false
 	add_child(pad)
@@ -89,11 +100,20 @@ func _build_ui() -> void:
 	ping_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	ping_label.add_theme_font_size_override("font_size", 22)
 	add_child(ping_label)
+	if not "--test-client" in OS.get_cmdline_user_args():
+		net.identity = Identity.open()
+		var panel := AuthPanel.new()
+		panel.setup(net.identity, [address, button] as Array[Control])
+		menu.add_child(panel)
+		menu.move_child(panel, 1)  # 放在標題下面，避免被螢幕鍵盤蓋住
 
 func _connect() -> void:
 	var text := address.text.strip_edges()
 	if text.is_empty():
 		message.text = "請輸入伺服器位址"
+		return
+	if net.identity.nickname.is_empty():  # 沒有身分不能配對
+		message.text = "請先輸入暱稱"
 		return
 	var parts := text.split(":")
 	var port := int(parts[1]) if parts.size() == 2 else Net.DEFAULT_PORT
@@ -148,6 +168,7 @@ func _show_menu(text: String) -> void:
 	session = null
 	pad.visible = false
 	pad.clear()
+	name_tags.clear()
 	menu.visible = true
 	button.disabled = false
 	message.text = text

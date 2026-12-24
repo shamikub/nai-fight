@@ -4,6 +4,7 @@ extends Node
 
 const Sim := preload("res://scripts/sim.gd")
 const Match := preload("res://scripts/match.gd")
+const Gate := preload("res://scripts/auth/gate.gd")
 const DEFAULT_PORT := 7777
 const PROTOCOL := 2
 const IDLE_TIMEOUT_MS := 10000  # 對戰中這麼久沒送輸入就判離線
@@ -20,6 +21,12 @@ var waiting := 0          # 伺服器：等待配對的 peer id（0 = 沒有人�
 var matches := {}         # 伺服器：peer id -> {match, peers, seen}
 var ping_ms := -1         # 手機端：到伺服器的來回時間
 var _last_ping := 0
+var identity: RefCounted  # 手機端：暱稱與金鑰
+var gate: Node = Gate.new()
+
+func _init() -> void:
+	gate.name = "Gate"    # 兩端的節點路徑要一致，RPC 才對得上
+	add_child(gate)
 
 func start_server(port: int) -> Error:
 	var peer := ENetMultiplayerPeer.new()
@@ -27,6 +34,9 @@ func start_server(port: int) -> Error:
 	if err != OK:
 		return err
 	multiplayer.server_relay = false  # 玩家之間不需要知道彼此
+	if not gate.attach_server(multiplayer):
+		peer.close()
+		return ERR_CANT_CREATE
 	multiplayer.multiplayer_peer = peer
 	multiplayer.peer_disconnected.connect(_on_peer_left)
 	Engine.max_fps = 1000  # 收到封包後 1ms 內處理，又不會占滿一顆 CPU
@@ -40,6 +50,7 @@ func join(address: String, port: int) -> Error:
 	if err != OK:
 		return err
 	ping_ms = -1
+	gate.attach_client(multiplayer, identity, _on_rejected)
 	multiplayer.multiplayer_peer = peer
 	multiplayer.connected_to_server.connect(_on_connected)
 	multiplayer.connection_failed.connect(_on_failed)
@@ -63,6 +74,10 @@ func _on_failed() -> void:
 	leave()
 	connection_lost.emit("連不上伺服器，請確認位址和防火牆")
 
+func _on_rejected(reason: String) -> void:
+	leave()
+	connection_lost.emit(reason)
+
 func _on_server_gone() -> void:
 	leave()
 	connection_lost.emit("和伺服器的連線中斷")
@@ -85,6 +100,7 @@ func find_match(version: int) -> void:
 	var m := {"match": Match.new(Sim.new()), "peers": [waiting, id],
 		"seen": [Time.get_ticks_msec(), Time.get_ticks_msec()]}
 	waiting = 0
+	gate.announce(m.peers)
 	for side in 2:
 		matches[m.peers[side]] = m
 		started.rpc_id(m.peers[side], side)
@@ -143,7 +159,8 @@ func _process(_delta: float) -> void:
 		return
 	var peer := multiplayer.multiplayer_peer
 	var now := Time.get_ticks_msec()
-	if peer is ENetMultiplayerPeer and peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED \
+	# 身分驗證完成後 peers 裡才有伺服器
+	if peer is ENetMultiplayerPeer and 1 in multiplayer.get_peers() \
 			and now - _last_ping >= PING_EVERY_MS:
 		_last_ping = now
 		ping.rpc_id(1, now)
