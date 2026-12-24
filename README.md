@@ -40,7 +40,7 @@ Android 1v1 線上格鬥（Godot 4.8）。使用 rollback netcode：手機立即
 
 ## 素材
 
-`assets/chars` 是奶家 3D 模型直接算圖（小奶蛙模型取自 naiwahub.com），`assets/stages` 是本機 FLUX 生成的場景。
+`assets/chars` 是奶家 3D 模型擺姿勢算圖（模型取自 naiwahub.com，做法見 `tools/sprites/README.md`），`assets/stages` 是本機 FLUX 生成的場景。
 naiwahub.com 未標示授權，公開散布 APK 有侵權風險。特效與音效由程式即時產生。
 
 字型 `assets/fonts` 是 Noto Sans TC 的常用字子集（SIL OFL，授權文字在同一資料夾）。
@@ -68,4 +68,3 @@ naiwahub.com 未標示授權，公開散布 APK 有侵權風險。特效與音�
 - 伺服器上所有人都在同一個大廳（最多 64 人），沒有好友、封鎖或邀請次數限制。
 - 兩支手機之間（經伺服器）單程超過約 160ms 時，畫面會停下來等對手。
 - 對戰中 10 秒沒收到某一方的按鍵，判該方離線。
-- 角色動作是整張圖的位移、縮放、旋轉加特效，沒有逐格的手腳動畫。
