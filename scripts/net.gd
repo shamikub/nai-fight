@@ -14,7 +14,6 @@ const PING_EVERY_MS := 500
 const INVITE_TIMEOUT_MS := 30000
 const SPECTATE_EVERY := 2       # 每幾個 physics tick 送一次觀戰快照（30 Hz）
 const LOBBY_EVERY_MS := 50  # 大廳狀態最多多久廣播一次
-const SPECTATE_EVERY := 2       # 每幾個 physics tick 送一次觀戰快照（30 Hz）
 const MODES := ["solo", "duo"]   # 單挑、雙人換角
 const OPEN_MODES := ["solo", "duo"]
 
@@ -383,8 +382,6 @@ func _process(_delta: float) -> void:
 			feed.poll()
 		if _lobby_dirty and Time.get_ticks_msec() - _lobby_sent >= LOBBY_EVERY_MS:
 			_send_lobby()
-		if feed != null:
-			feed.poll()
 		return
 	var peer := multiplayer.multiplayer_peer
 	var now := Time.get_ticks_msec()
