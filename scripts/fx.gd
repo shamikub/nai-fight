@@ -24,10 +24,10 @@ func sparks(pos: Vector2, color: Color, count: int, speed: float) -> void:
 		add("spark", pos, color.lerp(Color.WHITE, randf() * 0.6), 2.0 + randf() * 4.0, 0.18 + randf() * 0.3, dir * speed * (0.3 + randf()))
 
 func impact(pos: Vector2, color: Color, heavy: bool) -> void:
-	sparks(pos, color, 34 if heavy else 16, 900.0 if heavy else 560.0)
-	add("flash", pos, color, 90.0 if heavy else 52.0, 0.14)
-	add("ring", pos, color, 170.0 if heavy else 90.0, 0.3)
-	add("star", pos, Color.WHITE, 120.0 if heavy else 70.0, 0.16, Vector2.ZERO, randf() * TAU)
+	sparks(pos, color, 14 if heavy else 7, 520.0 if heavy else 360.0)
+	add("flash", pos, color, 34.0 if heavy else 20.0, 0.1)
+	add("ring", pos, color, 66.0 if heavy else 38.0, 0.2)
+	add("star", pos, Color.WHITE, 50.0 if heavy else 30.0, 0.13, Vector2.ZERO, randf() * TAU)
 
 func clear() -> void:
 	parts.clear()
@@ -60,7 +60,7 @@ func _draw() -> void:
 					g.a = k * 0.22
 					draw_circle(p.pos, p.size * (1.0 - j * 0.22), g)
 			"ring":
-				draw_arc(p.pos, p.size * (1.15 - k), 0, TAU, 40, c, 9.0 * k + 1.0)
+				draw_arc(p.pos, p.size * (1.15 - k), 0, TAU, 40, c, 5.0 * k + 1.0)
 			"star":
 				for j in 4:
 					var dir := Vector2.from_angle(p.angle + j * PI / 4.0)

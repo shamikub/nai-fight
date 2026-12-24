@@ -136,11 +136,12 @@ def egg():
 def xiao_moves(out):
     idle, crouch = out["idle_0"], out["crouch_0"]
     back = (-0.9, 0.5, -0.2)
+    # 手很短：打擊格要轉向鏡頭、整隻往前傾，用遠側的手打，手才不會貼在肚子上看不見
     low = crouch | {"squash": 0.76, "chest": (20, 0, 0), "near": back, "far": back}
-    move(out, "punch", idle, [{"yaw": 40, "chest": (-4, -26, 0), "head": (0, 22, 0), "near": (-0.8, 0.8, 0.1), "far": (0.6, 0.8, 0.2), "leg_far": (14, 4)}],
-         [{"yaw": 58, "dx": 0.16, "chest": (18, 42, 0), "head": (-10, -36, 0), "near": (1, 0.35, 0.12), "far": (-0.6, 1, 0.1), "leg_near": (-22, 4), "leg_far": (24, 4)}])
-    move(out, "punch2", idle, [{"yaw": 50, "chest": (4, 20, -6), "far": (0.8, 0.1, 0.1), "near": (0.3, 1, 0.2)}],
-         [{"yaw": 8, "dx": 0.14, "chest": (0, 6, 14), "head": (0, 26, -6), "far": (0.05, 1, 0.08), "near": (-0.3, 1, -0.3), "leg_near": (0, 24), "leg_far": (6, 8)}])
+    move(out, "punch", idle, [{"yaw": 34, "dx": -0.06, "root": (0, 0, -9), "chest": (0, -18, -6), "head": (0, 14, 4), "far": (-0.5, 1, 0.3), "near": (0.5, 0.9, 0.3), "leg_far": (14, 6)}],
+         [{"yaw": 16, "dx": 0.36, "root": (0, 0, 14), "chest": (4, 6, 12), "head": (0, 22, -12), "far": (0.15, 1, 0.62), "near": (-0.6, 0.9, 0.1), "leg_near": (0, 34), "leg_far": (12, 6)}])
+    move(out, "punch2", idle, [{"yaw": 30, "squash": 0.84, "root": (0, 0, 6), "chest": (10, 0, 8), "head": (0, 10, -6), "far": (0.2, 1, -0.7), "near": (-0.3, 1, 0.3)}],
+         [{"yaw": 8, "dx": 0.28, "lift": 0.1, "squash": 1.04, "root": (0, 0, 4), "chest": (-6, 6, 6), "head": (-6, 22, -4), "far": (0.1, 0.7, 1.3), "near": (-0.2, 1, -0.5), "leg_near": (-10, 26), "leg_far": (24, 6)}])
     move(out, "punch3", idle, [{"yaw": 52, "squash": 0.88, "chest": (20, 0, 0), "head": (-8, 0, 0), "near": back, "far": back}],
          [{"yaw": 66, "dx": 0.26, "root": (-8, 0, 0), "chest": (-22, 0, 0), "head": (2, 0, 0), "near": (-0.8, 1, 0.5), "far": (-0.8, 1, 0.5), "leg_near": (-20, 6), "leg_far": (22, 6)}])
     move(out, "kick", idle, [{"yaw": 52, "squash": 0.84, "chest": (16, 0, 0), "near": back, "far": back}],
@@ -149,7 +150,7 @@ def xiao_moves(out):
          [{"yaw": 172, "dx": 0.1, "lift": 0.12, "root": (0, 0, 46), "chest": (0, 0, -12), "head": (0, -58, -14), "near": (0.2, 1, 0.5), "far": (0, 1, 0.4), "leg_near": (0, 44), "leg_far": (0, 6)}],
          [{"yaw": 290 - 360, "squash": 0.94, "root": (0, 0, 6), "head": (0, 40, 0), "leg_near": (0, 14)}, out["turn_0"]])
     move(out, "j_punch", idle, [out["jump_2"]],
-         [{"yaw": 62, "root": (38, 0, 0), "chest": (6, 34, 0), "head": (-26, -30, 0), "near": (1, 0.3, 0.1), "far": (-0.7, 1, 0.3), "leg_near": (-30, 6), "leg_far": (-8, 6)}], [out["fall_0"]])
+         [{"yaw": 24, "root": (16, 0, 26), "chest": (4, 6, 10), "head": (0, 20, -18), "far": (0.15, 1, 0.5), "near": (-0.4, 1, 0.5), "leg_near": (-14, 26), "leg_far": (30, 6)}], [out["fall_0"]])
     move(out, "j_kick", idle, [out["jump_2"]],
          [{"yaw": 66, "root": (-28, 0, 0), "chest": (10, 0, 0), "head": (14, 0, 0), "near": (-0.4, 1, 0.7), "far": (-0.4, 1, 0.7), "leg_near": (58, 2), "leg_far": (6, 6)}], [out["fall_0"]])
     lean = {"yaw": 48, "chest": (-20, 0, 0), "head": (-12, 0, 0), "near": back, "far": back, "leg_far": (16, 4)}
@@ -167,13 +168,14 @@ def xiao_moves(out):
 def shu_moves(out):
     idle, crouch = out["idle_0"], out["crouch_0"]
     up_, down = (0.4, 0.7, 1), (0.1, 1.0, -0.55)
-    move(out, "punch", idle, [{"yaw": 44, "chest": (-4, -20, 0), "head": (0, 18, 0), "near": (-0.2, 0.8, 1), "far": down}],
-         [{"yaw": 62, "dx": 0.16, "chest": (20, 36, 0), "head": (-12, -32, 0), "near": (1, 0.35, 0.1), "far": (0.5, 1, -0.5), "leg_near": (-22, 4), "leg_far": (24, 4)}])
+    # 打擊格同小奶蛙：轉向鏡頭、往前傾，用遠側的手
+    move(out, "punch", idle, [{"yaw": 34, "dx": -0.06, "root": (0, 0, -8), "chest": (0, -16, -5), "head": (0, 12, 4), "near": (-0.2, 0.8, 1), "far": (-0.2, 1, -0.6), "leg_far": (14, 6)}],
+         [{"yaw": 12, "dx": 0.36, "root": (0, 0, 14), "chest": (4, 4, 12), "head": (0, 20, -14), "near": (0.1, 0.7, 0.9), "far": (0.1, 1, 0.55), "leg_near": (0, 32), "leg_far": (12, 6)}])
     move(out, "punch2", idle, [{"yaw": 46, "chest": (6, 14, -4), "near": up_, "far": (0.7, 0.7, -0.4)}],
          [{"yaw": 4, "dx": 0.14, "chest": (4, 4, 14), "head": (0, 26, -8), "near": (0.1, 0.7, 0.9), "far": (0.1, 1, -0.05), "leg_near": (0, 22), "leg_far": (6, 8)}])
-    move(out, "punch3", idle, [{"yaw": 54, "chest": (-12, 0, 0), "near": (0, 0.6, 1), "far": down, "leg_far": (14, 4)}],
-         [{"yaw": 60, "dx": 0.2, "chest": (28, 26, 0), "head": (-18, -22, 0), "near": (1, 0.3, 0.4), "far": (0.8, 1, -0.2), "leg_near": (-26, 4), "leg_far": (24, 4)},
-          {"yaw": 40, "dx": 0.24, "chest": (26, -10, 0), "head": (-18, 10, 0), "near": (0.8, 0.5, -0.1), "far": (0.6, 1, -0.05), "leg_near": (-26, 4), "leg_far": (24, 4)}])
+    move(out, "punch3", idle, [{"yaw": 40, "chest": (-12, 0, 0), "near": (0, 0.6, 1), "far": down, "leg_far": (14, 4)}],
+         [{"yaw": 24, "dx": 0.32, "root": (0, 0, 8), "chest": (10, 8, 8), "head": (-6, 12, -8), "near": (0.6, 0.6, 1), "far": (0.2, 1, 0.75), "leg_near": (0, 30), "leg_far": (20, 4)},
+          {"yaw": 10, "dx": 0.42, "root": (0, 0, 20), "chest": (12, 0, 12), "head": (-6, 20, -18), "near": (0.6, 0.8, 0.5), "far": (0.2, 1, 0.1), "leg_near": (0, 36), "leg_far": (20, 4)}])
     leg = {"yaw": 70, "dx": 0.12, "root": (-40, 0, 0), "chest": (12, 0, 0), "head": (10, 0, 0), "near": (0, 0.7, 1), "far": down, "leg_near": (58, 0), "leg_far": (4, 4)}
     curl = lambda a: {"yaw": 68, "center": 1.0, "root": (a, 0, 0), "squash": 0.9, "chest": (20, 0, 0), "head": (12, 0, 0), "near": (0.9, 0.7, 0.5), "leg_near": (56, 6), "leg_far": (56, 6)}
     move(out, "kick", idle, [mix(idle, leg, 0.4)], [leg], [curl(-150), curl(-260)])
@@ -181,7 +183,7 @@ def shu_moves(out):
          [{"yaw": 262 - 360, "dx": -0.1, "squash": 0.9, "chest": (34, 0, 0), "head": (-16, 30, 0), "near": up_, "leg_near": (20, 8), "leg_far": (-10, 8)},
           {"yaw": 300 - 360, "dx": -0.05, "squash": 0.9, "chest": (26, 0, 0), "head": (-12, 30, 0), "near": up_}], [out["turn_0"]])
     move(out, "j_punch", idle, [out["jump_2"]],
-         [{"yaw": 62, "root": (36, 0, 0), "chest": (6, 30, 0), "head": (-26, -26, 0), "near": (1, 0.3, 0.2), "far": (0.3, 1, -0.4), "leg_near": (-30, 6), "leg_far": (-8, 6)}], [out["fall_0"]])
+         [{"yaw": 20, "root": (14, 0, 26), "chest": (4, 4, 10), "head": (0, 18, -18), "near": (0.1, 0.7, 1), "far": (0.2, 1, 0.4), "leg_near": (-14, 24), "leg_far": (30, 6)}], [out["fall_0"]])
     move(out, "j_kick", idle, [out["jump_2"]],
          [{"yaw": 66, "root": (-26, 0, 0), "chest": (10, 0, 0), "head": (12, 0, 0), "near": (0, 0.7, 1), "leg_near": (58, 2), "leg_far": (6, 6)}], [out["fall_0"]])
     cock = {"yaw": 96, "chest": (0, 20, -8), "head": (0, -36, 0), "near": (0, 0.7, 1), "far": (0.5, 1, -0.5), "leg_near": (12, 4)}
@@ -192,7 +194,7 @@ def shu_moves(out):
     move(out, "sk1", idle, [low], [dash, dash | {"root": (84, 0, 0), "leg_near": (-30, 6), "leg_far": (-14, 6)}], [out["rise_0"], crouch])
     drill = lambda y, h: {"yaw": y, "lift": h, "chest": (-4, 0, 0), "head": (-14, 0, 0), "near": (0.1, 0.4, 1), "leg_near": (-10, 2), "leg_far": (-10, 2)}
     move(out, "sk2", idle, [low], [drill(60, 0.35), drill(180, 0.6), drill(300, 0.8)], [out["fall_0"] | {"lift": 0.4}, crouch])
-    paw = lambda k: {"yaw": 60 - 22 * k, "dx": 0.18 + 0.05 * k, "chest": (30, 24 - 34 * k, 0), "head": (-20, -20 + 30 * k, 0), "near": (1, 0.35, 0.75 - 0.9 * k), "far": (0.6, 1, -0.45 + 0.45 * k), "leg_near": (-30 + 44 * k, 4), "leg_far": (24 - 40 * k, 4)}
+    paw = lambda k: {"yaw": 28 - 16 * k, "dx": 0.2 + 0.08 * k, "root": (0, 0, 6 + 14 * k), "chest": (12, 6, 10), "head": (-8, 16, -8 - 8 * k), "near": (0.7, 0.6, 1 - 0.7 * k), "far": (0.2, 1, 0.8 - 0.65 * k), "leg_near": (-10 + 20 * k, 26), "leg_far": (24 - 20 * k, 4)}
     move(out, "ult", idle, [low, dash | {"center": 0.8, "root": (50, 0, 0)}], [paw(0), paw(0.5), paw(1), paw(0.35)], [mix(paw(1), idle, 0.5)])
 
 
