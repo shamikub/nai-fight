@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # 用法：GODOT=/path/to/godot tests/run.sh
-# 埠被占用時改用 PORT=xxxx（會用到 PORT 和 PORT+1）。
+# 埠被占用時改用 PORT=xxxx（會用到 PORT 到 PORT+3）。
 set -euo pipefail
 cd "$(dirname "$0")/.."
 G=${GODOT:-godot}
 PORT=${PORT:-7788}
+export NAIJIA_SPECTATE=localhost:$((PORT + 2))  # 用主機名稱，和 docker compose 走同一段查詢
 "$G" --headless --path . --import >/dev/null 2>&1
 "$G" --headless --path . --script tests/test_sim.gd
 "$G" --headless --path . --script tests/test_net.gd
@@ -12,12 +13,17 @@ lobby_log=$(mktemp)
 "$G" --headless --path . --script tests/test_lobby.gd 2>&1 | tee "$lobby_log"
 ! grep -E 'SCRIPT ERROR' "$lobby_log"
 
+if command -v python3 >/dev/null; then
+	python3 tests/test_spectate.py
+fi
+
 # 一台伺服器 + 兩個客戶端實際走網路打一場
 log=$(mktemp -d)
 "$G" --headless --path . -- --server --port "$PORT" >"$log/server" 2>&1 &
 server=$!
 proxy=
-trap 'kill $server $proxy 2>/dev/null || true' EXIT
+web=
+trap 'kill $server $proxy $web 2>/dev/null || true' EXIT
 sleep 2
 kill -0 $server 2>/dev/null || { cat "$log/server"; exit 1; }
 
@@ -34,8 +40,19 @@ fight() {
 	! grep -E 'SCRIPT ERROR|^ERROR' "$log/server" "$log/a" "$log/b"
 }
 
+if command -v python3 >/dev/null; then
+	# 同一場順便開網頁觀戰看到完
+	SPECTATE_PORT=$((PORT + 3)) SPECTATE_BIND=127.0.0.1 SPECTATE_FEED=127.0.0.1:$((PORT + 2)) python3 web/spectate.py >"$log/web" 2>&1 &
+	web=$!
+	sleep 0.5
+	timeout 120 python3 tests/test_spectate.py watch $((PORT + 3)) >"$log/watch" 2>&1 &
+	watcher=$!
+fi
 fight "直接連線" "$PORT"
 if command -v python3 >/dev/null; then
+	wait $watcher || { cat "$log/watch" "$log/web"; exit 1; }
+	echo "== 網頁觀戰"; cat "$log/watch"
+	kill $web
 	python3 tests/lossy_udp.py $((PORT + 1)) "$PORT" 40 20 0.05 &
 	proxy=$!
 	sleep 0.5

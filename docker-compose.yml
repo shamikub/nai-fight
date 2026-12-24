@@ -5,8 +5,17 @@ services:
       dockerfile: server/Dockerfile
     ports:
       - "7777:7777/udp"
+    environment:
+      NAIJIA_SPECTATE: web:7779   # 觀戰快照單向送給 web
     volumes:
       - players:/data
+    restart: unless-stopped
+  web:   # 網頁觀戰。7779/udp 只在 compose 內部網路使用，不要對外開
+    build:
+      context: .
+      dockerfile: web/Dockerfile
+    ports:
+      - "7778:7778/tcp"
     restart: unless-stopped
 volumes:
   players:
