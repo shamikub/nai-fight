@@ -67,6 +67,8 @@ func _ready() -> void:
 	add_child(_fx)
 	_marker = Layer.new(_draw_marker)
 	add_child(_marker)
+	for n in [_tongue, _over, _fx, _marker]:
+		n.z_index = 2
 
 func reset() -> void:
 	snap = {}
@@ -86,6 +88,10 @@ func reset() -> void:
 func show_state(new_snap: Dictionary) -> void:
 	_prev = snap
 	snap = new_snap
+	for i in 2:  # 出招的人畫在前面，拳腳才不會被對手擋住
+		if snap.f[i].move != "" and snap.f[1 - i].move == "":
+			_fighters[i].z_index = 1
+			_fighters[1 - i].z_index = 0
 	if _prev.is_empty():
 		var cast: Array = snap.chars if snap.teams.is_empty() else snap.teams[0] + snap.teams[1]
 		SpriteAtlas.keep(cast)
@@ -113,25 +119,25 @@ func show_state(new_snap: Dictionary) -> void:
 				_shake = maxf(_shake, 3.0)
 			else:
 				var heavy := lost >= 10
-				_fx.impact(at + Vector2(f.face * 25, randf_range(-30, 30)), COLORS[foe], heavy)
+				_fx.impact(at + Vector2(f.face * 48, randf_range(-14, 14)), COLORS[foe], heavy)
 				_fx.add("text", at + Vector2(-20, -90), Color.WHITE, 30 + lost, 0.7, Vector2(randf_range(-40, 40), -260), lost)
 				sfx.play("heavy" if heavy else "hit")
-				_shake = maxf(_shake, lost * 1.1)
+				_shake = maxf(_shake, minf(lost * 0.5, 9.0))
 				_hurt_flash[i] = 0.16
 		if f.act == "broken" and p.act != "broken":  # 破防
 			_fx.impact(at + Vector2(f.face * 40, 0), Color.WHITE, true)
 			sfx.play("heavy")
-			_shake = maxf(_shake, 14.0)
+			_shake = maxf(_shake, 8.0)
 		if f.shot_t == 0 and p.shot_t > 0 and f.hp == p.hp:  # 飛行道具消散（打中時另有打擊特效）
 			_fx.impact(Vector2(p.shot_x + p.shot_dir * 60, FLOOR - 100), COLORS[snap.chars[i]], false)
 		if f.move != "" and (p.move != f.move or f.move_t < p.move_t):
 			if f.move == "ult":
 				sfx.play("ult")
-				_shake = 10.0
-				_fx.add("ring", at, COLORS[snap.chars[i]], 420.0, 0.6)
+				_shake = 4.0
+				_fx.add("ring", at, COLORS[snap.chars[i]], 170.0, 0.4)
 			elif f.move in ["sk1", "sk2", "shot"]:
 				sfx.play("special")
-				_fx.add("ring", at, COLORS[snap.chars[i]], 140.0, 0.35)
+				_fx.add("ring", at, COLORS[snap.chars[i]], 80.0, 0.25)
 			else:
 				sfx.play("swing")
 		if p.y == 0 and f.y < 0:
@@ -145,7 +151,7 @@ func show_state(new_snap: Dictionary) -> void:
 			sfx.play("go")
 	if snap.round == _prev.round and snap.pause > 0 and _prev.pause == 0 or snap.winner != -2 and _prev.winner == -2:
 		sfx.play("ko")
-		_shake = 22.0
+		_shake = 12.0
 	if snap.freeze == 0 and _prev.freeze > 0:
 		sfx.play("go")
 	if snap.round != _prev.round:
@@ -351,7 +357,7 @@ func _draw_fighter(c: CanvasItem, i: int) -> void:
 	if f.move in ["sk1", "ult", "sk2"]:  # 殘影
 		for k in [2, 1]:
 			c.draw_set_transform(origin + Vector2(-d * 30 * k, 0), o.rot, o.scale * flip)
-			c.draw_texture_rect_region(atlas.texture, rect, part[0], Color(COLORS[code], 0.22 / k))
+			c.draw_texture_rect_region(atlas.texture, rect, part[0], Color(COLORS[code], 0.1 / k))
 	c.draw_set_transform(origin, o.rot, o.scale * flip)
 	c.draw_texture_rect_region(atlas.texture, rect, part[0], tint)
 	c.draw_set_transform(Vector2.ZERO)
@@ -398,15 +404,6 @@ func _draw_tongue(c: CanvasItem, f: Dictionary, mouth: Vector2) -> void:
 
 # ---- 招式光效：位置直接取自判定框，看到的範圍就是打得到的範圍 ----
 
-func _bolt(c: CanvasItem, from: Vector2, to: Vector2, col: Color, width: float, jitter: float) -> void:
-	var pts := PackedVector2Array([from])
-	for k in range(1, 9):
-		var p := from.lerp(to, k / 9.0)
-		pts.append(p + Vector2(randf_range(-jitter, jitter), randf_range(-jitter, jitter)))
-	pts.append(to)
-	c.draw_polyline(pts, Color(col, 0.55 * col.a), width * 2.2, true)
-	c.draw_polyline(pts, Color(1, 1, 1, 0.9 * col.a), width, true)
-
 func _draw_over(c: CanvasItem) -> void:
 	if snap.is_empty():
 		return
@@ -436,9 +433,9 @@ func _draw_over(c: CanvasItem) -> void:
 		var far := Vector2(f.x + d * (box[0] + box[2]), y)
 		if ph[0] == 0:
 			if f.move in ["sk1", "sk2", "ult"]:  # 蓄力
-				var r: float = (90.0 if f.move == "ult" else 50.0) * (1.2 - ph[1])
-				c.draw_arc(foot + Vector2(d * 30, -100), r, 0, TAU, 32, Color(col, ph[1]), 5)
-				Kit.glow(c, foot + Vector2(d * 30, -100), Vector2.ONE * 70 * ph[1], Color(col, 1.0))
+				var r: float = (46.0 if f.move == "ult" else 28.0) * (1.2 - ph[1])
+				c.draw_arc(foot + Vector2(d * 30, -100), r, 0, TAU, 32, Color(col, ph[1] * 0.6), 3)
+				Kit.glow(c, foot + Vector2(d * 30, -100), Vector2.ONE * 34 * ph[1], Color(col, 0.6))
 			continue
 		var a: float = 1.0 if ph[0] == 1 else maxf(0.0, 1.0 - ph[1] * 2.5)
 		if a <= 0.0:
@@ -447,54 +444,58 @@ func _draw_over(c: CanvasItem) -> void:
 		var tip := near.lerp(far, reach)
 		match f.move:
 			"ult" when snap.chars[i] == "wa":
-				_impact_head(c, tip, d, 60, col, a)
+				_impact_head(c, tip, d, 26, col, a * 0.7)
 			"ult":
 				var h: float = box[3] / 2.0 * (0.94 + 0.06 * sin(_clock * 60.0))
-				Kit.glow(c, tip, Vector2(h * 2.1, h * 2.1), Color(col, 0.9 * a))
-				Kit.glow(c, near, Vector2(h * 1.3, h * 1.3), Color(1, 1, 1, 0.9 * a))
-				_beam(c, near, tip, h * 0.7, h * 1.15, col, 0.75 * a)
-				_beam(c, near, tip, h * 0.35, h * 0.62, col.lerp(Color.WHITE, 0.75), a)
-				Kit.glow(c, tip, Vector2(h * 0.9, h * 1.2), Color(1, 1, 1, 0.85 * a))
-				for k in 3:  # 沿著光束往前衝的環
-					var u := fmod(_clock * 3.0 + k / 3.0, 1.0)
-					c.draw_set_transform(near.lerp(tip, u), 0, Vector2(0.3, 1.0))
-					c.draw_arc(Vector2.ZERO, h * (0.7 + 0.5 * u), 0, TAU, 32, Color(1, 1, 1, (1.0 - u) * 0.7 * a), 6, true)
+				var mouth := Vector2(f.x + d * 62, y)  # 從身體前緣射出，兩端收尖
+				var neck := mouth.lerp(tip, 0.3)
+				var last := mouth.lerp(tip, 0.86)
+				for w in [[0.4, col, 0.5], [0.16, col.lerp(Color.WHITE, 0.75), 0.8]]:
+					_beam(c, mouth, neck, 1.0, h * w[0], w[1], w[2] * a)
+					_beam(c, neck, last, h * w[0], h * w[0], w[1], w[2] * a)
+					_beam(c, tip, last, 1.0, h * w[0], w[1], w[2] * a)
+				Kit.glow(c, mouth, Vector2(h * 0.4, h * 0.4), Color(col, 0.5 * a))
+				for k in 2:  # 沿著光束往前衝的環
+					var u := fmod(_clock * 3.0 + k / 2.0, 1.0)
+					c.draw_set_transform(mouth.lerp(tip, u), 0, Vector2(0.3, 1.0))
+					c.draw_arc(Vector2.ZERO, h * (0.36 + 0.2 * u), 0, TAU, 32, Color(1, 1, 1, (1.0 - u) * 0.45 * a), 3, true)
 					c.draw_set_transform(Vector2.ZERO)
-				for k in 3:
-					_bolt(c, near, tip + Vector2(0, randf_range(-h, h)), Color(col, a), 2.5, 24)
 			"sk1":
 				var h: float = box[3] / 2.0
 				if snap.chars[i] == "wa":  # 舌頭畫在角色上，這裡只留前端的光
-					_impact_head(c, tip, d, 30, col, a)
+					_impact_head(c, tip, d, 15, col, a * 0.7)
 					continue
-				_beam(c, near - Vector2(d * 60, 0), tip, h * 0.15, h * 0.9, col, 0.8 * a)
-				_bolt(c, near, tip, Color(col, a), 5, 10)
-				_impact_head(c, tip, d, 46, col, a)
+				# 整個人衝出去：線拖在身體後面
+				_speed_lines(c, Vector2(f.x - d * 190, y), Vector2(f.x - d * 66, y), h * 0.8, col, 0.8 * a)
 			"sk2":
 				var base := Vector2(f.x + d * (box[0] + box[2] / 2.0), FLOOR)
 				var top := Vector2(base.x, foot.y + box[1])
 				var w: float = box[2] * 0.5
-				_beam(c, base, top, w * 1.25, w * 0.5, col, 0.6 * a)
-				_beam(c, base, top, w * 0.4, w * 0.16, Color.WHITE, 0.55 * a)
+				_beam(c, base, top, w * 0.5, w * 0.16, col, 0.3 * a)
 				c.draw_set_transform(base, 0, Vector2(1, 0.24))
-				c.draw_arc(Vector2.ZERO, w * 1.5, 0, TAU, 40, Color(col, a), 9, true)
+				c.draw_arc(Vector2.ZERO, w * 0.95, 0, TAU, 40, Color(col, 0.6 * a), 4, true)
 				c.draw_set_transform(Vector2.ZERO)
-				for k in 5:  # 螺旋上升的光弧
-					var u := fmod(_clock * 2.6 + k / 5.0, 1.0)
-					var at := base.lerp(top, u)
-					c.draw_set_transform(at, 0, Vector2(1, 0.3))
-					c.draw_arc(Vector2.ZERO, w * (1.2 - 0.6 * u), _clock * 14.0 + k, _clock * 14.0 + k + 3.4, 24, Color(1, 1, 1, (1.0 - u) * a), 6, true)
+				for k in 3:  # 螺旋上升的光弧
+					var u := fmod(_clock * 2.6 + k / 3.0, 1.0)
+					c.draw_set_transform(base.lerp(top, u), 0, Vector2(1, 0.3))
+					c.draw_arc(Vector2.ZERO, w * (0.85 - 0.4 * u), _clock * 14.0 + k, _clock * 14.0 + k + 2.4, 24, Color(col.lerp(Color.WHITE, 0.5), (1.0 - u) * 0.6 * a), 3, true)
 					c.draw_set_transform(Vector2.ZERO)
-				Kit.glow(c, top, Vector2(80, 80), Color(col, a))
-				Kit.glow(c, top, Vector2(34, 34), Color(1, 1, 1, a))
 			_:
 				var heavy: bool = f.move in ["punch3", "kick2"]
-				var size := 30.0 if heavy else 21.0
-				if mv.command.ends_with("K"):  # 腳：刀光弧線
-					_slash(c, Vector2(f.x, y), absf(tip.x - f.x), d, size * 1.5, col, a)
-				else:
-					_beam(c, near - Vector2(d * 20, 0), tip, 2, size * 0.8, col, 0.75 * a)
-					_impact_head(c, tip, d, size * 1.25, col, a)
+				var size := 15.0 if heavy else 10.0
+				if mv.command.ends_with("K"):  # 腳：腳尖帶一小段弧光
+					_slash(c, Vector2(lerpf(f.x, tip.x, 0.66) - d * size * 5.0, y), size * 5.0, d, size, col, a * 0.6, 0.5)
+				else:  # 拳：幾條速度線和一小點光
+					var fist := near.lerp(tip, 0.72)
+					_speed_lines(c, near, fist, size, col, 0.6 * a)
+					_impact_head(c, fist, d, size, col, a * 0.65)
+
+# 動作後面的速度線：細、短，不蓋住角色
+func _speed_lines(c: CanvasItem, from: Vector2, to: Vector2, spread: float, col: Color, a: float) -> void:
+	for k in 3:
+		var y := (k - 1) * spread
+		var back := from.lerp(to, 0.35 + 0.12 * absf(k - 1))
+		c.draw_line(back + Vector2(0, y), to + Vector2(0, y * 0.6), Color(col.lerp(Color.WHITE, 0.5), a * (0.8 if k == 1 else 0.45)), 2.0, true)
 
 # 柔邊光束：中間最亮，往兩側淡掉；w0、w1 是兩端的半寬
 func _beam(c: CanvasItem, from: Vector2, to: Vector2, w0: float, w1: float, col: Color, a: float) -> void:
