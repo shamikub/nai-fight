@@ -3,6 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 G=${GODOT:-godot}
+"$G" --headless --path . --import >/dev/null 2>&1
 "$G" --headless --path . --script tests/test_identity.gd
 
 # 實際的伺服器和兩個客戶端打一場，重啟伺服器後再打一場

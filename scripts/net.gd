@@ -6,18 +6,22 @@ const Sim := preload("res://scripts/sim.gd")
 const Match := preload("res://scripts/match.gd")
 const Gate := preload("res://scripts/auth/gate.gd")
 const DEFAULT_PORT := 7777
-const PROTOCOL := 2
+const PROTOCOL := 3
+const STAGES := 3
 const IDLE_TIMEOUT_MS := 10000  # 對戰中這麼久沒送輸入就判離線
 const PING_EVERY_MS := 500
 
 signal status(text: String)
-signal match_started(side: int)
+signal match_started(side: int, chars: Array, stage: int)
 signal inputs_received(first: int, inputs: PackedByteArray, has: int, advantage: int)
 signal state_corrected(frame: int, state: Dictionary)
 signal match_ended(winner: int, reason: String, state: Dictionary)
 signal connection_lost(text: String)
 
 var waiting := 0          # 伺服器：等待配對的 peer id（0 = 沒有人）
+var waiting_char := "long"
+var character := "long"    # 手機端：選的角色
+var _stage := 0
 var matches := {}         # 伺服器：peer id -> {match, peers, seen}
 var ping_ms := -1         # 手機端：到伺服器的來回時間
 var _last_ping := 0
@@ -68,7 +72,7 @@ func leave() -> void:
 
 func _on_connected() -> void:
 	status.emit("已連上伺服器，等待對手…")
-	find_match.rpc_id(1, PROTOCOL)
+	find_match.rpc_id(1, PROTOCOL, character)
 
 func _on_failed() -> void:
 	leave()
@@ -85,25 +89,30 @@ func _on_server_gone() -> void:
 # ---- 伺服器 ----
 
 @rpc("any_peer", "call_remote", "reliable")
-func find_match(version: int) -> void:
+func find_match(version: int, choice: String) -> void:
 	if not multiplayer.is_server():
 		return
 	var id := multiplayer.get_remote_sender_id()
 	if version != PROTOCOL:
 		ended.rpc_id(id, -1, "版本不符，請更新 App", {})
 		return
-	if matches.has(id) or waiting == id:
+	if matches.has(id) or waiting == id or not choice in Sim.CHARS:
 		return
 	if waiting == 0:
 		waiting = id
+		waiting_char = choice
 		return
-	var m := {"match": Match.new(Sim.new()), "peers": [waiting, id],
+	var chars := [waiting_char, choice]
+	var sim := Sim.new(chars)
+	sim.freeze = Sim.INTRO_TICKS
+	_stage = (_stage + 1) % STAGES
+	var m := {"match": Match.new(sim), "peers": [waiting, id],
 		"seen": [Time.get_ticks_msec(), Time.get_ticks_msec()]}
 	waiting = 0
 	gate.announce(m.peers)
 	for side in 2:
 		matches[m.peers[side]] = m
-		started.rpc_id(m.peers[side], side)
+		started.rpc_id(m.peers[side], side, chars, _stage)
 	print("match start %s" % [m.peers])
 
 # 收到就轉給對手，不等伺服器的 tick
@@ -192,8 +201,8 @@ func _on_peer_left(id: int) -> void:
 # ---- 手機端 ----
 
 @rpc("authority", "call_remote", "reliable")
-func started(side: int) -> void:
-	match_started.emit(side)
+func started(side: int, chars: Array, stage: int) -> void:
+	match_started.emit(side, chars, stage)
 
 @rpc("authority", "call_remote", "unreliable")
 func relay(first: int, bits: PackedByteArray, has: int, advantage: int) -> void:

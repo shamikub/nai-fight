@@ -14,5 +14,5 @@ func _draw() -> void:
 	if names.size() != 2:
 		return
 	var font := ThemeDB.fallback_font
-	draw_string(font, Vector2(40, 92), str(names[0]), HORIZONTAL_ALIGNMENT_LEFT, 500, 28)
-	draw_string(font, Vector2(740, 92), str(names[1]), HORIZONTAL_ALIGNMENT_RIGHT, 500, 28)
+	draw_string(font, Vector2(126, 108), str(names[0]), HORIZONTAL_ALIGNMENT_LEFT, 500, 28)
+	draw_string(font, Vector2(654, 108), str(names[1]), HORIZONTAL_ALIGNMENT_RIGHT, 500, 28)
