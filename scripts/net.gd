@@ -6,7 +6,7 @@ const Sim := preload("res://scripts/sim.gd")
 const Match := preload("res://scripts/match.gd")
 const Gate := preload("res://scripts/auth/gate.gd")
 const DEFAULT_PORT := 7777
-const PROTOCOL := 4
+const PROTOCOL := 5
 const STAGES := 3
 const IDLE_TIMEOUT_MS := 10000  # 對戰中這麼久沒送輸入就判離線
 const PING_EVERY_MS := 500
@@ -19,8 +19,8 @@ signal match_ended(winner: int, reason: String, state: Dictionary)
 signal connection_lost(text: String)
 
 var waiting := 0          # 伺服器：等待配對的 peer id（0 = 沒有人）
-var waiting_char := "long"
-var character := "long"    # 手機端：選的角色
+var waiting_char := "xiao"
+var character := "xiao"    # 手機端：選的角色
 var _stage := 0
 var matches := {}         # 伺服器：peer id -> {match, peers, seen}
 var ping_ms := -1         # 手機端：到伺服器的來回時間

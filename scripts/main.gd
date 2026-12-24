@@ -50,7 +50,7 @@ func _ready() -> void:
 		net.identity.set_nickname(_arg(args, "--name", "測試員"))
 		net.gate.players_announced.connect(func(n): print("test: names=%s" % ",".join(PackedStringArray(n))))
 		address.text = _arg(args, "--test-client", "127.0.0.1")
-		menu.select(_arg(args, "--char", "long"))
+		menu.select(_arg(args, "--char", "xiao"))
 		_connect()
 
 func _arg(args: PackedStringArray, flag: String, fallback: String) -> String:
@@ -89,7 +89,7 @@ func _build_ui() -> void:
 	var cfg := ConfigFile.new()
 	if cfg.load(SETTINGS) == OK:
 		address.text = cfg.get_value("net", "address", "")
-		menu.select(cfg.get_value("net", "character", "long"))
+		menu.select(cfg.get_value("net", "character", "xiao"))
 	menu.side_box.add_child(address)
 	button = Button.new()
 	button.text = "線上對戰"
@@ -216,6 +216,8 @@ func _physics_process(_delta: float) -> void:
 	var shot: Dictionary = session.sim.snapshot()
 	arena.show_state(shot)
 	pad.stocks = Sim.stocks(shot.f[side].meter)
+	var cd: int = Sim.character(shot.chars[side]).moves.shot.cooldown
+	pad.cooldown = float(shot.f[side].cd) / cd
 
 # 自動化測試：0 號走近後連續出招（會用到大招），1 號站著偶爾防禦
 func _bot_input() -> int:
@@ -224,5 +226,5 @@ func _bot_input() -> int:
 	if absf(arena.snap.f[1].x - arena.snap.f[0].x) > 150.0:
 		return Sim.RIGHT
 	if arena.snap.f[0].meter >= Sim.METER_STOCK and session.frame % 20 < 3:
-		return Sim.HP | Sim.HK
-	return Sim.LK if session.frame % 40 < 6 else 0
+		return Sim.ULT
+	return Sim.KICK if session.frame % 40 < 6 else 0
