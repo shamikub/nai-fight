@@ -12,6 +12,8 @@ WORKDIR /game
 COPY project.godot main.tscn ./
 COPY scripts scripts
 COPY data data
+# 專案設定會載入啟動圖，缺了會印錯誤
+COPY assets/app/splash.png assets/app/
 RUN useradd -m game && mkdir /data && chown game /data
 USER game
 ENV NAIJIA_DATA=/data/players.json

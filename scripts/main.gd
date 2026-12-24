@@ -31,6 +31,7 @@ var session: RefCounted  # 對戰中的 Rollback；null 代表不在對戰
 var side := 0
 var character := "wa"
 var partner := "xiao"    # 雙人換角的第二隻，不會和 character 相同
+var _team_sent := []     # 上次補送給伺服器的 [連線, 先發, 接替]
 var avatar := "wa"
 var volume := 0.8
 var _round := 0           # 第幾場：結算畫面的計時器用來確認自己沒過期
@@ -82,6 +83,7 @@ func _ready() -> void:
 		net.gate.players_announced.connect(func(n): print("test: names=%s" % ",".join(PackedStringArray(n))))
 		_server = _arg(args, "--test-client", "127.0.0.1")
 		character = _arg(args, "--char", "xiao")
+		_keep_apart()
 		_bot_invite = _arg(args, "--invite", "")
 		_bot_accept = "--accept" in args
 		_bot_mode = _arg(args, "--mode", "solo")
@@ -333,7 +335,9 @@ func _on_lobby(players: Array, me: Dictionary) -> void:
 	pages.lobby.update(players, me)
 	pages.home.others = maxi(players.size() - 1, 0)
 	popup.show_invite(me.invite)
-	if me.char != character or me.partner != partner:  # 連線途中換過角色
+	var team := [me.id, character, partner]
+	if (me.char != character or me.partner != partner) and team != _team_sent:  # 連線途中換過角色；同一組只補送一次
+		_team_sent = team
 		net.set_character.rpc_id(1, character)
 		net.set_partner.rpc_id(1, partner)
 	if me.avatar != avatar:

@@ -13,6 +13,7 @@ const IDLE_TIMEOUT_MS := 10000  # 對戰中這麼久沒送輸入就判離線
 const PING_EVERY_MS := 500
 const INVITE_TIMEOUT_MS := 30000
 const REMATCH_TIMEOUT_MS := 20000  # 含結束後約 2 秒的 K.O. 演出
+const LOBBY_EVERY_MS := 50  # 大廳狀態最多多久廣播一次
 const MODES := ["solo", "duo"]   # 單挑、雙人換角
 const OPEN_MODES := ["solo", "duo"]
 
@@ -43,6 +44,8 @@ var invite_ms := INVITE_TIMEOUT_MS
 var rematches := {}       # 伺服器：剛打完、可以再戰的人，peer id -> {"serial", "peers", "mode", "yes", "until"}
 var rematch_ms := REMATCH_TIMEOUT_MS
 var records := Records.new()  # 伺服器：戰績
+var _lobby_dirty := false
+var _lobby_sent := 0
 var _serial := 0
 var character := "xiao"    # 手機端：選的角色
 var _stage := 0
@@ -152,7 +155,7 @@ func _idle_sender() -> int:
 @rpc("any_peer", "call_remote", "reliable")
 func set_character(choice: String) -> void:
 	var id := _idle_sender()
-	if id != 0 and choice in Sim.CHARS:
+	if id != 0 and choice in Sim.CHARS and choice != lobby[id].char:
 		if choice == lobby[id].partner:  # 兩隻不能重複：原本的先發改當接替
 			lobby[id].partner = lobby[id].char
 		lobby[id].char = choice
@@ -297,7 +300,13 @@ func _say(id: int, text: String) -> void:
 	if _reachable(id):
 		notify_text.rpc_id(id, text)
 
+# 只記下有變動，由 _process 合併送出：有人狂送指令時，也不會放大成對全大廳的廣播
 func _push_lobby() -> void:
+	_lobby_dirty = true
+
+func _send_lobby() -> void:
+	_lobby_dirty = false
+	_lobby_sent = Time.get_ticks_msec()
 	var list := []
 	for id in lobby:
 		if gate.players.has(id):
@@ -381,6 +390,8 @@ func _process(_delta: float) -> void:
 	if multiplayer.is_server():
 		_expire_invites()
 		_expire_rematches()
+		if _lobby_dirty and Time.get_ticks_msec() - _lobby_sent >= LOBBY_EVERY_MS:
+			_send_lobby()
 		return
 	var peer := multiplayer.multiplayer_peer
 	var now := Time.get_ticks_msec()
@@ -460,6 +471,8 @@ func rematch(serial: int, yes: bool) -> void:
 		_push_lobby()
 		return
 	var offer: Dictionary = rematches[id]
+	if offer.yes[offer.peers.find(id)]:
+		return  # 重複按不再回送
 	offer.yes[offer.peers.find(id)] = true
 	if offer.yes[0] and offer.yes[1]:
 		_start(offer.peers[0], offer.peers[1], offer.mode)
