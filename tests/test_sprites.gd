@@ -21,6 +21,10 @@ func _go() -> void:
 	for code in Sim.CHARS:
 		var began := Time.get_ticks_msec()
 		var atlas := SpriteAtlas.of(code)
+		if atlas.still:  # 逐動作圖還沒到位：只要求單張圖和每個動作都挑得到
+			check(FileAccess.file_exists("res://assets/chars/%s_front.png" % code), "%s 缺正面圖" % code)
+			print("%s 暫用單張圖" % code)
+			continue
 		var size: Vector2 = atlas.texture.get_size()
 		print("%s %d 格 %s 載入 %d ms，貼圖 %.1f MB" % [code, atlas.frames.size(), size, Time.get_ticks_msec() - began, atlas.texture.get_image().get_data_size() / 1048576.0])
 		check(size.x <= 2048 and size.y <= 4096, "%s 圖集太大" % code)
@@ -36,7 +40,7 @@ func _go() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 75
 	var seen := {}
-	for cast in [["xiao", "wa"], ["dan", "shu"], [["wa", "dan"], ["shu", "xiao"]]]:
+	for cast in [["xiao", "wa"], ["dan", "shu"], ["ba", "shi"], ["gema", "dou"], [["wa", "ba"], ["shi", "gema"]], [["dou", "dan"], ["shu", "xiao"]]]:
 		var arena := Arena.new()
 		root.add_child(arena)
 		var sim := Sim.new(cast)

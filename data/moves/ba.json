@@ -1,0 +1,15 @@
+{
+  "walk": 4,
+  "moves": [
+    {"id": "punch", "name": "霸王拳", "command": "P", "startup": 9, "active": 4, "recovery": 16, "damage": 9, "hitstun": 26, "blockstun": 15, "push": 110, "hitbox": [20, -170, 135, 70], "cancel_into": ["punch2"], "wall_bounce": true},
+    {"id": "punch2", "name": "反手霸拳", "command": "P", "startup": 8, "active": 4, "recovery": 17, "damage": 9, "hitstun": 26, "blockstun": 15, "push": 24, "hitbox": [20, -180, 150, 90], "cancel_into": ["kick2", "shot", "ult"], "chain": true, "dash": 16},
+    {"id": "kick", "name": "重踏", "command": "K", "startup": 12, "active": 5, "recovery": 18, "damage": 10, "hitstun": 26, "blockstun": 16, "push": 20, "hitbox": [10, -70, 150, 70], "cancel_into": ["kick2"], "low": true, "knockdown": true},
+    {"id": "kick2", "name": "回身踢", "command": "K", "startup": 9, "active": 5, "recovery": 20, "damage": 9, "hitstun": 22, "blockstun": 15, "push": 40, "hitbox": [0, -110, 180, 110], "cancel_into": [], "chain": true, "knockdown": true, "otg": true},
+    {"id": "j_punch", "name": "泰山壓頂拳", "command": "j.P", "startup": 7, "active": 14, "recovery": 6, "damage": 8, "hitstun": 24, "blockstun": 13, "push": 12, "hitbox": [0, -130, 130, 110], "cancel_into": []},
+    {"id": "j_kick", "name": "飛身重踏", "command": "j.K", "startup": 9, "active": 14, "recovery": 8, "damage": 11, "hitstun": 24, "blockstun": 15, "push": 16, "hitbox": [-10, -100, 145, 105], "cancel_into": []},
+    {"id": "shot", "name": "霸氣吼", "command": "S", "startup": 14, "active": 6, "recovery": 22, "damage": 8, "hitstun": 24, "blockstun": 16, "push": 50, "hitbox": [30, -210, 230, 160], "cancel_into": [], "cooldown": 100, "ranged": true, "erase": true},
+    {"id": "sk1", "name": "熊抱摔", "command": "SK1", "startup": 8, "active": 3, "recovery": 30, "damage": 18, "hitstun": 30, "blockstun": 18, "push": 30, "hitbox": [0, -160, 135, 110], "cancel_into": [], "grab": true, "knockdown": true},
+    {"id": "sk2", "name": "不動架式", "command": "SK2", "startup": 3, "active": 24, "recovery": 18, "damage": 18, "hitstun": 30, "blockstun": 18, "push": 70, "hitbox": [0, 0, 0, 0], "cancel_into": [], "counter": true},
+    {"id": "ult", "name": "霸王降臨", "command": "ULT", "startup": 16, "active": 10, "recovery": 40, "damage": 36, "hitstun": 30, "blockstun": 22, "push": 60, "hitbox": [-150, -200, 380, 200], "cancel_into": [], "cost": 100, "chip": 8, "guard": 500, "knockdown": true, "drop": true, "invuln": [1, 16]}
+  ]
+}

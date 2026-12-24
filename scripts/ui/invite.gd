@@ -35,8 +35,8 @@ func _ready() -> void:
 		b.focus_mode = FOCUS_NONE
 		for state in ["normal", "hover", "pressed", "hover_pressed"]:
 			b.add_theme_stylebox_override(state, StyleBoxEmpty.new())
-		b.position = Vector2(466 + k * 116 - 44, 502)
-		b.size = Vector2(88, 108)
+		b.position = Vector2(346 + k * 84 - 41, 502)
+		b.size = Vector2(82, 108)
 		b.pressed.connect(func(): team_picked.emit(code))
 		add_child(b)
 		_cells.append(b)
@@ -105,7 +105,7 @@ func _draw() -> void:
 	if _picking():
 		Kit.text(self, "你的出戰兩隻（點「接替」換成先發）", Vector2(290, 488), 18, Kit.DIM, 700, HORIZONTAL_ALIGNMENT_CENTER)
 		for k in Sim.CHARS.size():
-			Kit.team_cell(self, Sim.CHARS[k], Vector2(466 + k * 116, 542), my_lead, my_partner)
+			Kit.team_cell(self, Sim.CHARS[k], Vector2(346 + k * 84, 542), my_lead, my_partner)
 	var left := maxf(_deadline - Time.get_ticks_msec(), 0) / 1000.0
 	draw_arc(Vector2(640, 336), 52, 0, TAU, 64, Color(1, 1, 1, 0.12), 8, true)
 	draw_arc(Vector2(640, 336), 52, -PI / 2, -PI / 2 + TAU * clampf(left / _total, 0.0, 1.0), 64, col, 8, true)

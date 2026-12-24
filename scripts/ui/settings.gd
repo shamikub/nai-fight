@@ -41,7 +41,7 @@ func _ready() -> void:
 		for state in ["normal", "hover", "pressed", "hover_pressed"]:
 			b.add_theme_stylebox_override(state, StyleBoxEmpty.new())
 		b.pressed.connect(func(): avatar_code = code)
-		_place(b, Rect2(76 + k * 126, 396, 122, 140))
+		_place(b, Rect2(76 + (k % 4) * 126, 378 + (k / 4) * 96, 122, 94))
 	_save = button("儲存", "solid", Rect2(470, 604, 340, 80), Kit.CYAN, "", 32)
 	_save.pressed.connect(_submit)
 
@@ -88,8 +88,8 @@ func _draw_panel() -> void:
 		var code: String = Sim.CHARS[k]
 		var on := code == avatar_code
 		var col: Color = Kit.COLORS[code]
-		var at := Vector2(137 + k * 126, 452)
-		Kit.avatar(c, code, at, 50 if on else 44, col if on else Color(0.32, 0.42, 0.58))
-		Kit.text(c, Kit.NAMES[code], Vector2(at.x - 61, 534), 19, col if on else Kit.DIM, 122, HORIZONTAL_ALIGNMENT_CENTER, 700)
+		var at := Vector2(137 + (k % 4) * 126, 410 + (k / 4) * 96)
+		Kit.avatar(c, code, at, 31 if on else 27, col if on else Color(0.32, 0.42, 0.58))
+		Kit.text(c, Kit.NAMES[code], Vector2(at.x - 61, at.y + 55), 17, col if on else Kit.DIM, 122, HORIZONTAL_ALIGNMENT_CENTER, 700)
 	if _note != "":
 		Kit.text(c, _note, Vector2(830, 652), 21, Kit.GREEN if _good else Color(1.0, 0.62, 0.5), 410, HORIZONTAL_ALIGNMENT_LEFT, 700)

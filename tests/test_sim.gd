@@ -49,6 +49,9 @@ func _init() -> void:
 	_test_state()
 	_test_duo()
 	_test_pad()
+	_test_effects()
+	_test_distinct()
+	_test_roster_state()
 	print("failures=%d" % failures)
 	quit(1 if failures else 0)
 
@@ -62,7 +65,7 @@ func _test_data() -> void:
 		for id in ["punch", "kick", "shot", "sk1", "sk2", "ult", "j_punch", "j_kick"]:
 			if not moves.has(id):
 				check(false, "%s 缺少 %s" % [c, id])
-		check(moves.shot.speed > 0 and moves.shot.cooldown > 0, "%s 遠程是有冷卻的飛行道具" % c)
+		check((moves.shot.speed > 0 or moves.shot.ranged) and moves.shot.cooldown > 0, "%s 遠程是有冷卻的遠距招" % c)
 
 func _test_hits() -> void:
 	var s := close()
@@ -109,10 +112,15 @@ func _test_guard() -> void:
 			var s := close(130, [c, "xiao"])
 			s.fighters[0].meter = Sim.METER_STOCK
 			var mv := s.move(0, id)
+			if mv.grab or mv.counter or mv.damage == 0:
+				continue  # 投技、架式、位移和蓄氣招另外測
 			run(s, 0, Sim.DOWN, 1)
-			run(s, mv.button, Sim.DOWN, 1)
-			run(s, 0, Sim.DOWN, 60)
-			check(lost(s, 1) == mv.chip and s.fighters[1].act == "guard", "%s 的 %s 擋得住，只削血" % [c, id])
+			var blocks := 0
+			for t in 240:
+				s.step([mv.button if t == 0 else 0, Sim.DOWN])
+				blocks += int(s.fighters[1].act == "block" and s.fighters[1].t == 0)
+			check(blocks >= 1 and lost(s, 1) == mv.chip * blocks and s.fighters[1].act == "guard",
+				"%s 的 %s 擋得住，只削血（擋 %d 下）" % [c, id, blocks])
 	for dir in [Sim.RIGHT, Sim.LEFT]:
 		var s := close()
 		run(s, Sim.PUNCH, dir, 12)
@@ -157,15 +165,18 @@ func _test_guard() -> void:
 		check(broke, "%s 連打能把龜著的人打到破防" % c)
 
 func _test_shot() -> void:
+	# 每隻的射程不同：拋物線和聲波比較近
+	var reach := {"dan": 300, "shi": 260, "ba": 220, "dou": 300}
 	for c in Sim.CHARS:
-		var s := close(600, [c, "xiao"])
+		var s := close(reach.get(c, 400), [c, "xiao"])
 		var mv := s.move(0, "shot")
 		run(s, Sim.SHOT, 0, mv.startup)
-		check(s.fighters[0].shot_t == 0, "%s 出手前還沒有飛行道具" % c)
+		check(not s.shotbox(0).has_area() and lost(s, 1) == 0, "%s 出手前還沒打到" % c)
 		s.step([0, 0])
-		check(s.shotbox(0).has_area() and lost(s, 1) == 0, "%s 飛行道具出現" % c)
-		run(s, 0, 0, 80)
-		check(lost(s, 1) == mv.damage and not s.shotbox(0).has_area(), "%s 飛行道具打中後消失" % c)
+		if mv.speed > 0:
+			check(s.shotbox(0).has_area() and lost(s, 1) == 0, "%s 飛行道具出現" % c)
+		run(s, 0, 0, 200)
+		check(lost(s, 1) >= mv.damage and not s.shotbox(0).has_area(), "%s 遠程打得中，之後消失" % c)
 	var s := close(600)
 	var mv := s.move(0, "shot")
 	run(s, Sim.SHOT, 0, 1)
@@ -513,10 +524,10 @@ func _test_state() -> void:
 	check(b.checksum() != sum, "狀態不同 checksum 不同")
 
 	var s := close()
-	run(s, Sim.KICK, 0, 3)
+	run(s, Sim.PUNCH, 0, 3)
 	var snap := s.snapshot()
-	check(snap.f[0].move == "kick" and snap.f[0].move_t == 2 and snap.f[0].x == 500, "snapshot 提供像素座標與招式 id")
-	check(s.fighters[0].act == "kick", "snapshot 不改動狀態")
+	check(snap.f[0].move == "punch" and snap.f[0].move_t == 2 and snap.f[0].x == 500, "snapshot 提供像素座標與招式 id")
+	check(s.fighters[0].act == "punch", "snapshot 不改動狀態")
 
 func duo(dist := 130, a := ["xiao", "wa"], b := ["dan", "shu"]) -> Sim:
 	var s := Sim.new([a, b])
@@ -677,3 +688,308 @@ func _test_pad() -> void:
 			apart = apart and (a == b or a[2].distance_to(b[2]) >= a[3] + b[3])
 	check(apart, "按鍵不重疊、不超出畫面")
 	check(Pad.combine([Sim.SHOT, Sim.DOWN, Sim.SK1]) == Sim.SK1 | Sim.DOWN, "按著遠程再按技1不會變成必殺")
+
+# 按一次鍵（i 位角色），之後放開跑 ticks
+func tap(s: Sim, button: int, ticks: int, other := 0) -> void:
+	s.step([button, other])
+	run(s, 0, other, ticks)
+
+func full(dist: int, chars: Array) -> Sim:
+	var s := close(dist, chars)
+	s.fighters[0].meter = Sim.METER_STOCK
+	return s
+
+func px(s: Sim, i: int) -> int:
+	return s.fighters[i].x / Sim.SUB
+
+# 招式表上的效果，一項一項測
+func _test_effects() -> void:
+	# 小奶蛙
+	var s := close(130, ["xiao", "wa"])
+	tap(s, Sim.KICK, 30)
+	check(px(s, 0) > 500, "小奶蛙 腳：踢的同時往前挪")
+	s = close(300, ["xiao", "wa"])
+	tap(s, Sim.SHOT, 40)
+	check(s.fighters[1].slow > 0, "小奶蛙 遠程：命中減速")
+	var x := px(s, 1)
+	run(s, 0, 0, 30)
+	var from := px(s, 1)
+	run(s, 0, Sim.RIGHT, 10)
+	check(px(s, 1) - from == 10 * Sim.character("wa").walk / 2, "減速中走路只有一半")
+	s = close(130, ["xiao", "wa"])
+	s.step([Sim.SK2, 0])
+	run(s, 0, 0, 2)
+	check(not s.hurtbox(0).has_area(), "小奶蛙 技2：上升中無敵")
+	s = full(200, ["xiao", "wa"])
+	s.fighters[1].x = 300 * Sim.SUB
+	tap(s, Sim.ULT, 20)
+	check(lost(s, 1) > 0, "小奶蛙 必殺：背後的人也震得到")
+	s = full(200, ["xiao", "wa"])
+	s.step([Sim.ULT, Sim.UP])
+	run(s, 0, 0, 30)
+	check(lost(s, 1) == 0, "小奶蛙 必殺：跳起來躲得掉地面震波")
+	# 奶蛙
+	s = close(130, ["wa", "xiao"])
+	tap(s, Sim.PUNCH, 40)
+	check(px(s, 1) - 630 >= 60, "奶蛙 拳：打中推很遠")
+	s = close(130, ["wa", "xiao"])
+	tap(s, Sim.SK2, 70)
+	check(px(s, 0) > px(s, 1) and s.fighters[0].face == -1, "奶蛙 技2：跳過對手頭頂換邊")
+	# 奶蛋
+	s = close(130, ["dan", "xiao"])
+	s.step([Sim.PUNCH, 0])
+	var floated := false
+	for t in 40:
+		s.step([0, 0])
+		floated = floated or s.fighters[1].y < 0
+	check(floated and s.fighters[1].y == 0, "奶蛋 拳：打中輕微浮空")
+	s = close(130, ["dan", "xiao"])
+	s.step([Sim.KICK, 0])
+	s.step([0, Sim.PUNCH])
+	run(s, 0, 0, 12)
+	check(lost(s, 0) > 0 and lost(s, 1) == s.move(0, "kick").damage, "奶蛋 腳：霸體，挨一下還是踢得出去")
+	s = close(600, ["dan", "xiao"])
+	tap(s, Sim.SHOT, 30)
+	var peak: int = s.fighters[0].shot_y
+	run(s, 0, 0, 25)
+	check(peak < 0 and s.fighters[0].shot_phase == 1 and s.fighters[0].shot_t > 0, "奶蛋 遠程：拋物線，落地爆開")
+	s = full(130, ["dan", "xiao"])
+	tap(s, Sim.ULT, 70)
+	check(s.fighters[0].shield > 0, "奶蛋 必殺：之後短暫護盾")
+	var hp: int = s.fighters[0].hp
+	s.fighters[1].x = s.fighters[0].x + 130 * Sim.SUB
+	s.fighters[1].hp = Sim.MAX_HP
+	run(s, 0, 0, 30)
+	s.fighters[1].act = "idle"
+	tap(s, 0, 20, Sim.PUNCH)
+	check(s.fighters[0].hp == hp, "護盾中打不痛")
+	# 奶鼠
+	s = close(130, ["shu", "xiao"])
+	s.fighters[1].meter = 50
+	tap(s, Sim.PUNCH, 8)
+	check(s.fighters[1].meter < 50 and s.fighters[0].meter > s.move(0, "punch").damage, "奶鼠 拳：偷怒氣")
+	s = close(130, ["shu", "xiao"])
+	tap(s, Sim.KICK, 30)
+	check(px(s, 0) < 480, "奶鼠 腳：踢完後撤")
+	s = close(150, ["shu", "xiao"])
+	run(s, 0, Sim.DOWN, 1)
+	s.fighters[1].guard = Sim.GUARD_MAX
+	var blocks := 0
+	for t in 90:
+		s.step([Sim.SHOT if t == 0 else 0, Sim.DOWN])
+		blocks += int(s.fighters[1].act == "block" and s.fighters[1].t == 0)
+	check(blocks == 2 and s.fighters[0].shot_t == 0, "奶鼠 遠程：回力鏢去回各打一次")
+	s = close(150, ["shu", "xiao"])
+	tap(s, Sim.SK1, 50)
+	check(px(s, 0) > px(s, 1), "奶鼠 技1：穿到對手背後")
+	s = close(600, ["shu", "xiao"])
+	tap(s, Sim.SK2, 30)
+	var height: int = s.fighters[0].y
+	s.step([Sim.UP, 0])
+	check(height < 0 and s.fighters[0].act == "jump" and s.fighters[0].vy < -1000, "奶鼠 技2：升空後可再跳一次")
+	run(s, 0, 0, 3)
+	s.step([Sim.PUNCH, 0])
+	check(s.fighters[0].act == "j_punch", "再跳之後還能出空中招")
+	run(s, 0, 0, 80)
+	s.step([Sim.UP, 0])
+	check(s.fighters[0].airjump == 0, "落地後不能憑空再跳")
+	s = full(130, ["shu", "xiao"])
+	s.step([Sim.ULT, 0])
+	var count := 0
+	for t in 60:
+		var before: int = s.fighters[1].hp
+		s.step([0, 0])
+		count += int(s.fighters[1].hp < before)
+	check(count >= 4, "奶鼠 必殺：多段連打（%d 下）" % count)
+	# 奶霸
+	s = close(130, ["ba", "xiao"])
+	s.fighters[0].x = (Sim.MAX_X / Sim.SUB - 160) * Sim.SUB
+	s.fighters[1].x = (Sim.MAX_X / Sim.SUB - 30) * Sim.SUB
+	s.step([Sim.PUNCH, 0])
+	var far := 0
+	var back := false
+	for t in 60:
+		s.step([0, 0])
+		far = maxi(far, s.fighters[1].x)
+		back = back or s.fighters[1].x < far - 40 * Sim.SUB
+	check(far == Sim.MAX_X and back, "奶霸 拳：打飛撞牆反彈")
+	s = close(130, ["ba", "xiao"])
+	s.step([Sim.KICK, Sim.UP])
+	run(s, 0, 0, 25)
+	check(lost(s, 1) == 0, "奶霸 腳：下段，跳起可躲")
+	s = close(300, ["ba", "xiao"])
+	s.step([0, Sim.SHOT])
+	run(s, 0, 0, 2)
+	tap(s, Sim.SHOT, 40)
+	check(lost(s, 0) == 0 and s.fighters[1].shot_t == 0, "奶霸 遠程：吼聲消掉飛行道具")
+	s = close(130, ["ba", "xiao"])
+	run(s, 0, Sim.DOWN, 1)
+	tap(s, Sim.SK1, 12, Sim.DOWN)
+	check(lost(s, 1) == s.move(0, "sk1").damage and px(s, 1) < px(s, 0), "奶霸 技1：投技擋不住，往身後摔")
+	s = close(130, ["ba", "xiao"])
+	s.step([Sim.SK2, 0])
+	run(s, 0, 0, 3)
+	tap(s, 0, 12, Sim.PUNCH)
+	check(lost(s, 0) == 0 and lost(s, 1) == s.move(0, "sk2").damage and s.fighters[1].act == "knockdown", "奶霸 技2：架式中被打就反擊")
+	s = close(600, ["ba", "xiao"])
+	s.step([Sim.SK2, Sim.SHOT])
+	run(s, 0, 0, 25)
+	check(lost(s, 0) == s.move(1, "shot").damage or lost(s, 0) == 0, "架式不會反擊遠處的飛行道具")
+	check(lost(s, 1) == 0, "飛行道具不會觸發反擊傷害")
+	s = full(600, ["ba", "xiao"])
+	tap(s, Sim.ULT, 40)
+	check(lost(s, 1) > 0 and px(s, 0) > 900, "奶霸 必殺：跳到對手位置砸下")
+	# 奶屎
+	s = close(130, ["shi", "xiao"])
+	tap(s, Sim.PUNCH, 8)
+	check(s.fighters[1].slow > 0, "奶屎 拳：打中讓對手變慢")
+	s = close(260, ["shi", "xiao"])
+	s.step([0, Sim.SHOT])
+	run(s, 0, 0, 13)
+	tap(s, Sim.KICK, 30)
+	check(lost(s, 0) == 0 and px(s, 0) > 560, "奶屎 腳：壓低身體鑽過飛行道具")
+	s = close(600, ["shi", "xiao"])
+	tap(s, Sim.SHOT, 70)
+	check(s.fighters[0].shot_t > 120 and s.fighters[0].shot_phase == 1, "奶屎 遠程：落地留陷阱")
+	var trap: int = s.fighters[0].shot_x
+	s.fighters[1].x = trap
+	s.step([0, 0])
+	check(lost(s, 1) == s.move(0, "shot").damage and s.fighters[0].shot_t == 0, "踩到陷阱受傷")
+	s = close(100, ["shi", "xiao"])
+	tap(s, Sim.SK1, 60)
+	check(lost(s, 1) > s.move(0, "sk1").damage, "奶屎 技1：身邊持續傷害")
+	s = close(300, ["shi", "xiao"])
+	s.step([Sim.SK2, 0])
+	run(s, 0, 0, 12)
+	check(not s.hurtbox(0).has_area(), "奶屎 技2：潛行中無敵")
+	run(s, 0, 0, 40)
+	check(px(s, 0) > px(s, 1) and s.fighters[0].face == -1, "奶屎 技2：冒出在對手背後")
+	s = full(600, ["shi", "xiao"])
+	s.step([Sim.ULT, Sim.UP])
+	run(s, 0, 0, 50)
+	check(lost(s, 1) > 0, "奶屎 必殺：高浪掃全場，跳不過")
+	# 奶格瑪
+	s = close(130, ["gema", "xiao"])
+	run(s, 0, Sim.DOWN, 1)
+	tap(s, Sim.PUNCH, 8, Sim.DOWN)
+	check(Sim.GUARD_MAX - s.fighters[1].guard >= s.move(0, "punch").damage * 40, "奶格瑪 拳：削耐久加倍")
+	s = close(130, ["gema", "xiao"])
+	tap(s, Sim.KICK, 20)
+	check(s.fighters[1].combo == 2, "奶格瑪 腳：一招打兩下")
+	s = close(600, ["gema", "xiao"])
+	tap(s, Sim.SHOT, s.move(0, "shot").startup)
+	check(lost(s, 1) == s.move(0, "shot").damage, "奶格瑪 遠程：光束瞬間到")
+	s = close(300, ["gema", "xiao"])
+	tap(s, Sim.SK1, 35)
+	check(px(s, 0) > px(s, 1) and s.fighters[0].face == -1, "奶格瑪 技1：瞬移到背後")
+	s = close(600, ["gema", "xiao"])
+	tap(s, Sim.SK2, 75)
+	check(s.fighters[0].meter == 90, "奶格瑪 技2：蓄氣")
+	s = close(130, ["gema", "xiao"])
+	s.step([Sim.SK2, 0])
+	run(s, 0, 0, 20)
+	tap(s, 0, 40, Sim.PUNCH)
+	check(s.fighters[0].meter < 60 and s.fighters[0].act != "sk2", "蓄氣被打會中斷")
+	s = full(200, ["gema", "xiao"])
+	s.step([Sim.ULT, 0])
+	var stopped := false
+	for t in 36:
+		s.step([0, Sim.RIGHT])
+		stopped = stopped or s.fighters[1].frozen > 0
+	check(stopped and s.fighters[1].act == "knockdown" and s.fighters[1].frozen == 0 and s.fighters[1].combo == 5,
+		"奶格瑪 必殺：定住再追打")
+	# 奶豆
+	for held in [false, true]:
+		s = close(130, ["dou", "xiao"])
+		for t in 60:
+			s.step([Sim.PUNCH if held or t == 0 else 0, 0])
+		check(lost(s, 1) > (6 if held else 0) and (held or lost(s, 1) == 3), "奶豆 拳：%s" % ("按住連發三下" if held else "點一下只打一下"))
+	s = close(130, ["dou", "xiao"])
+	tap(s, Sim.KICK, 30)
+	check(px(s, 0) < 500 and lost(s, 1) > 0, "奶豆 腳：邊打邊往後退")
+	s = close(300, ["dou", "xiao"])
+	s.step([Sim.SHOT, 0])
+	run(s, 0, 0, 24)
+	var ys := {}
+	for box: Rect2i in s.shot_boxes(0):
+		if box.has_area():
+			ys[box.position.y] = true
+	check(s.shot_boxes(0).size() == 3 and ys.size() >= 2, "奶豆 遠程：扇形三發")
+	s = close(600, ["dou", "xiao"])
+	s.fighters[0].x = (Sim.MAX_X / Sim.SUB - 60) * Sim.SUB
+	s.fighters[1].x = Sim.MIN_X
+	s.step([Sim.SK1, 0])
+	var hopped := false
+	var turned := false
+	for t in 32:
+		s.step([0, 0])
+		hopped = hopped or s.fighters[0].y < 0
+		turned = turned or s.fighters[0].face == -1
+	check(hopped and turned, "奶豆 技1：彈跳前進，碰牆反彈")
+	s = close(500, ["dou", "xiao"])
+	s.step([Sim.SK2, 0])
+	var up := 0
+	for t in 60:
+		s.step([0, 0])
+		up = mini(up, s.fighters[1].y)
+	check(lost(s, 1) == s.move(0, "sk2").damage and up < -50 * Sim.SUB, "奶豆 技2：藤蔓從對手腳下挑空")
+	s = full(350, ["dou", "xiao"])
+	s.step([Sim.ULT, 0])
+	count = 0
+	for t in 90:
+		var before: int = s.fighters[1].hp
+		s.step([0, 0])
+		count += int(s.fighters[1].hp < before)
+	check(count >= 3, "奶豆 必殺：天降多發（%d 下）" % count)
+
+# 同一個按鍵，八隻的效果不能只差數值
+func _test_distinct() -> void:
+	var flags := ["slow", "steal", "launch", "shield", "charge", "back", "sweep", "hold", "freeze", "fan", "hits",
+		"low", "grab", "counter", "armor", "duck", "ranged", "erase", "wall_bounce", "vine", "behind", "drop", "at_foe", "pass",
+		"boomerang", "airjump", "invuln", "hop", "hopping", "arc", "dash", "knockdown"]
+	for id in ["punch", "kick", "shot", "sk1", "sk2", "ult"]:
+		var seen := {}
+		for c in Sim.CHARS:
+			var mv: Dictionary = Sim.character(c).moves[id]
+			var sig := []
+			for key in flags:
+				if mv[key]:
+					sig.append(key)
+			if mv.push >= 50 or mv.push < 0:
+				sig.append("push%d" % signi(mv.push))
+			if mv.guard >= mv.damage * 35 and mv.damage > 0:
+				sig.append("guardbreak")
+			if mv.back_from > 0:
+				sig.append("後撤在收招")
+			if mv.trap > 30:
+				sig.append("長陷阱")
+			if mv.speed > 0:
+				sig.append("shot%s" % ("fast" if mv.speed >= 16 else ""))
+			var key := ",".join(PackedStringArray(sig))
+			check(not seen.has(key), "%s：%s 和 %s 效果不同 [%s]" % [id, c, seen.get(key, "其他"), key])
+			seen[key] = c
+
+# 每一對角色亂打：讀檔重跑、回滾重算結果一致，狀態裡沒有浮點數
+func _test_roster_state() -> void:
+	for k in Sim.CHARS.size():
+		for shift in [1, 3]:
+			var chars := [Sim.CHARS[k], Sim.CHARS[(k + shift) % Sim.CHARS.size()]]
+			var a := close(200, chars)
+			a.rounds_to_win = 9
+			for i in 2:
+				a.fighters[i].meter = Sim.MAX_METER
+			var saves := []
+			var sums := []
+			for t in 1500:
+				if t % 50 == 0:
+					saves.append(bytes_to_var(var_to_bytes(a.save_state())))
+				a.step([noise(t + k * 7000, 0), noise(t + k * 7000, 1)])
+				sums.append(a.checksum())
+			var ok := not has_float(a.save_state())
+			var b := Sim.new(chars)
+			for n in saves.size():
+				b.load_state(saves[n])
+				for t in range(n * 50, mini(n * 50 + 60, 1500)):
+					b.step([noise(t + k * 7000, 0), noise(t + k * 7000, 1)])
+					ok = ok and b.checksum() == sums[t]
+			check(ok, "%s vs %s 從任一存檔重算結果一致" % chars)

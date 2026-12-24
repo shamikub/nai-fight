@@ -44,8 +44,8 @@ func _ready() -> void:
 		tab.focus_mode = FOCUS_NONE
 		for state in ["normal", "hover", "pressed", "hover_pressed"]:
 			tab.add_theme_stylebox_override(state, StyleBoxEmpty.new())
-		tab.position = Vector2(930 + k * 78, 98)
-		tab.size = Vector2(76, 84)
+		tab.position = Vector2(930 + (k % 4) * 78, 92 + (k / 4) * 68)
+		tab.size = Vector2(76, 66)
 		tab.pressed.connect(func(): picked.emit(code))
 		add_child(tab)
 		_tabs[code] = tab
@@ -102,8 +102,8 @@ func _draw_stage(c: Control) -> void:
 	# 其他角色站在後面
 	var rest := Sim.CHARS.filter(func(x): return x != chosen)
 	for k in rest.size():
-		var x: float = [384.0, 836.0, 0.0][k]
-		if x > 0.0:
+		if k < 2:  # 只放兩隻當背景，其餘不擠進來
+			var x: float = [384.0, 836.0][k]
 			_figure(c, rest[k], Vector2(x, 520), 400, Color(0.32, 0.38, 0.6, 0.92), k)
 	# 投影台
 	c.draw_set_transform(foot, 0, Vector2(1, 0.2))
@@ -145,34 +145,32 @@ func _draw_side(c: Control) -> void:
 	for k in Sim.CHARS.size():
 		var code: String = Sim.CHARS[k]
 		var on := code == chosen
-		var at := Vector2(968 + k * 78, 140)
-		Kit.avatar(c, code, at, 34 if on else 29, Kit.COLORS[code] if on else Color(0.35, 0.45, 0.6))
-		if on:
-			c.draw_colored_polygon(PackedVector2Array([at + Vector2(-9, 48), at + Vector2(9, 48), at + Vector2(0, 58)]), col)
-	c.draw_line(Vector2(934, 204), Vector2(1220, 204), Color(col, 0.4), 1.5)
-	Kit.text(c, Kit.NAMES[chosen], Vector2(934, 252), 38, col.lerp(Color.WHITE, 0.25), -1, HORIZONTAL_ALIGNMENT_LEFT, 900, true, 6)
+		var at := Vector2(968 + (k % 4) * 78, 124 + (k / 4) * 68)
+		Kit.avatar(c, code, at, 29 if on else 23, Kit.COLORS[code] if on else Color(0.35, 0.45, 0.6))
+	c.draw_line(Vector2(934, 228), Vector2(1220, 228), Color(col, 0.4), 1.5)
+	Kit.text(c, Kit.NAMES[chosen], Vector2(934, 270), 36, col.lerp(Color.WHITE, 0.25), -1, HORIZONTAL_ALIGNMENT_LEFT, 900, true, 6)
 	var tag := Kit.text_width(Kit.TYPES[chosen], 17, 700) + 24
-	Kit.chip(c, Kit.TYPES[chosen], Vector2(1220 - tag, 224), col)
+	Kit.chip(c, Kit.TYPES[chosen], Vector2(1220 - tag, 244), col)
 	var lines: PackedStringArray = Kit.INTRO[chosen].split("\n")
 	for k in lines.size():
-		Kit.text(c, lines[k], Vector2(934, 292 + k * 29), 18, Kit.TEXT, 290)
+		Kit.text(c, lines[k], Vector2(934, 304 + k * 27), 18, Kit.TEXT, 290)
 	var rows := stats(chosen)
 	for k in rows.size():
-		var y := 362.0 + k * 36
+		var y := 372.0 + k * 32
 		Kit.text(c, rows[k][0], Vector2(934, y + 14), 18, Kit.DIM, -1, HORIZONTAL_ALIGNMENT_LEFT, 700)
 		var r := Rect2(984, y, 236, 16)
 		c.draw_colored_polygon(Kit.slant(r.grow(2), 8), Color(0.0, 0.02, 0.05, 0.9))
 		Kit.bar(c, r, rows[k][1] * (1.0 - pow(1.0 - _swap, 3.0)), col, false, 7)
 		for j in range(1, 10):
 			c.draw_line(Vector2(r.position.x + j * 23.6 + 5, y), Vector2(r.position.x + j * 23.6 - 2, y + 16), Color(0, 0.02, 0.05, 0.75), 2)
-	c.draw_line(Vector2(934, 482), Vector2(1220, 482), Color(col, 0.4), 1.5)
+	c.draw_line(Vector2(934, 472), Vector2(1220, 472), Color(col, 0.4), 1.5)
 	var moves: Dictionary = Sim.character(chosen).moves
 	var ids := ["shot", "sk1", "sk2", "ult"]
 	var keys := ["S", "SK1", "SK2", "ULT"]
 	var glyphs := ["shot", "sk1", "sk2", "ult"]
 	for k in 4:
 		var key: Array = Kit.KEY_INFO[keys[k]]
-		var y := 512.0 + k * 45
+		var y := 502.0 + k * 47
 		c.draw_circle(Vector2(954, y), 18, Color(key[1], 0.2))
 		c.draw_arc(Vector2(954, y), 18, 0, TAU, 32, key[1], 2.0, true)
 		Kit.icon(c, glyphs[k], Vector2(954, y), 10, Color.WHITE)
