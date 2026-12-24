@@ -34,23 +34,23 @@ for f in sorted(glob.glob(os.path.join(a.frames, "*.png"))):
     same[name] = seen.setdefault(im.tobytes(), name)  # 一樣的圖只放一次
 
 
-def pack(width):
-    """由高到低一排一排放。"""
-    x = y = row = 0
+def pack(width, key):
+    """一張一張放在目前最低的空位。回傳 (位置, 總高)。"""
+    tops = [0] * (width // 4)
     at = {}
-    for name in sorted(set(same.values()), key=lambda n: (-crops[n][0].height, n)):
+    for name in sorted(set(same.values()), key=lambda n: (*key(*crops[n][0].size), n)):
         w, h = crops[name][0].size
-        if x + w > width:
-            x, y, row = 0, y + row + GAP, 0
-        at[name] = (x, y)
-        x += w + GAP
-        row = max(row, h)
-    return at, y + row
+        n = -(-(w + GAP) // 4)
+        y, x = min((max(tops[i:i + n]), i) for i in range(len(tops) - n + 1))
+        at[name] = (x * 4, y)
+        tops[x:x + n] = [y + -(-(h + GAP) // 4) * 4] * n
+    return at, max(tops)
 
 
-# 面積最小、寬不超過 2048、高不超過 4096
-width = min((w for w in range(1024, 2049, 64) if pack(w)[1] <= 4096), key=lambda w: w * pack(w)[1])
-at, height = pack(width)
+# 面積最小、寬不超過 3072、高不超過 4096
+tries = [(w, *pack(w, key)) for w in range(1024, 3073, 128)
+         for key in (lambda w, h: (-h, -w), lambda w, h: (-w * h,), lambda w, h: (-max(w, h), -min(w, h)))]
+width, at, height = min((t for t in tries if t[2] <= 4096), key=lambda t: t[0] * t[2])
 atlas = Image.new("RGBA", (width, (height + 3) // 4 * 4))
 table = {}
 for name, (im, box) in crops.items():
@@ -64,7 +64,7 @@ with open(os.path.join(a.out, a.code + ".json"), "w") as f:
 print(a.code, len(table), "格", atlas.size, "圖集", os.path.getsize(os.path.join(a.out, a.code + ".webp")) // 1024, "KB")
 
 if a.sheet:
-    LABELS = {"idle": "站立", "walk": "走路", "jump": "跳躍", "fall": "落下", "flip": "空翻", "turn": "轉身", "crouch": "蹲下",
+    LABELS = {"idle": "站立", "walk": "走路", "jump": "跳躍", "fall": "落下", "flip": "空翻", "turn": "轉身", "crouch": "蹲下", "land": "落地",
               "guard": "格擋", "block": "擋下", "broken": "破防", "hurt": "受擊", "knockdown": "倒地", "lie": "躺平", "rise": "起身", "win": "勝利"}
     MOVES = {"punch": "拳", "punch2": "拳2", "punch3": "拳3", "kick": "腳", "kick2": "腳2", "j_punch": "空中拳", "j_kick": "空中腳",
              "shot": "遠程", "sk1": "技1", "sk2": "技2", "ult": "必殺"}
@@ -83,6 +83,7 @@ if a.sheet:
         im, box = crops[n]
         k = 0.68
         im = im.resize((round(im.width * k), round(im.height * k)), Image.LANCZOS)
-        page.paste(im, (x + cell // 2 + round((box[0] - FOOT[0]) * k), y + max(0, cell - 34 + round((box[1] - FOOT[1]) * k))), im)  # 跳太高的往下移，不蓋到上一列
+        left = min(cell // 2 + round((box[0] - FOOT[0]) * k), cell - im.width - 2)  # 往前衝太遠的往左移，不超出格子
+        page.paste(im, (x + left, y + max(0, cell - 34 + round((box[1] - FOOT[1]) * k))), im)  # 跳太高的往下移，不蓋到上一列
         draw.text((x + 8, y + cell - 31), f"{LABELS.get(act(n), act(n))} {n.rsplit('_', 1)[1]}", fill="white", font=font)
     page.save(a.sheet, quality=90)

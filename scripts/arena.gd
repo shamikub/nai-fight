@@ -14,8 +14,11 @@ const STAGE_FILES := ["bg_hangar", "bg_reactor", "bg_rooftop"]
 const CYAN := Color(0.25, 0.9, 1.0)
 const LAND_TIME := 0.1
 const TURN_TIME := 0.12
+# 走一圈前進多少像素，腳才不會滑（tools/sprites/poses_wa.py 的 stride()）。沒寫的角色照時間播
+const STRIDE := {"wa": 145.0}
+const IDLE_TIME := {"wa": 0.72}  # 站立循環一次幾秒
 # 揮拳那格拳頭前緣的位置（相對腳底，面向右）；沒寫的角色用判定框前端
-const FIST := {"wa": Vector2(118, -153), "xiao": Vector2(106, -68), "shu": Vector2(106, -76), "dan": Vector2(116, -96)}
+const FIST := {"wa": Vector2(150, -131), "xiao": Vector2(106, -68), "shu": Vector2(106, -76), "dan": Vector2(116, -96)}
 
 var snap: Dictionary = {}
 var side := 0
@@ -36,6 +39,8 @@ var _clock := 0.0
 var _hurt_flash := [0.0, 0.0]
 var _land := [0.0, 0.0]   # 剛落地：蹲一下
 var _turn := [0.0, 0.0]   # 剛轉向：播轉身
+var _walked := [0.0, 0.0] # 這次走了多遠
+var _rest := [0.0, 0.0]   # 站著多久：每次都從第一格開始，接得上前一個動作
 var _zoom := 1.0      # 鏡頭：兩人靠近時拉近
 var _cam_x := 640.0
 var _end_t := 0.0     # 整場結束後經過的時間（此時對戰狀態已停格）
@@ -84,6 +89,8 @@ func reset() -> void:
 	_cam_x = 640.0
 	_land = [0.0, 0.0]
 	_turn = [0.0, 0.0]
+	_walked = [0.0, 0.0]
+	_rest = [0.0, 0.0]
 	_fx.clear()
 	for n in _fighters + [_tongue]:  # 丟掉舊的繪圖指令，裡面的角色貼圖可能已經釋放
 		n.queue_redraw()
@@ -116,6 +123,7 @@ func show_state(new_snap: Dictionary) -> void:
 			continue
 		if f.face != p.face:
 			_turn[i] = TURN_TIME
+		_walked[i] = _walked[i] + (f.x - p.x) * f.face if f.act == "walk" and p.act == "walk" else 0.0
 		if f.hp < p.hp:
 			var lost: int = p.hp - f.hp
 			if f.act == "block":
@@ -150,7 +158,7 @@ func show_state(new_snap: Dictionary) -> void:
 			_dust(f.x)
 		elif p.y < 0 and f.y == 0:
 			_dust(f.x)
-			_land[i] = LAND_TIME
+			_land[i] = LAND_TIME * (2.0 if SpriteAtlas.of(snap.chars[i]).has("land") else 1.0)
 		if Sim.stocks(f.meter) > Sim.stocks(p.meter):  # 又集滿一格
 			_fx.add("ring", at, CYAN, 200.0, 0.5)
 			sfx.play("go")
@@ -172,6 +180,7 @@ func _process(delta: float) -> void:
 	for i in 2:
 		_hurt_flash[i] = maxf(_hurt_flash[i] - delta, 0.0)
 		_land[i] = maxf(_land[i] - delta, 0.0)
+		_rest[i] = _rest[i] + delta if not snap.is_empty() and snap.f[i].act == "idle" and _land[i] <= 0.0 else 0.0
 		_turn[i] = maxf(_turn[i] - delta, 0.0)
 	_shake = maxf(_shake - delta * 60.0, 0.0)
 	if not snap.is_empty():
@@ -260,37 +269,46 @@ func _frame(i: int, atlas: RefCounted) -> String:
 		return "jump_2" if mv.stance == "air" else "idle_0"
 	match f.act:
 		"walk":
+			var stride: float = STRIDE.get(snap.chars[i], 0.0)
+			if stride > 0.0:
+				return atlas.loop("walk", _walked[i] / stride * atlas.counts.walk)
 			return atlas.loop("walk", _clock * 13.0 * signf(f.vx * f.face if f.vx != 0 else 1.0))
 		"jump":
 			if f.vx != 0 and absf(f.vy) < 1100:  # 往前後跳：在最高點附近空翻
 				var u: float = (f.vy + 1100.0) / 2200.0
 				return atlas.at("flip", u if f.vx * f.face > 0 else 1.0 - u)
+			if atlas.counts.jump > 3:
+				return atlas.at("jump", (f.vy + 1700.0) / 2100.0) if f.vy < 400 else atlas.at("fall", (f.vy - 400.0) / 1300.0)
 			if f.vy < -1500:
 				return "jump_0"
 			return "jump_1" if f.vy < -500 else ("jump_2" if f.vy < 500 else "fall_0")
 		"guard", "block":
-			return f.act + "_0"
+			return atlas.at(f.act, f.t / (5.0 if f.act == "guard" else 12.0))
 		"broken":
-			return atlas.loop("broken", f.t / 7.0)
+			return atlas.loop("broken", f.t / 28.0 * atlas.counts.broken)
 		"hurt":
+			if atlas.counts.hurt > 2:  # 前半：被打彈開、彎下；最後 6 tick 站直
+				return "hurt_%d" % (mini(f.t / 4, 2) if f.stun > 6 else (3 if f.stun > 3 else 4))
 			return "hurt_0" if f.stun > 7 else "hurt_1"
 		"knockdown":
 			if snap.winner != -2:  # 最後一擊：倒地動作由畫面自己演完
-				return "knockdown_0" if _end_t < 0.1 else ("knockdown_1" if _end_t < 0.25 else "lie_0")
-			if f.y < 0 or f.t < 5:
-				return "knockdown_0"
-			if f.t < 11:
-				return "knockdown_1"
-			return "rise_0" if f.hp > 0 and f.stun < 9 else "lie_0"
+				return atlas.at("knockdown", _end_t / 0.25) if _end_t < 0.25 else "lie_0"
+			if f.t < 11 or f.y < 0:
+				return atlas.at("knockdown", minf(f.t / 11.0, 0.4 if f.y < 0 else 1.0))
+			return atlas.at("rise", 1.0 - f.stun / 9.0) if f.hp > 0 and f.stun < 9 else "lie_0"
 		"swap", "enter":  # 從上方落下，落地蹲一下
 			var u: float = f.t / (Sim.SWAP_TICKS * 0.6)
 			return "fall_0" if u < 1.0 else ("crouch_0" if u < 1.45 else "idle_0")
 		"win":
+			if atlas.counts.win > 3:
+				return atlas.loop("win", _clock * 10.0)
 			return "win_%d" % [0, 1, 2, 2, 2, 1][int(_hop(i) * 6.0)]
 	if _turn[i] > 0.0:
-		return "turn_1" if _turn[i] > TURN_TIME / 2.0 else "turn_0"
+		return atlas.at("turn", _turn[i] / TURN_TIME)
 	if _land[i] > 0.0:
-		return "crouch_0"
+		return atlas.at("land", 1.0 - _land[i] / (LAND_TIME * 2.0)) if atlas.has("land") else "crouch_0"
+	if IDLE_TIME.has(snap.chars[i]):
+		return atlas.loop("idle", _rest[i] / IDLE_TIME[snap.chars[i]] * atlas.counts.idle)
 	return atlas.loop("idle", _clock * 5.0 + i * 2)
 
 func _hop(i: int) -> float:
@@ -311,7 +329,10 @@ func _pose(i: int, drawn: bool) -> Dictionary:
 			var k := clampf(f.t / (Sim.SWAP_TICKS * 0.6), 0.0, 1.0)
 			o.off.y = -300.0 * (1.0 - k * k)
 		"win":
-			o.off.y = -sin(clampf((_hop(i) - 0.16) / 0.68, 0.0, 1.0) * PI) * 46.0
+			if SpriteAtlas.of(snap.chars[i]).counts.win > 3:  # 一圈跳兩次，雙腳踩地那格貼地
+				o.off.y = -absf(sin(_clock * 10.0 / SpriteAtlas.of(snap.chars[i]).counts.win * TAU)) * 40.0
+			else:
+				o.off.y = -sin(clampf((_hop(i) - 0.16) / 0.68, 0.0, 1.0) * PI) * 46.0
 	if SpriteAtlas.of(snap.chars[i]).still:
 		match f.act:
 			"walk":

@@ -23,7 +23,7 @@ MOVES = ["punch", "punch2", "punch3", "kick", "kick2", "shot", "sk1", "sk2", "ul
 # 遊戲的動作 <- 規格的檔名（依播放順序）。只交一部分時，有的圖平均分給這個動作的每一格，不和舊圖交錯
 SOURCE = {
     "idle": ["idle_1", "idle_2"], "walk": ["walk_1", "walk_2", "walk_3", "walk_4"],
-    "jump": ["jump_rise"], "fall": ["jump_fall"], "flip": ["jump_flip"], "turn": ["turn"], "crouch": ["crouch"],
+    "jump": ["jump_rise"], "fall": ["jump_fall"], "flip": ["jump_flip"], "turn": ["turn"], "crouch": ["crouch"], "land": ["crouch"],
     "guard": ["guard"], "block": ["block"], "broken": ["broken"], "hurt": ["hurt_2", "hurt_1"],
     "knockdown": ["airhit"], "lie": ["down"], "rise": ["getup"], "win": ["win_1", "win_2"],
 }
@@ -80,11 +80,11 @@ def check(code, name, im):
     return None, "、".join(notes) or None
 
 
-def spin(im, k):
-    """規格的空翻只有頭下腳上一張：以身體中心轉成四格（往前翻，順時針）。"""
+def spin(im, k, n):
+    """規格的空翻只有頭下腳上一張：以身體中心轉成 n 格（往前翻，順時針）。"""
     box = im.getchannel("A").point(lambda v: 255 * (v > 3)).getbbox()
     mid = ((box[0] + box[2]) / 2, (box[1] + box[3]) / 2)
-    return im.rotate(180 - (45 + 90 * k), Image.BICUBIC, center=mid)
+    return im.rotate(180 - 360 * (k + 0.5) / n, Image.BICUBIC, center=mid)
 
 
 def old_cells(chars, code):
@@ -116,7 +116,7 @@ def convert(cells, mouth, new):
             im = new[have[pick]]
             if act != "flip":
                 mouth[f"{act}_{k}"] = mouth[f"{act}_{-(-pick * count[act] // len(have))}"]
-            cells[f"{act}_{k}"] = spin(im, k) if act == "flip" else im
+            cells[f"{act}_{k}"] = spin(im, k, count[act]) if act == "flip" else im
             done.append(f"{act}_{k}")
     return done
 

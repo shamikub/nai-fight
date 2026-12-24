@@ -26,10 +26,10 @@ func _go() -> void:
 			continue
 		var size: Vector2 = atlas.texture.get_size()
 		print("%s %d 格 %s 載入 %d ms，貼圖 %.1f MB" % [code, atlas.frames.size(), size, Time.get_ticks_msec() - began, atlas.texture.get_image().get_data_size() / 1048576.0])
-		check(size.x <= 2048 and size.y <= 4096, "%s 圖集太大" % code)
+		check(size.x <= 3072 and size.y <= 4096, "%s 圖集太大" % code)
 		check(atlas.texture.get_image().is_compressed(), "%s 圖集沒有壓縮，會多佔 4 倍記憶體" % code)
 		for act in COMMON:
-			check(atlas.counts.get(act, 0) == COMMON[act], "%s 缺 %s" % [code, act])
+			check(atlas.counts.get(act, 0) >= COMMON[act], "%s 缺 %s" % [code, act])
 		for id in Sim.character(code).moves:
 			for part in ["_s", "_a", "_r"]:
 				check(atlas.has(id + part), "%s 缺 %s%s" % [code, id, part])

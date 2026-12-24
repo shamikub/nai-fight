@@ -15,7 +15,7 @@ RIGS = {
     "wa": dict(mouth=(0, -0.26, 1.72), px=177, neck=(1.46, 1.68), hip=0.62, waist=(0.52, 1.25),
                shoulder=(0.42, -0.02, 1.34), elbow=(0.54, -0.05, 1.02), hand=(0.52, -0.14, 0.66),
                slit=1.44, arm_z=(1.28, 1.47), forearm_z=(0.94, 1.10),
-               leg=(0.44, 0.66), knee=(0.22, 0.36), ankle=(0.06, 0.14), hip_x=0.20,
+               leg=(0.44, 0.66), knee=(0.22, 0.36), ankle=(0.12, 0.20), hip_x=0.20,
                knee_at=(0.24, 0.0, 0.29), ankle_at=(0.27, 0.06, 0.09)),
     "shu": dict(mouth=(-0.11, -0.41, 1.32), px=162, neck=(0.92, 1.25), hip=0.24, waist=(0.18, 0.9),
                 shoulder=(0.36, 0.0, 0.86), hand=(0.68, -0.07, 0.67), arm_out=(0.0, 0.13), arm_from=0.5,
@@ -181,9 +181,9 @@ class Rig:
             leg = p.get("leg_" + name)
             if leg is not None and "leg" in r:
                 hip = np.array([r["hip_x"] * side, 0, r["hip"]])
-                leg = list(leg) + [0] * (5 - len(leg))  # 抬腿, 外開, 屈膝, 腳掌, 轉
+                leg = list(leg) + [0] * (6 - len(leg))  # 抬腿, 外開, 屈膝, 腳掌, 轉, 腳掌側傾（抵銷外開，腳底才會平貼地面）
                 if "knee" in r:
-                    v = rotate(v, self.at("ankle_at", side), np.radians((leg[3], 0, 0)), w["foot_" + name])
+                    v = rotate(v, self.at("ankle_at", side), np.radians((leg[3], leg[5] * side, 0)), w["foot_" + name])
                     v = rotate(v, self.at("knee_at", side), np.radians((leg[2], 0, 0)), w["shin_" + name])
                 v = rotate(v, hip, np.radians((-leg[0], -leg[1] * side, leg[4] * side)), w["leg_" + name])
         # 壓扁只動脖子以下；頭只跟著下移

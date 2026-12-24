@@ -2,6 +2,7 @@
 
 共通動作的格名：idle walk jump fall flip crouch turn guard block broken hurt knockdown lie rise win。
 招式分三段：起手 <招式>_s、打擊 <招式>_a、收招 <招式>_r；遊戲依招式資料的時間平均分配每段的格數。
+奶蛙已精修，另放在 poses_wa.py（格數較多）。
 near 是靠近鏡頭的手腳，far 是另一側；yaw 0 面向鏡頭、90 面向畫面右、180 背對。
 """
 from math import cos, pi, sin
@@ -59,48 +60,6 @@ def small(near, far, lift=1.0):
     out["win_0"] = down
     out["win_1"] = mix(down, up_, 0.6)
     out["win_2"] = up_ | {"chest": (-6, 0, 8), "head": (-8, 0, 8)}
-    return out
-
-
-def tall():
-    """奶蛙：長手長腳，有手肘和膝蓋。手臂是 [上臂方向, 前臂方向]。"""
-    hang = [(0.0, 0.3, -1), (0.35, 0.05, -1)]
-    fists = [(0.15, 0.45, -1), (1.0, -0.1, 0.55)]
-    bend = lambda a, o=6: (a, o, a * 1.9, -a * 0.9)
-    out = {}
-    out |= cycle("idle", 4, lambda a: {
-        "chest": (3 + 1.5 * sin(a), 0, 0), "head": (-2 - 1.5 * sin(a), 0, 0), "leg_near": bend(7 + 3 * (1 - cos(a))), "leg_far": bend(7 + 3 * (1 - cos(a))),
-        "near": [fists[0], (1.0, -0.1, 0.55 + 0.12 * sin(a))], "far": [fists[0], (1.0, -0.1, 0.7 + 0.12 * sin(a))]})
-    def step(a):
-        return (30 * sin(a), 2, 8 + 34 * max(0.0, cos(a)), -10 * max(0.0, cos(a)))
-    out |= cycle("walk", 8, lambda a: {
-        "yaw": 56, "chest": (6, 10 * sin(a), 0), "head": (-4, -8 * sin(a), 0), "leg_near": step(a), "leg_far": step(a + pi),
-        "near": [(-0.55 * sin(a), 0.3, -1), (0.5 - 0.5 * sin(a), 0.0, -0.7)], "far": [(0.55 * sin(a), 0.3, -1), (0.5 + 0.5 * sin(a), 0.0, -0.7)]})
-    out["jump_0"] = {"chest": (24, 0, 0), "head": (-14, 0, 0), "leg_near": bend(44, 14), "leg_far": bend(44, 14), "near": [(-0.8, 0.4, -0.8), (-0.6, 0.2, -1)], "far": [(-0.8, 0.4, -0.8), (-0.6, 0.2, -1)]}
-    out["jump_1"] = {"root": (8, 0, 0), "chest": (-6, 0, 0), "head": (-8, 0, 0), "leg_near": (-14, 4, 12, 40), "leg_far": (-24, 4, 20, 40), "near": [(0.35, 0.5, 1), (0.3, 0.1, 1)], "far": [(0.35, 0.5, 1), (0.3, 0.1, 1)]}
-    out["jump_2"] = {"root": (6, 0, 0), "chest": (14, 0, 0), "head": (-6, 0, 0), "leg_near": (62, 16, 100, 10), "leg_far": (50, 16, 90, 10), "near": [(0.4, 1, -0.1), (0.8, 0.6, 0.3)], "far": [(0.4, 1, -0.1), (0.8, 0.6, 0.3)]}
-    out["fall_0"] = {"chest": (6, 0, 0), "head": (6, 0, 0), "leg_near": (28, 12, 34, 14), "leg_far": (-4, 12, 26, 24), "near": [(0.1, 1, 0.45), (0.2, 0.7, 0.9)], "far": [(0.1, 1, 0.45), (0.2, 0.7, 0.9)]}
-    for i in range(4):
-        out[f"flip_{i}"] = {"yaw": 68, "center": 1.0, "root": (72 * (i + 1), 0, 0), "chest": (30, 0, 0), "head": (14, 0, 0), "leg_near": (82, 8, 110, 0), "leg_far": (82, 8, 110, 0), "near": [(0.8, 0.2, -0.7), (0.7, -0.2, -0.9)], "far": [(0.8, 0.2, -0.7), (0.7, -0.2, -0.9)]}
-    out["crouch_0"] = {"chest": (22, 0, 0), "head": (-16, 0, 0), "leg_near": (58, 18, 108, -50), "leg_far": (58, 18, 108, -50), "near": [(0.5, 0.4, -0.9), (1, 0, -0.2)], "far": [(0.5, 0.4, -0.9), (1, 0, -0.2)]}
-    out["turn_0"] = {"yaw": 0, "leg_near": bend(8), "leg_far": bend(8), "near": hang, "far": hang}
-    out["turn_1"] = {"yaw": -38, "chest": (0, 10, 0), "leg_near": bend(8), "leg_far": bend(8), "near": hang, "far": hang}
-    out["guard_0"] = {"yaw": 50, "chest": (10, 0, 0), "head": (4, 0, 0), "leg_near": (6, 8, 32, -28), "leg_far": (36, 6, 48, -12), "near": [(0.75, 0.35, -0.6), (0.6, -0.15, 1)], "far": [(0.85, 0.3, -0.45), (0.45, -0.15, 1)]}
-    out["block_0"] = {"yaw": 50, "chest": (-10, 0, 0), "head": (-4, 0, 0), "leg_near": (-6, 8, 30, -24), "leg_far": (34, 6, 50, -16), "near": [(0.9, 0.2, -0.1), (0.1, -0.2, 1)], "far": [(0.95, 0.2, 0.05), (0.0, -0.2, 1)]}
-    out |= cycle("broken", 4, lambda a: {
-        "yaw": 30, "chest": (18 + 4 * cos(a), 0, 11 * sin(a)), "head": (18, 0, 12 * sin(a + 0.9)), "leg_near": bend(18, 10), "leg_far": bend(14, 10),
-        "near": [(0.4, 0.15, -1), (0.4 + 0.2 * sin(a), 0, -1)], "far": [(0.4, 0.15, -1), (0.4 - 0.2 * sin(a), 0, -1)]})
-    out["hurt_0"] = {"yaw": 36, "chest": (-24, 0, -5), "head": (-18, 0, -6), "leg_near": (4, 6, 22, -20), "leg_far": (30, 4, 26, 0), "near": [(0.9, 0.4, -0.3), (1, 0.1, 0.3)], "far": [(0.9, 0.4, 0.0), (1, 0.1, 0.4)]}
-    out["hurt_1"] = {"yaw": 40, "chest": (30, 0, 0), "head": (14, 0, 0), "leg_near": (-6, 6, 26, -20), "leg_far": (24, 6, 40, -16), "near": [(0.6, 0.1, -0.9), (0.9, -0.5, -0.1)], "far": [(0.6, 0.1, -0.9), (0.9, -0.5, -0.1)]}
-    out["knockdown_0"] = {"yaw": 54, "root": (-40, 0, 0), "chest": (12, 0, 0), "leg_near": (50, 6, 40, 0), "leg_far": (24, 6, 30, 0), "near": [(1, 0.4, 0.3), (1, 0.1, 0.7)], "far": [(1, 0.4, 0.6), (1, 0.1, 0.9)], "lift": 0.12}
-    out["knockdown_1"] = {"yaw": 60, "root": (-68, 0, 0), "chest": (10, 0, 0), "head": (6, 0, 0), "leg_near": (56, 8, 50, 0), "leg_far": (30, 8, 34, 0), "near": [(0.5, 0.7, 0.8), (0.6, 0.3, 1)], "far": [(0.5, 0.7, 0.8), (0.6, 0.3, 1)], "lift": 0.05}
-    out["lie_0"] = {"yaw": 62, "root": (-90, 0, 0), "head": (5, 0, 0), "leg_near": (22, 10, 36, 20), "leg_far": (4, 12, 8, 30), "near": [(0.2, 1, -0.1), (0.1, 1, 0.3)], "far": [(0.2, 1, -0.1), (0.1, 1, 0.3)]}
-    out["rise_0"] = {"yaw": 50, "chest": (46, 0, 0), "head": (-26, 0, 0), "leg_near": (30, 10, 100, -60), "leg_far": (66, 10, 94, -28), "near": [(0.7, 0.2, -0.8), (0.3, 0, -1)], "far": [(0.7, 0.2, -0.8), (0.6, 0, -0.8)]}
-    down = {"yaw": 14, "chest": (10, 0, 0), "leg_near": bend(32, 12), "leg_far": bend(32, 12), "near": [(0.1, 0.8, -0.7), (0.5, 0.2, 0.9)], "far": [(0.1, 0.8, -0.7), (0.5, 0.2, 0.9)]}
-    up_ = {"yaw": 14, "chest": (-6, 0, 7), "head": (-8, 0, 7), "leg_near": (12, 14, 24, 20), "leg_far": (-8, 14, 20, 26), "near": [(0.15, 0.6, 1), (0.1, 0.05, 1)], "far": [(0.15, 0.6, 1), (0.1, 0.05, 1)]}
-    out["win_0"] = down
-    out["win_1"] = mix(down, up_, 0.6)
-    out["win_2"] = up_
     return out
 
 
@@ -198,35 +157,6 @@ def shu_moves(out):
     move(out, "ult", idle, [low, dash | {"center": 0.8, "root": (50, 0, 0)}], [paw(0), paw(0.5), paw(1), paw(0.35)], [mix(paw(1), idle, 0.5)])
 
 
-def wa_moves(out):
-    idle, crouch = out["idle_0"], out["crouch_0"]
-    cocked, fist = [(-0.7, 0.4, -0.5), (0.7, 0, 0.3)], [(0.2, 0.4, -1), (1, -0.1, 0.5)]
-    straight = lambda *d: [d, d]
-    lunge = {"leg_far": (52, 5, 56, -4), "leg_near": (-34, 6, 10, 24)}
-    move(out, "punch", idle, [{"yaw": 48, "chest": (-2, -24, 0), "head": (0, 20, 0), "near": cocked, "far": [(0.8, 0.2, -0.4), (0.8, 0, 0.6)], "leg_far": (24, 5, 30, -6), "leg_near": (-6, 6, 14, -8)}],
-         [{"yaw": 62, "dx": 0.1, "chest": (12, 30, 0), "head": (-8, -28, 0), "near": straight(1, 0.02, 0.1), "far": [(-0.8, 0.5, -0.5), (-0.2, 0.2, -1)], **lunge}])
-    move(out, "punch2", idle, [{"yaw": 78, "chest": (6, 20, 0), "head": (0, -30, 0), "far": [(0.8, -0.3, -0.3), (0.3, -1, 0.1)], "near": fist, "leg_far": (24, 5, 30, -6), "leg_near": (-6, 6, 14, -8)}],
-         [{"yaw": 8, "dx": 0.1, "chest": (0, 6, 14), "head": (0, 28, -8), "far": straight(0.05, 1, 0.12), "near": [(-0.3, 0.8, -0.5), (0.3, 0.1, 1)], "leg_near": (4, 24, 8, 0), "leg_far": (24, 20, 44, -14)}])
-    move(out, "kick", idle, [{"yaw": 34, "chest": (6, 0, -8), "head": (0, 10, 6), "near": fist, "far": fist, "leg_far": (70, 14, 96, 0), "leg_near": (8, 4, 16, -8)}],
-         [{"yaw": 12, "dx": 0.08, "chest": (0, 0, -26), "head": (0, 30, 14), "near": [(-0.1, 0.9, -0.5), (0.4, 0.4, 0.8)], "far": [(0.1, 0.5, -0.9), (0.3, 0.8, -0.5)], "leg_far": (6, 86, 0, 0), "leg_near": (4, 8, 10, -6)}])
-    duck = {"yaw": 24, "chest": (24, 0, -14), "head": (-10, 20, 8), "near": [(0.2, 0.7, -0.9), (0.2, 0.2, -1)], "far": [(0.4, 0.5, -0.6), (1, 0, 0.2)], "leg_near": (72, 12, 128, -54)}
-    move(out, "kick2", idle, [duck | {"leg_far": (66, 12, 118, -50)}], [duck | {"yaw": 14, "leg_far": (12, 66, 4, 0)}, duck | {"yaw": 44, "leg_far": (30, 62, 6, 0)}], [crouch])
-    move(out, "j_punch", idle, [out["jump_2"]],
-         [{"yaw": 62, "root": (28, 0, 0), "chest": (10, 28, 0), "head": (-22, -24, 0), "near": straight(1, 0.02, 0.0), "far": cocked, "leg_near": (10, 6, 70, 20), "leg_far": (40, 6, 100, 10)}], [out["fall_0"]])
-    move(out, "j_kick", idle, [out["jump_2"]],
-         [{"yaw": 14, "chest": (0, 0, -24), "head": (0, 30, 12), "near": [(-0.2, 1, 0.1), (0.2, 0.5, 0.8)], "far": [(0.1, 0.8, -0.4), (0.4, 0.7, 0.3)], "leg_far": (8, 74, 0, 10), "leg_near": (60, 10, 116, 10)}], [out["fall_0"]])
-    lean = {"yaw": 50, "chest": (-20, 0, 0), "head": (-22, 0, 0), "near": [(-0.8, 0.5, -0.6), (-0.3, 0.2, -1)], "far": [(-0.8, 0.5, -0.6), (-0.3, 0.2, -1)], "leg_near": (4, 6, 26, -22), "leg_far": (28, 6, 34, -8)}
-    move(out, "shot", idle, [mix(idle, lean, 0.6), lean],
-         [{"yaw": 60, "dx": 0.06, "chest": (30, 0, 0), "head": (-12, 0, 0), "near": [(-1, 0.5, -0.1), (-1, 0.2, 0.1)], "far": [(-1, 0.5, -0.1), (-1, 0.2, 0.1)], "leg_near": (-20, 6, 14, 6), "leg_far": (32, 6, 44, -12)}])
-    low = {"yaw": 56, "chest": (30, 0, 0), "head": (-24, 0, 0), "near": [(0.5, 0.5, -0.8), (0.5, 0, -0.9)], "far": [(0.5, 0.5, -0.8), (0.5, 0, -0.9)], "leg_near": (62, 20, 112, -50), "leg_far": (62, 20, 112, -50)}
-    move(out, "sk1", idle, [low | {"chest": (14, 0, 0), "head": (-30, 0, 0)}], [low | {"dx": 0.06, "chest": (36, 0, 0), "head": (-28, 0, 0)}], [low, crouch])
-    leap = {"yaw": 64, "lift": 0.6, "root": (34, 0, 0), "head": (-14, 0, 0), "near": straight(0.15, 0.3, 1), "far": straight(0.15, 0.3, 1), "leg_near": (-14, 6, 10, 44), "leg_far": (-26, 6, 18, 44)}
-    move(out, "sk2", idle, [low], [leap, leap | {"lift": 0.8, "root": (62, 0, 0), "leg_near": (50, 10, 96, 20), "leg_far": (40, 10, 90, 20)}], [out["fall_0"] | {"lift": 0.35}, crouch])
-    spread = [(0.0, 1, -0.2), (0.2, 1, 0.2)]
-    spin = lambda y: {"yaw": y, "chest": (10, 0, 0), "head": (-6, 0, 0), "near": spread, "far": spread, "leg_near": (10, 10, 24, -12), "leg_far": (24, 10, 34, -8)}
-    move(out, "ult", idle, [spin(120), spin(215)], [spin(300 - 360) | {"yaw": 30}, spin(66) | {"chest": (18, 0, 0), "dx": 0.06}], [mix(spin(66), idle, 0.5)])
-
-
 def dan_moves(out):
     idle, crouch = out["idle_0"], out["crouch_0"]
     roll = lambda a, **k: {"yaw": 90, "root": (a, 0, 0)} | k
@@ -249,7 +179,10 @@ def frames(code):
     if code in ("ba", "shi", "gema", "dou"):
         import poses_new
         return poses_new.frames(code)
-    out = {"xiao": lambda: small((0.1, 1.0, 0.2), (0.1, 1.0, 0.2)), "wa": tall, "dan": egg,
+    if code == "wa":
+        import poses_wa
+        return poses_wa.frames()
+    out = {"xiao": lambda: small((0.1, 1.0, 0.2), (0.1, 1.0, 0.2)), "dan": egg,
            "shu": lambda: small((0.1, 0.8, 0.75), (0.1, 1.0, -0.55), lift=0.4)}[code]()
-    {"xiao": xiao_moves, "wa": wa_moves, "dan": dan_moves, "shu": shu_moves}[code](out)
+    {"xiao": xiao_moves, "dan": dan_moves, "shu": shu_moves}[code](out)
     return out
