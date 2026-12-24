@@ -95,7 +95,7 @@ func clear() -> void:
 
 func _draw() -> void:
 	draw_set_transform(Vector2(-margin, 0))
-	PadSkin.stick(self, STICK, STICK_R, bits() & 15)
+	PadSkin.stick(self, STICK, STICK_R, bits() & 15, -margin)
 	draw_set_transform(Vector2(margin, 0))
 	var pressed := {}
 	for finger in _touches:
@@ -107,4 +107,4 @@ func _draw() -> void:
 	for btn in BUTTONS:
 		var ult: bool = btn[0] == Sim.ULT
 		var ready_part := 1.0 - cooldown if btn[0] == Sim.SHOT else (1.0 if not ult or stocks > 0 else 0.0)
-		PadSkin.button(self, btn[2], btn[3], btn[1], ICONS[btn[0]], btn[4], pressed.has(btn[0]), ready_part, stocks if ult else -1)
+		PadSkin.button(self, btn[2], btn[3], btn[1], ICONS[btn[0]], btn[4], pressed.has(btn[0]), ready_part, stocks if ult else -1, margin)

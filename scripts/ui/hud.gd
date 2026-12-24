@@ -217,7 +217,7 @@ func _draw_meter(i: int, f: Dictionary, left: bool) -> void:
 				Kit.glow(self, r.get_center(), Vector2(66, 26), Color(Kit.PINK, 0.35 + (0.25 * sin(_t * 8.0 + k) if full else 0.0)))
 			Kit.bar(self, r, part, col, not left, 8)
 		Kit.outline(self, Kit.slant(r.grow(2), 9), Color(1.0, 0.7, 0.85, 0.9) if part >= 1.0 else Color(0.5, 0.6, 0.78, 0.55), 1.5)
-	Kit.icon(self, "ult", Vector2(110 if left else 1170, 120), 12, Kit.PINK if f.meter >= Sim.METER_STOCK else Color(0.5, 0.6, 0.78))
+	Kit.icon(self, "ult", Vector2(104 if left else 1176, 120), 11, Kit.PINK if f.meter >= Sim.METER_STOCK else Color(0.5, 0.6, 0.78))
 	if full:
 		Kit.text(self, "MAX", Vector2(408 if left else 812, 127), 20, Kit.PINK.lerp(Color.WHITE, 0.5 + 0.5 * sin(_t * 9.0)), 60, HORIZONTAL_ALIGNMENT_LEFT if left else HORIZONTAL_ALIGNMENT_RIGHT, 900, true, 6)
 
