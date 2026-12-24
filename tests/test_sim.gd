@@ -1,6 +1,7 @@
 extends SceneTree
 
 const Sim := preload("res://scripts/sim.gd")
+const Pad := preload("res://scripts/pad.gd")
 var failures := 0
 
 func check(ok: bool, what: String) -> void:
@@ -8,51 +9,300 @@ func check(ok: bool, what: String) -> void:
 	if not ok:
 		failures += 1
 
-func close(dist := 130.0) -> RefCounted:
-	var s := Sim.new()
-	s.fighters[0].x = 500.0
-	s.fighters[1].x = 500.0 + dist
+# 兩人相距 dist 像素；傷害等數值一律從招式資料讀，匯入招式表後不用改測試
+func close(dist := 130, chars := ["long", "wa"]) -> Sim:
+	var s := Sim.new(chars)
+	s.fighters[0].x = 500 * Sim.SUB
+	s.fighters[1].x = (500 + dist) * Sim.SUB
 	return s
 
-func run(s, a: int, b: int, ticks: int) -> void:
+func run(s: Sim, a: int, b: int, ticks: int) -> void:
 	for i in ticks:
 		s.step([a, b])
 
+func lost(s: Sim, i: int) -> int:
+	return Sim.MAX_HP - s.fighters[i].hp
+
+# 打出一招（side 0），回傳對手損血
+func attack(input: int, guard: int, dist := 130) -> Sim:
+	var s := close(dist)
+	run(s, 0, guard, 1)
+	run(s, input, guard, 30)
+	return s
+
+# 依序輸入方向（相對 side 的面向）最後按鍵，回傳出的招
+func motion(s: Sim, side: int, dirs: Array, button: int) -> String:
+	var forward: int = Sim.RIGHT if s.fighters[side].face > 0 else Sim.LEFT
+	var back: int = (Sim.LEFT | Sim.RIGHT) ^ forward
+	var table := {1: Sim.DOWN | back, 2: Sim.DOWN, 3: Sim.DOWN | forward, 4: back, 5: 0, 6: forward}
+	var inputs := [0, 0]
+	for k in dirs.size():
+		inputs[side] = table[dirs[k]] | (button if k == dirs.size() - 1 else 0)
+		s.step(inputs)
+	return s.fighters[side].act
+
+func has_float(v) -> bool:
+	if v is float or v is Vector2:
+		return true
+	if v is Dictionary:
+		return v.values().any(has_float)
+	if v is Array:
+		return v.any(has_float)
+	return false
+
 func _init() -> void:
-	var s = close()
-	run(s, Sim.PUNCH, 0, 30)
-	check(s.fighters[1].hp == 94, "拳打中一次只扣一次血（按住不連打）")
-	s = close()
-	run(s, Sim.KICK, Sim.BLOCK, 30)
-	check(s.fighters[1].hp == 98, "防禦只受少量傷害")
-	s = close(600.0)
-	run(s, Sim.KICK, 0, 30)
-	check(s.fighters[1].hp == 100, "距離太遠打不到")
-	s = close()
-	run(s, Sim.PUNCH, Sim.PUNCH, 30)
-	check(s.fighters[0].hp == 94 and s.fighters[1].hp == 94, "同時出拳雙方都受傷")
-	s = close()
-	run(s, Sim.KICK, Sim.KICK, 30)
-	check(s.fighters[0].hp == 90 and s.fighters[1].hp == 90, "同時出腳雙方都受傷")
-	s = close(200.0)
-	run(s, Sim.SPECIAL, 0, 50)
-	run(s, 0, 0, 1)
-	run(s, Sim.SPECIAL, 0, 40)
-	check(s.fighters[1].hp == 80, "必殺技有冷卻時間")
-	s = close()
-	s.fighters[1].hp = 3
-	run(s, Sim.PUNCH, 0, 20)
-	check(s.winner == 0, "血量歸零判定勝負")
-	s = close(600.0)
-	run(s, 0, 0, Sim.ROUND_TICKS)
-	check(s.winner == -1, "時間到同血量為平手")
-	s = close(600.0)
-	run(s, Sim.LEFT, Sim.RIGHT, 600)
-	check(s.fighters[0].x == Sim.MIN_X and s.fighters[1].x == Sim.MAX_X, "不會走出場外")
-	s = close()
-	run(s, Sim.JUMP, 0, 5)
-	var up: bool = s.fighters[0].y < 0.0
-	run(s, 0, 0, 60)
-	check(up and s.fighters[0].y == 0.0, "跳起後會落地")
+	_test_data()
+	_test_hits()
+	_test_guard()
+	_test_movement()
+	_test_commands()
+	_test_combos()
+	_test_round()
+	_test_state()
+	_test_pad()
 	print("failures=%d" % failures)
 	quit(1 if failures else 0)
+
+func _test_data() -> void:
+	for c in Sim.CHARS:
+		var moves: Dictionary = Sim.character(c).moves
+		var ok := moves.size() > 0
+		for mv in moves.values():
+			ok = ok and mv.startup > 0 and mv.active > 0 and mv.cancel_into.all(func(id): return moves.has(id))
+		check(ok, "%s 招式資料完整，cancel_into 都找得到" % c)
+		for id in ["lp", "hp", "lk", "hk", "c_lp", "c_hp", "c_lk", "c_hk", "j_lp", "j_hp", "j_lk", "j_hk", "sp1", "sp2", "sp3"]:
+			if not moves.has(id):
+				check(false, "%s 缺少 %s" % [c, id])
+
+func _test_hits() -> void:
+	var s := attack(Sim.LP, 0)
+	check(lost(s, 1) == s.move(0, "lp").damage, "拳打中一次只扣一次血（按住不連打）")
+	check(lost(attack(Sim.LP, 0, 600), 1) == 0, "距離太遠打不到")
+	s = close()
+	var mv := s.move(0, "lp")
+	run(s, Sim.LP, 0, mv.startup)
+	check(lost(s, 1) == 0 and not s.hitbox(0).has_area(), "startup 期間沒有打擊框")
+	s.step([0, 0])
+	check(s.fighters[1].act == "hurt" and lost(s, 1) == mv.damage, "active 第一格命中")
+	run(s, 0, Sim.RIGHT, mv.hitstun - 1)
+	check(s.fighters[1].act == "hurt", "硬直中不能移動")
+	s.step([0, 0])
+	check(s.fighters[1].act == "idle", "硬直結束回到待機")
+	check(s.fighters[1].x == (630 + mv.push) * Sim.SUB, "擊退距離等於招式的 push")
+	s = close()
+	s.fighters[0].x = (Sim.MAX_X - 130 * Sim.SUB)
+	s.fighters[1].x = Sim.MAX_X
+	run(s, Sim.LP, 0, 40)
+	check(s.fighters[0].x == Sim.MAX_X - (130 + mv.push) * Sim.SUB, "對手在牆邊時改由攻擊方後退")
+	s = close()
+	run(s, Sim.LP, Sim.LP, 30)
+	check(lost(s, 0) == s.move(1, "lp").damage or lost(s, 1) == s.move(0, "lp").damage, "對打有人受傷")
+	s = close(130, ["wa", "wa"])
+	run(s, Sim.LP, Sim.LP, 30)
+	check(lost(s, 0) == lost(s, 1) and lost(s, 0) > 0, "同角色同時出拳雙方都受傷")
+	check(lost(attack(Sim.LP, Sim.DOWN), 1) > 0, "站拳打得到蹲著的人（身高內）")
+	s = attack(Sim.DOWN | Sim.HK, 0)
+	check(s.fighters[1].act == "knockdown", "掃腿讓對手倒地")
+	var hp: int = s.fighters[1].hp
+	s.fighters[0].act = "idle"
+	run(s, 0, 0, 1)
+	run(s, Sim.LK, 0, 20)
+	check(s.fighters[1].hp == hp, "倒地中無敵")
+	run(s, 0, 0, Sim.KNOCKDOWN_TICKS)
+	check(s.fighters[1].act == "idle", "倒地後起身")
+
+func _test_guard() -> void:
+	var back := Sim.RIGHT  # side 1 面向左，後方是右
+	var s := attack(Sim.LP, back)
+	check(lost(s, 1) == s.move(0, "lp").chip, "後退防禦中段只受削血")
+	s = attack(Sim.LP, back | Sim.DOWN)
+	check(lost(s, 1) == s.move(0, "lp").chip, "蹲防擋得住中段")
+	s = attack(Sim.DOWN | Sim.LK, back)
+	check(lost(s, 1) == s.move(0, "c_lk").damage, "站防擋不住下段")
+	s = attack(Sim.DOWN | Sim.LK, back | Sim.DOWN)
+	check(lost(s, 1) == s.move(0, "c_lk").chip, "蹲防擋得住下段")
+	for guard in [back, back | Sim.DOWN]:
+		s = close()
+		s.fighters[0].x = Sim.MAX_X - 130 * Sim.SUB  # 防禦方靠牆，按住後退不會走遠
+		s.fighters[1].x = Sim.MAX_X
+		run(s, Sim.UP, guard, 20)
+		run(s, Sim.HK, guard, 30)
+		var mv := s.move(0, "j_hk")
+		var want: int = mv.chip if guard == back else mv.damage
+		check(lost(s, 1) == want, "跳攻擊是上段：%s" % ("站防擋得住" if guard == back else "蹲防擋不住"))
+	s = close()
+	run(s, Sim.LP, back, s.move(0, "lp").startup + 1)
+	check(s.fighters[1].act == "block", "進入防禦硬直")
+	run(s, 0, 0, s.move(0, "lp").blockstun)
+	check(s.fighters[1].act == "idle", "防禦硬直結束")
+	s = attack(Sim.LP, Sim.LEFT)
+	check(lost(s, 1) == s.move(0, "lp").damage, "往前走不算防禦")
+
+func _test_movement() -> void:
+	var s := close(600)
+	run(s, Sim.LEFT, Sim.RIGHT, 600)
+	check(s.fighters[0].x == Sim.MIN_X and s.fighters[1].x == Sim.MAX_X, "不會走出場外")
+	s = close(600)
+	run(s, Sim.UP | Sim.RIGHT, 0, 1)
+	run(s, 0, 0, 10)
+	check(s.fighters[0].y < 0 and s.fighters[0].act == "jump", "跳起")
+	run(s, 0, 0, 60)
+	check(s.fighters[0].y == 0 and s.fighters[0].x > 500 * Sim.SUB, "斜跳往前落地")
+	s = close(600)
+	run(s, Sim.DOWN | Sim.RIGHT, 0, 10)
+	check(s.fighters[0].act == "crouch" and s.fighters[0].x == 500 * Sim.SUB, "蹲下不移動")
+	check(s.hurtbox(0).size.y < s.hurtbox(1).size.y, "蹲下受擊框變矮")
+	s = close(130)
+	run(s, Sim.UP | Sim.RIGHT, 0, 60)
+	check(s.fighters[0].x > s.fighters[1].x and s.fighters[0].face == -1 and s.fighters[1].face == 1, "跳過對手後雙方換面向")
+	s = close(130)
+	s.fighters[0].x = Sim.MIN_X
+	s.fighters[1].x = Sim.MIN_X
+	s.step([0, 0])
+	check(absi(s.fighters[0].x - s.fighters[1].x) == Sim.BODY_W, "牆角重疊時推開")
+	s = close(600)
+	run(s, Sim.UP, 0, 5)
+	run(s, Sim.LP, 0, 1)
+	var first: String = s.fighters[0].act
+	run(s, 0, 0, 24)
+	run(s, Sim.HP, 0, 1)
+	check(first == "j_lp" and s.fighters[0].act == "jump", "一次跳躍只能出一招")
+
+func _test_commands() -> void:
+	for side in 2:
+		check(motion(close(400), side, [2, 3, 6], Sim.LP) == "sp1", "side %d：236+LP" % side)
+		check(motion(close(400), side, [6, 2, 3], Sim.HP) == "sp2", "side %d：623+HP" % side)
+		check(motion(close(400), side, [2, 1, 4], Sim.LK) == "sp3", "side %d：214+LK" % side)
+	check(motion(close(400), 0, [6, 3, 2], Sim.LP) == "c_lp", "順序錯誤只出一般招")
+	var slow := [2]
+	slow.resize(Sim.HISTORY + 1)
+	slow.fill(5)
+	slow[0] = 2
+	check(motion(close(400), 0, slow + [3, 6], Sim.LP) == "lp", "指令太慢不成立")
+	for c in Sim.CHARS:
+		var ok := true
+		for mv in Sim.character(c).moves.values():
+			var s := close(400, [c, c])
+			if mv.stance == "air":
+				run(s, Sim.UP, 0, 3)
+			if mv.motion != "":
+				var dirs := []
+				for ch in mv.motion:
+					dirs.append(int(ch))
+				motion(s, 0, dirs, mv.button)
+			else:
+				s.step([mv.button | (Sim.DOWN if mv.stance == "crouch" else 0), 0])
+			ok = ok and s.fighters[0].act == mv.id
+		check(ok, "%s 每一招都按得出來" % c)
+
+func _test_combos() -> void:
+	var s := close()
+	var lp := s.move(0, "lp")
+	var hp := s.move(0, "hp")
+	var sp := s.move(0, "sp1")
+	run(s, Sim.LP, 0, lp.startup + 1)
+	run(s, Sim.HP, 0, 1)
+	check(s.fighters[0].act == "hp", "打中後可取消成重拳")
+	run(s, 0, 0, hp.startup)
+	check(s.fighters[1].combo == 2, "輕拳接重拳是連段")
+	motion(s, 0, [2, 3, 6], Sim.LP)
+	check(s.fighters[0].act == "sp1", "重拳取消成指令技")
+	run(s, 0, 0, sp.startup)
+	check(s.fighters[1].combo == 3 and lost(s, 1) == lp.damage + hp.damage + sp.damage, "三段連招全部命中")
+	run(s, 0, 0, 80)
+	check(s.fighters[1].combo == 0, "硬直結束連段歸零")
+	s = close(600)
+	run(s, Sim.LP, 0, lp.startup + 1)
+	run(s, Sim.HP, 0, 1)
+	check(s.fighters[0].act == "lp", "揮空不能取消")
+	s = close()
+	run(s, Sim.LP, Sim.RIGHT, lp.startup + 1)
+	run(s, Sim.HP, Sim.RIGHT, 1)
+	check(s.fighters[0].act == "hp", "被擋也能取消")
+	s = close()
+	run(s, Sim.LP, 0, lp.startup + 1)
+	run(s, Sim.HK, 0, 1)
+	check(s.fighters[0].act == "lp", "不在 cancel_into 的招不能接")
+	s = close(600)
+	run(s, Sim.LP, 0, 1)
+	run(s, 0, 0, lp.total - 4)
+	run(s, Sim.LK, 0, 5)
+	check(s.fighters[0].act == "lk", "收招前幾格的按鍵會保留")
+
+func _test_round() -> void:
+	var s := close()
+	s.fighters[1].hp = 1
+	run(s, Sim.LP, 0, 20)
+	check(s.winner == 0 and s.fighters[0].act == "win", "血量歸零判定勝負")
+	s = close(600)
+	run(s, 0, 0, Sim.ROUND_TICKS)
+	check(s.winner == -1, "時間到同血量為平手")
+
+# 可重現的假輸入（只用在測試）
+func noise(tick: int, side: int) -> int:
+	var seeded := RandomNumberGenerator.new()
+	seeded.seed = (tick / 5) * 2 + side + 1
+	var bits := seeded.randi() & 255
+	# 多半往對手靠近，才打得到
+	if seeded.randi() % 2:
+		bits = (bits & ~3) | (Sim.RIGHT if side == 0 else Sim.LEFT)
+	if seeded.randi() % 8:
+		bits &= ~Sim.UP
+	if seeded.randi() % 4:
+		bits &= ~Sim.DOWN
+	return bits
+
+func play(s: Sim, from: int, to: int) -> Array:
+	var sums := []
+	for t in range(from, to):
+		s.step([noise(t, 0), noise(t, 1)])
+		sums.append(s.checksum())
+	return sums
+
+func _test_state() -> void:
+	var a := close(130, ["dan", "shu"])
+	play(a, 0, 200)
+	var saved := a.save_state()
+	var sum := a.checksum()
+	var want := play(a, 200, 900)
+	print("random match hp=%d/%d" % [a.fighters[0].hp, a.fighters[1].hp])
+	check(a.fighters[0].hp < Sim.MAX_HP and a.fighters[1].hp < Sim.MAX_HP, "隨機對戰有打到人")
+	check(not has_float(a.save_state()), "狀態裡沒有浮點數")
+
+	var b := Sim.new()
+	b.load_state(bytes_to_var(var_to_bytes(saved)))  # 模擬經過網路傳送
+	check(b.checksum() == sum and b.chars == ["dan", "shu"], "讀檔後 checksum 相同")
+	check(play(b, 200, 900) == want, "讀檔後重跑每一 tick 結果一致")
+
+	# 回滾：從同一份存檔重讀多次（存檔本身不能被改到）
+	var ok := true
+	for k in 3:
+		a.load_state(saved)
+		for t in 8:
+			a.step([noise(t + 999 + k, 0), noise(t + 999 + k, 1)])
+		a.load_state(saved)
+		ok = ok and play(a, 200, 900) == want
+	check(ok, "回滾重算結果一致")
+
+	var reordered := {}
+	var keys: Array = saved.f[0].keys()
+	keys.reverse()
+	for key in keys:
+		reordered[key] = saved.f[0][key]
+	var shuffled := saved.duplicate(true)
+	shuffled.f[0] = reordered
+	b.load_state(shuffled)
+	check(b.checksum() == sum, "checksum 不受欄位順序影響")
+	b.fighters[0].x += 1
+	check(b.checksum() != sum, "狀態不同 checksum 不同")
+
+	var s := close()
+	run(s, Sim.LK, 0, 3)
+	var snap := s.snapshot()
+	check(snap.f[0].move == "lk" and snap.f[0].act == "kick" and snap.f[0].move_t == 2 and snap.f[0].x == 500,
+		"snapshot 提供像素座標與招式 id")
+	check(s.fighters[0].act == "lk", "snapshot 不改動狀態")
+
+func _test_pad() -> void:
+	check(Pad.stick_bits(Vector2(80, 80)) == Sim.RIGHT | Sim.DOWN and Pad.stick_bits(Vector2(-90, 0)) == Sim.LEFT
+		and Pad.stick_bits(Vector2(0, -90)) == Sim.UP and Pad.stick_bits(Vector2(5, 5)) == 0, "搖桿八方向與死區")
