@@ -23,6 +23,12 @@ static func _base(c: CanvasItem, key: String, at: Vector2, r: float, offset: flo
 	for k in values:
 		node.material.set_shader_parameter(k, values[k])
 
+# 底是子節點，不畫那顆鍵時要一起藏起來（單挑沒有換人鍵）
+static func shown(c: CanvasItem, icon: String, on: bool) -> void:
+	var node: ColorRect = c.get_node_or_null(NodePath("key_" + icon))
+	if node != null:
+		node.visible = on
+
 static func stick(c: CanvasItem, at: Vector2, r: float, dirs: int, offset := 0.0) -> void:
 	var dir := Vector2(int(dirs & 2 != 0) - int(dirs & 1 != 0), int(dirs & 8 != 0) - int(dirs & 4 != 0))
 	_base(c, "stick_base", at, r + 6, offset, {"kind": 1, "tint": Kit.CYAN})

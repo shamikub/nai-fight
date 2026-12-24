@@ -112,7 +112,8 @@ func _draw() -> void:
 	for btn in BUTTONS:
 		if btn[0] == Sim.SWAP:
 			if duo:
-				PadSkin.button(self, btn[2], btn[3], btn[1], ICONS[btn[0]], btn[4], pressed.has(btn[0]), swap_ready)
+				PadSkin.button(self, btn[2], btn[3], btn[1], ICONS[btn[0]], btn[4], pressed.has(btn[0]), swap_ready, -1, margin)
+			PadSkin.shown(self, ICONS[btn[0]], duo)
 			continue
 		var ult: bool = btn[0] == Sim.ULT
 		var ready_part := 1.0 - cooldown if btn[0] == Sim.SHOT else (1.0 if not ult or stocks > 0 else 0.0)
