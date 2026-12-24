@@ -1,0 +1,12 @@
+services:
+  server:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    ports:
+      - "7777:7777/udp"
+    volumes:
+      - players:/data
+    restart: unless-stopped
+volumes:
+  players:
