@@ -84,7 +84,8 @@ Godot 網頁版一定要 HTTPS。憑證有三種，由 `play` 服務依序選用
 三戰兩勝。按鍵：拳、腳、遠程（飛行道具，有冷卻）、技1、技2、必殺（耗 1 格怒氣，最多 3 格、跨回合保留）；
 跳起後可按拳、腳。按住下 = 格擋，擋太多會破防。
 電腦測試按鍵：A/D 移動、W 跳、S 格擋、J 拳、K 腳、L 遠程、U/I 技1/2、O 或空白鍵必殺、H 換人。
-招式數值在 `data/moves/*.json`。介面共用元件在 `scripts/ui/kit.gd`，新頁面請套用。
+八隻角色的招式數值在 `data/moves/*.json`，每隻 6 套連招在 `scripts/sim.gd` 的 `COMBOS`；
+`python3 tools/moves/make_doc.py` 會印出完整招式表（按鍵、數值、特性、連招）。介面共用元件在 `scripts/ui/kit.gd`，新頁面請套用。
 「設定」可以分開調音樂和音效的音量；切到背景時聲音停住，回來接著播。
 「設定」可以開「流暢度顯示」：畫面下方顯示最近一秒的每秒格數和最慢一格的時間。
 手機、網頁與伺服器的版本要一致（目前協定版本 9）。
@@ -112,6 +113,12 @@ naiwahub.com 未標示授權，公開散布 APK 有侵權風險。特效由程�
 `run.sh` 包含模擬規則、回滾一致性、大廳邀請、網頁觀戰、模擬延遲與掉包的測試，以及實際走 UDP 打單挑和雙人換角
 （爛網路與網頁觀戰需要 `python3`）。
 
+改了角色圖、招式或按鍵後，逐一截圖看過（需要 `xvfb-run`）：
+
+    xvfb-run -a godot --path . --rendering-driver opengl3 --audio-driver Dummy --script tests/preview_buttons.gd -- 輸出目錄 [角色,...] [寬x高]
+
+它用觸控事件按過每個鍵和連招，畫格一換就截圖；有動作圖沒出現過、或按鍵出錯招就會失敗。八隻約 1,150 張。
+
 效能量測（不在 `run.sh` 裡）：
 
     xvfb-run -a godot --path . --rendering-driver opengl3 --audio-driver Dummy --script tests/bench_images.gd   # 打 10 場的貼圖記憶體與讀圖時間
@@ -124,6 +131,9 @@ naiwahub.com 未標示授權，公開散布 APK 有侵權風險。特效由程�
 需要 Android SDK、JDK 17 以上和 Godot export templates：
 
     godot --headless --path . --export-debug Android build/naijia-battle.apk
+
+用模擬器測時加 `-gpu swangle`；舊的 SwiftShader 驅動會把標題字畫成空心，手機不會。
+沒有硬體繪圖的模擬器只有約 4 fps，只能確認功能，不能用來判斷手感和流暢度。
 
 ## 目前限制
 
