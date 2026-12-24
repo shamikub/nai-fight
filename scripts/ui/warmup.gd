@@ -1,4 +1,4 @@
-# 啟動時先把對戰中才會第一次用到的東西做完：大字和傷害數字的點陣化、頭像裁切、橫幅的 shader。
+# 啟動時先把對戰中才會第一次用到的東西做完：大字和傷害數字的點陣化、橫幅的 shader。
 # 不先做的話，第一次跳出 ROUND、K.O.、必殺招式名時畫面會頓一下。畫在畫面外，兩個 frame 後自己移除。
 extends Control
 
@@ -15,8 +15,6 @@ var _frames := 0
 func _ready() -> void:
 	position = Vector2(0, -4000)
 	mouse_filter = MOUSE_FILTER_IGNORE
-	for code in Sim.CHARS:
-		Kit.head(code)
 	# 同一個字只會點陣化一次，全部橫幅接成一串就好
 	for row in [[BANNERS, 128], [RESULTS, 150]]:
 		var label := MetalText.new("".join(row[0]), row[1], "gold", 8.0)

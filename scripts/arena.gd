@@ -84,6 +84,8 @@ func reset() -> void:
 	_land = [0.0, 0.0]
 	_turn = [0.0, 0.0]
 	_fx.clear()
+	for n in _fighters + [_tongue]:  # 丟掉舊的繪圖指令，裡面的角色貼圖可能已經釋放
+		n.queue_redraw()
 
 # ---- 事件：比較前後兩格狀態 ----
 
@@ -343,6 +345,8 @@ func _draw_fighter(c: CanvasItem, i: int) -> void:
 	var f: Dictionary = snap.f[i]
 	var code: String = snap.chars[i]
 	var atlas := SpriteAtlas.of(code)
+	if not atlas.loaded():  # 背景讀圖中（開場倒數期間），下一格再畫
+		return
 	var name := _frame(i, atlas)
 	var part: Array = atlas.frames[name]
 	var o := _pose(i, f.move != "" and name.begins_with(f.move + "_"))

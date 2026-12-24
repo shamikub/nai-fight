@@ -169,13 +169,35 @@ static func image(path: String) -> Texture2D:
 static func portrait(code: String) -> Texture2D:
 	return image("res://assets/chars/%s_front.png" % code)
 
-# 頭部裁切範圍（正方形）
+# 只留這些角色的正面圖（進對戰時用），回選單再讀
+static func keep_portraits(codes: Array) -> void:
+	for path: String in _images.keys():
+		if path.ends_with("_front.png") and not path.get_file().trim_suffix("_front.png") in codes:
+			_images.erase(path)
+
+const HEADS := {
+	"xiao": Rect2(259.92, 434.11, 248.16, 248.16),
+	"wa": Rect2(283.42, 353.93, 201.16, 201.16),
+	"dan": Rect2(258.01, 403.94, 250.98, 250.98),
+	"shu": Rect2(253.34, 380.32, 261.32, 261.32),
+}
+
+# 頭部裁切範圍（正方形）。先算好，手機上就不用把壓縮貼圖讀回來；表裡沒有的才現算。
+# 換了正面圖要跟著改，tests/test_images.gd 會檢查並印出正確的值。
 static func head(code: String) -> Rect2:
+	if HEADS.has(code):
+		return HEADS[code]
 	if not _heads.has(code):
-		var used := Rect2(portrait(code).get_image().get_used_rect())
-		var side := used.size.x * 0.94
-		_heads[code] = Rect2(used.position.x + (used.size.x - side) / 2.0, used.position.y - side * 0.06, side, side)
+		var img := portrait(code).get_image()
+		if img.is_compressed():
+			img.decompress()
+		_heads[code] = head_of(img)
 	return _heads[code]
+
+static func head_of(img: Image) -> Rect2:
+	var used := Rect2(img.get_used_rect())
+	var side := used.size.x * 0.94
+	return Rect2(used.position.x + (used.size.x - side) / 2.0, used.position.y - side * 0.06, side, side)
 
 # 六角頭像
 static func avatar(c: CanvasItem, code: String, at: Vector2, r: float, accent: Color, flip := false) -> void:

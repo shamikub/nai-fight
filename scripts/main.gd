@@ -16,6 +16,8 @@ const Invite := preload("res://scripts/ui/invite.gd")
 const Hud := preload("res://scripts/ui/hud.gd")
 const Warmup := preload("res://scripts/ui/warmup.gd")
 const Result := preload("res://scripts/ui/result.gd")
+const PerfMeter := preload("res://scripts/ui/perf_meter.gd")
+const SpriteAtlas := preload("res://scripts/sprite_atlas.gd")
 const SETTINGS := "user://settings.cfg"
 const RETRY_MS := 5000
 
@@ -26,6 +28,8 @@ var pad: Control
 var pages := {}       # home、settings、dojo、lobby
 var popup: Control
 var result: Control   # 勝負演出
+var meter: Control    # 流暢度顯示
+var show_fps := false
 var screen := ""      # pages 的其中一頁，或 match、result
 var session: RefCounted  # 對戰中的 Rollback；null 代表不在對戰
 var side := 0
@@ -108,6 +112,7 @@ func _load_settings() -> void:
 	_keep_apart()
 	avatar = _known(cfg.get_value("ui", "avatar", character))
 	volume = clampf(float(cfg.get_value("ui", "volume", 0.8)), 0.0, 1.0)
+	show_fps = bool(cfg.get_value("ui", "fps", false))
 
 # 舊版存的角色可能已經換掉
 func _known(code: Variant) -> String:
@@ -123,6 +128,7 @@ func _store() -> void:
 	cfg.set_value("net", "partner", partner)
 	cfg.set_value("ui", "avatar", avatar)
 	cfg.set_value("ui", "volume", volume)
+	cfg.set_value("ui", "fps", show_fps)
 	cfg.save(SETTINGS)
 
 func _set_volume(value: float) -> void:
@@ -177,6 +183,9 @@ func _build_ui() -> void:
 	add_child(result)
 	popup = Invite.new()
 	add_child(popup)
+	meter = PerfMeter.new()
+	meter.visible = show_fps
+	add_child(meter)
 	var home: Control = pages.home
 	home.battle.connect(_battle)
 	home.open_settings.connect(_open_settings)
@@ -188,6 +197,11 @@ func _build_ui() -> void:
 	pages.settings.volume_changed.connect(func(v):
 		_set_volume(v)
 		arena.sfx.play("select")
+		_store())
+	pages.settings.show_fps = show_fps
+	pages.settings.fps_toggled.connect(func(on):
+		show_fps = on
+		meter.visible = on
 		_store())
 	var lobby: Control = pages.lobby
 	lobby.open_modes = Net.OPEN_MODES
@@ -226,6 +240,8 @@ func _open(page: String) -> void:
 		pages[key].visible = key == page
 	arena.visible = false
 	arena.reset()
+	if page != "dojo":  # 離開對戰或招式示範就釋放角色圖集
+		SpriteAtlas.keep([])
 	hud.visible = false
 	hud.reset()
 	result.close()
@@ -367,6 +383,7 @@ func _offline(text: String) -> void:
 func _on_started(s: int, chars: Array, stage: int) -> void:
 	var names: Array = hud.names
 	_open("match")
+	Kit.keep_portraits(chars[0] + chars[1] if chars[0] is Array else chars)
 	_round += 1
 	_bot_played = true
 	popup.show_invite({})
@@ -443,7 +460,8 @@ func _on_ended(winner: int, reason: String, state: Dictionary) -> void:
 		get_tree().create_timer(0.4).timeout.connect(func():  # 已經被演出蓋住，不用再畫
 			if screen == "result" and _round == ended_round:
 				arena.visible = false
-				hud.visible = false)
+				hud.visible = false
+				SpriteAtlas.keep([]))
 		await result.finished
 	if screen != "result" or _round != ended_round:
 		return

@@ -125,7 +125,7 @@ func play(index: int) -> void:
 # ---- 演出：和真人一樣按鍵，由對戰規則決定打不打得中 ----
 
 func _restart() -> void:
-	if arena == null or route.is_empty():
+	if arena == null or route.is_empty() or not is_visible_in_tree():  # 看不到就不讀角色圖
 		return
 	var foe := "dan" if chosen != "dan" else "wa"
 	_sim = Sim.new([chosen, foe])

@@ -14,6 +14,8 @@ const BIG := Vector2(372, FLOOR)
 const SMALL := Vector2(968, FLOOR - 26)
 const SKIP_AFTER := 0.9
 
+static var _pending := {}  # 背景讀圖中、還沒取回的路徑
+
 var outcome := "win"      # win、lose、draw
 var _me := {}             # {"code", "name", "kind"}
 var _foe := {}
@@ -59,10 +61,17 @@ func _ready() -> void:
 static func _path(code: String, kind: String) -> String:
 	return "res://assets/result/%s_%s.webp" % [code, kind]
 
-# 一分出勝負就先在背景讀圖，演出開始時才不會卡
+# 一分出勝負就先在背景讀圖，演出開始時才不會卡。
+# 每個要求都要取回一次（重複要求也算），否則拼圖會一直留在記憶體。
 static func warm(code: String, kind: String) -> void:
-	if Data.SHEETS.has("%s_%s" % [code, kind]):
-		ResourceLoader.load_threaded_request(_path(code, kind))
+	var path := _path(code, kind)
+	if Data.SHEETS.has("%s_%s" % [code, kind]) and not _pending.has(path):
+		_pending[path] = true
+		ResourceLoader.load_threaded_request(path)
+
+static func _take(path: String) -> Texture2D:
+	_pending.erase(path)
+	return ResourceLoader.load_threaded_get(path)
 
 func play(result: String, me: Dictionary, foe: Dictionary, score: String, stage: int, seconds: float) -> void:
 	outcome = result
@@ -76,9 +85,9 @@ func play(result: String, me: Dictionary, foe: Dictionary, score: String, stage:
 	_foe.kind = "win" if result == "lose" else "lose"
 	for who in [_me, _foe]:
 		var key := "%s_%s" % [who.code, who.kind]
-		if Data.SHEETS.has(key):
+		if Data.SHEETS.has(key) and not _sheets.has(key):
 			warm(who.code, who.kind)
-			_sheets[key] = ResourceLoader.load_threaded_get(_path(who.code, who.kind))
+			_sheets[key] = _take(_path(who.code, who.kind))
 	_title.text = {"win": "你贏了", "lose": "你輸了", "draw": "平手"}[result]
 	_title.set_palette("gold" if result == "win" else "ice")
 	_paper.clear()
@@ -94,6 +103,8 @@ func close() -> void:
 	visible = false
 	_sheets.clear()
 	_paper.clear()
+	for path in _pending.keys():  # 讀了但沒演到（中途離開）
+		_take(path)
 
 func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.pressed and _t > SKIP_AFTER:

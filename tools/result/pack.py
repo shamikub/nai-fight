@@ -21,7 +21,8 @@ for code in ("xiao", "wa", "dan", "shu"):
         lim = min(1.0, 4096 / (w * cols), 660 / w if kind == "win" else 620 / w)
         cw, ch = int(w * lim), int(h * lim)
         rowsn = -(-len(ims) // cols)
-        sheet = Image.new("RGBA", (cw * cols, ch * rowsn))
+        # 邊長補到 4 的倍數，否則壓縮貼圖匯入時整張會被縮放而變糊
+        sheet = Image.new("RGBA", ((cw * cols + 3) // 4 * 4, (ch * rowsn + 3) // 4 * 4))
         for i, im in enumerate(ims):
             c = im.crop((x0, y0, x1, y1)).resize((cw, ch), Image.LANCZOS)
             sheet.paste(c, (i % cols * cw, i // cols * ch))

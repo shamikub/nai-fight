@@ -36,6 +36,7 @@ Android 1v1 線上格鬥（Godot 4.8）。使用 rollback netcode：手機立即
 跳起後可按拳、腳。按住下 = 格擋，擋太多會破防。
 電腦測試按鍵：A/D 移動、W 跳、S 格擋、J 拳、K 腳、L 遠程、U/I 技1/2、O 或空白鍵必殺、H 換人。
 招式數值在 `data/moves/*.json`。介面共用元件在 `scripts/ui/kit.gd`，新頁面請套用。
+「設定」可以開「流暢度顯示」：畫面下方顯示最近一秒的每秒格數和最慢一格的時間。
 手機與伺服器的版本要一致（目前協定版本 8）。
 
 ## 素材
@@ -57,6 +58,7 @@ naiwahub.com 未標示授權，公開散布 APK 有侵權風險。特效與音�
 
 效能量測（不在 `run.sh` 裡）：
 
+    xvfb-run -a godot --path . --rendering-driver opengl3 --audio-driver Dummy --script tests/bench_images.gd   # 打 10 場的貼圖記憶體與讀圖時間
     godot --headless --path . --script tests/bench_sim.gd                      # 單步、回滾 8 frame 耗時
     GODOT=/path/to/godot tests/bench_load.py 20 40                               # 伺服器 20 場的 CPU、記憶體、延遲
     GODOT=/path/to/godot tests/bench_spectate.py                                 # 觀戰對對戰延遲的影響
