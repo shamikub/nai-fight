@@ -2,18 +2,20 @@
 extends "res://scripts/ui/screen.gd"
 
 const Sim := preload("res://scripts/sim.gd")
+const Audio := preload("res://scripts/audio.gd")
 const Pad := preload("res://scripts/pad.gd")
 const PadSkin := preload("res://scripts/ui/pad_skin.gd")
 
 signal saved(nickname: String, avatar: String, address: String)
-signal volume_changed(value: float)
+signal volume_changed(bus: String, value: float)
 signal fps_toggled(on: bool)
 
 var avatar_code := "wa"
 var show_fps := false
 var name_field := LineEdit.new()
 var address_field := LineEdit.new()
-var volume := HSlider.new()
+var music := HSlider.new()
+var sfx := HSlider.new()
 var _panel: Control
 var _save: Button
 var _note := ""
@@ -36,10 +38,13 @@ func _ready() -> void:
 	address_field.virtual_keyboard_type = LineEdit.KEYBOARD_TYPE_URL
 	_place(address_field, Rect2(704, 232, 500, 64))
 	address_field.visible = not _web
-	volume.max_value = 1.0
-	volume.step = 0.05
-	volume.value_changed.connect(func(v): volume_changed.emit(v))
-	_place(volume, Rect2(776, 452, 350, 48))
+	for row in [[music, Audio.MUSIC, 390], [sfx, Audio.SFX, 446]]:
+		var slider: HSlider = row[0]
+		var bus: String = row[1]
+		slider.max_value = 1.0
+		slider.step = 0.05
+		slider.value_changed.connect(func(v): volume_changed.emit(bus, v))
+		_place(slider, Rect2(792, row[2], 330, 48))
 	for k in Sim.CHARS.size():
 		var code: String = Sim.CHARS[k]
 		var b := Button.new()
@@ -65,11 +70,12 @@ func _place(c: Control, r: Rect2) -> void:
 	c.size = r.size
 	add_child(c)
 
-func open(nickname: String, avatar: String, address: String, sound: float, hint := "") -> void:
+func open(nickname: String, avatar: String, address: String, music_volume: float, sfx_volume: float, hint := "") -> void:
 	name_field.text = nickname
 	avatar_code = avatar
 	address_field.text = address
-	volume.set_value_no_signal(sound)
+	music.set_value_no_signal(music_volume)
+	sfx.set_value_no_signal(sfx_volume)
 	note(hint, hint == "")
 
 func note(text: String, good: bool) -> void:
@@ -97,15 +103,17 @@ func _draw_panel() -> void:
 	if _web:
 		Kit.heading(c, "鍵盤操作", Vector2(704, 204))
 		for k in Pad.KEY_HELP.size():
-			var at := Vector2(722 + k % 4 * 124, 246 + k / 4 * 54)
+			var at := Vector2(722 + k % 4 * 124, 242 + k / 4 * 44)
 			PadSkin.keycap(c, Pad.KEY_HELP[k][0], at)
 			Kit.text(c, Pad.KEY_HELP[k][1], at + Vector2(24, 7), 20, Kit.TEXT, -1, HORIZONTAL_ALIGNMENT_LEFT, 700)
 	else:
 		Kit.heading(c, "伺服器位址", Vector2(704, 204))
 		Kit.text(c, "和朋友填同一個位址，才會在同一個大廳。", Vector2(704, 334), 18, Kit.DIM)
-	Kit.heading(c, "音量", Vector2(704, 420))
-	Kit.icon(c, "sound", Vector2(728, 476), 20, Kit.CYAN)
-	Kit.text(c, "%d%%" % roundi(volume.value * 100), Vector2(1130, 486), 26, Kit.TEXT, 74, HORIZONTAL_ALIGNMENT_RIGHT, 900, true)
+	Kit.heading(c, "音量", Vector2(704, 376))
+	for row in [[music, "音樂", 414], [sfx, "音效", 470]]:
+		var y: int = row[2]
+		Kit.text(c, row[1], Vector2(704, y + 8), 22, Kit.TEXT, -1, HORIZONTAL_ALIGNMENT_LEFT, 700)
+		Kit.text(c, "%d%%" % roundi(row[0].value * 100), Vector2(1130, y + 9), 26, Kit.TEXT, 74, HORIZONTAL_ALIGNMENT_RIGHT, 900, true)
 	for k in Sim.CHARS.size():
 		var code: String = Sim.CHARS[k]
 		var on := code == avatar_code
