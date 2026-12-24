@@ -14,7 +14,8 @@ const CHARS := ["long", "wa", "dan", "shu"]
 const TICKS := 60
 const ROUND_TICKS := 99 * TICKS
 const MAX_HP := 180
-const MAX_METER := 100          # 氣條滿了才能放大招
+const METER_STOCK := 100        # 一格怒氣；必殺耗一格（招式資料的 cost）
+const MAX_METER := 3 * METER_STOCK
 const ROUNDS_TO_WIN := 2        # 三戰兩勝
 const ROUND_PAUSE := 150        # KO 後停多久換下一回合
 const INTRO_TICKS := 90         # 回合開始前的倒數，期間不能動
@@ -399,7 +400,8 @@ func _apply_hit(i: int, mv: Dictionary) -> void:
 	o.low = o.prev & DOWN != 0
 	if _guards(o, f.x, mv.height):
 		o.hp = maxi(o.hp - mv.chip, 0)
-		_gain(f, mv.damage / 2)
+		if mv.cost == 0:  # 必殺不論打中或被擋都不回氣，剛好耗一格
+			_gain(f, mv.damage / 2)
 		_gain(o, mv.damage / 2)
 		o.stun = mv.blockstun
 		_set_act(o, "crouch_block" if o.low else "block")
@@ -471,6 +473,10 @@ func checksum() -> int:
 	for byte in var_to_bytes(values):
 		h = ((h ^ byte) * 16777619) & 0xffffffff
 	return h
+
+# 怒氣值換成可用的格數
+static func stocks(meter: int) -> int:
+	return meter / METER_STOCK
 
 # 畫面用：座標換成像素。出招中的角色 move = 招式 id、move_t = 招式進行到第幾 tick
 func snapshot() -> Dictionary:

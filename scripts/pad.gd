@@ -23,7 +23,7 @@ const KEYS := {KEY_A: Sim.LEFT, KEY_D: Sim.RIGHT, KEY_W: Sim.UP, KEY_S: Sim.DOWN
 const SECTORS := [Sim.RIGHT, Sim.RIGHT | Sim.DOWN, Sim.DOWN, Sim.LEFT | Sim.DOWN,
 	Sim.LEFT, Sim.LEFT | Sim.UP, Sim.UP, Sim.RIGHT | Sim.UP]
 
-var meter_full := false
+var stocks := 0  # 可用的怒氣格數
 var _touches := {}
 var _stick_finger := -1  # 控制方向的手指，滑出圓圈仍然算方向
 
@@ -95,7 +95,12 @@ func _draw() -> void:
 	for btn in BUTTONS:
 		var on: bool = pressed.has(btn[0])
 		var colour: Color = btn[4]
-		var dim: bool = btn[1] == "必殺" and not meter_full
+		var ult: bool = btn[1] == "必殺"
+		var dim: bool = ult and stocks == 0
 		draw_circle(btn[2], btn[3], Color(colour, 0.5) if on else Color(0.02, 0.08, 0.15, 0.3))
 		draw_arc(btn[2], btn[3], 0, TAU, 48, Color(colour, 0.3 if dim else 0.95), 3 if dim else 4)
 		draw_string(ThemeDB.fallback_font, btn[2] + Vector2(-btn[3], 10), btn[1], HORIZONTAL_ALIGNMENT_CENTER, btn[3] * 2, 26, Color(1, 1, 1, 0.45 if dim else 0.95))
+		if ult:  # 鍵下半部的三格：亮幾格就能放幾次
+			for k in Sim.MAX_METER / Sim.METER_STOCK:
+				var cell := Rect2(btn[2] + Vector2(-32 + k * 23, 22), Vector2(18, 10))
+				draw_rect(cell, colour if k < stocks else Color(1, 1, 1, 0.18))

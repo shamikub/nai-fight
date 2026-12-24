@@ -1,61 +1,77 @@
-# 主選單：選角色、暱稱、伺服器位址、招式表。
+# 主選單：選角色（含特色、招式與連招說明）、暱稱、伺服器位址。
 extends Control
 
 const Sim := preload("res://scripts/sim.gd")
 const Arena := preload("res://scripts/arena.gd")
-const INFO := {"long": "均衡型・升龍與衝拳", "wa": "長距離・鋼索舌拉人", "dan": "重型・傷害高動作慢", "shu": "速攻型・移動快連段長"}
+const INFO := {"long": "均衡型", "wa": "長距離型", "dan": "重擊型", "shu": "速攻型"}
+const TRAITS := {
+	"long": ["各種距離都能打，招式平均、好上手。", "用技1衝拳壓制，對手跳過來就用技2升龍。"],
+	"wa": ["手腳最長，適合站遠一點戳人。身形瘦高。", "技1舌頭打中會把對手拉到面前，再接拳腳。"],
+	"dan": ["單下傷害最高，但出手和走路都慢、身體寬。", "抓對手收招的空檔重擊；重腳能直接踢倒人。"],
+	"shu": ["走路最快、出手最快，單下傷害低、手短。", "貼身靠長連招累積傷害。"],
+}
+# 技1、技2、技3、必殺的名稱與用法；傷害、下段、倒地等由招式資料標出
+const SKILLS := {
+	"long": [["衝拳", "向前重擊"], ["升龍", "對空、出手快"], ["掃尾", "偷下盤"], ["光束", "超長距離"]],
+	"wa": [["鋼索舌", "遠距離抓人"], ["蛙跳頂", "對空"], ["長鞭", "中距離牽制"], ["巨舌", "幾乎打全場"]],
+	"dan": [["蛋殼衝撞", "慢但很痛"], ["頂飛", "對空、出手快"], ["震地", "遠距離偷下盤"], ["大爆發", "傷害最高"]],
+	"shu": [["突刺", "快速貼近"], ["竄天", "對空"], ["尾掃", "偷下盤"], ["亂打", "出手最快的必殺"]],
+}
+const SKILL_IDS := ["sp1", "sp2", "sp3", "ult"]
+const SKILL_KEYS := ["技1", "技2", "技3", "必殺"]
 const INPUT_NAMES := {"lp": "輕拳", "hp": "重拳", "lk": "輕腳", "hk": "重腳", "c_lp": "↓輕拳", "c_hp": "↓重拳",
 	"c_lk": "↓輕腳", "c_hk": "↓重腳", "j_lp": "跳輕拳", "j_hp": "跳重拳", "j_lk": "跳輕腳", "j_hk": "跳重腳",
 	"sp1": "技1", "sp2": "技2", "sp3": "技3", "ult": "必殺"}
+const TEXT := Color(0.85, 0.95, 1.0)
+const DIM := Color(0.55, 0.72, 0.85)
 
 signal picked(code: String)
 
 var chosen := "long"
-var side_box: VBoxContainer  # 右半邊的輸入欄位由 main.gd 放進來
+var side_box: VBoxContainer  # 右邊的輸入欄位由 main.gd 放進來
 var _cards := {}
-var _help: Control
-var _help_text: Label
+var _detail: Control
 
 func _ready() -> void:
 	size = Vector2(1280, 720)
 	var title := Label.new()
 	title.text = "奶 家 大 戰"
-	title.add_theme_font_size_override("font_size", 68)
+	title.add_theme_font_size_override("font_size", 52)
 	title.add_theme_color_override("font_color", Color(0.55, 0.95, 1.0))
-	title.add_theme_constant_override("outline_size", 14)
+	title.add_theme_constant_override("outline_size", 12)
 	title.add_theme_color_override("font_outline_color", Color(0.02, 0.1, 0.22))
-	title.position = Vector2(0, 14)
-	title.size = Vector2(1280, 90)
+	title.position = Vector2(0, 6)
+	title.size = Vector2(1280, 70)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	add_child(title)
 	for k in Sim.CHARS.size():
 		var code: String = Sim.CHARS[k]
 		var card := Button.new()
-		card.position = Vector2(60 + (k % 2) * 300, 120 + (k / 2) * 290)
-		card.size = Vector2(280, 270)
+		card.position = Vector2(24 + k * 205, 82)
+		card.size = Vector2(195, 172)
+		card.clip_contents = true
 		card.pressed.connect(select.bind(code))
 		card.draw.connect(_draw_card.bind(card, code))
 		add_child(card)
 		_cards[code] = card
+	_detail = Control.new()
+	_detail.position = Vector2(24, 264)
+	_detail.size = Vector2(810, 444)
+	_detail.draw.connect(_draw_detail)
+	add_child(_detail)
 	side_box = VBoxContainer.new()
-	side_box.position = Vector2(700, 130)
-	side_box.custom_minimum_size = Vector2(520, 0)
-	side_box.size = Vector2(520, 0)
+	side_box.position = Vector2(854, 82)
+	side_box.custom_minimum_size = Vector2(402, 0)
+	side_box.size = Vector2(402, 0)
 	side_box.add_theme_constant_override("separation", 14)
 	add_child(side_box)
-	var help := Button.new()
-	help.text = "招式表"
-	help.position = Vector2(1080, 30)
-	help.size = Vector2(150, 56)
-	help.pressed.connect(_show_help)
-	add_child(help)
-	_build_help()
 	select(chosen)
 
 func select(code: String) -> void:
 	chosen = code
 	for c in _cards:
 		_cards[c].queue_redraw()
+	_detail.queue_redraw()
 	picked.emit(code)
 
 func _draw_card(card: Button, code: String) -> void:
@@ -64,42 +80,57 @@ func _draw_card(card: Button, code: String) -> void:
 	card.draw_rect(Rect2(Vector2.ZERO, card.size), Color(0.02, 0.07, 0.14, 0.86))
 	if on:
 		card.draw_rect(Rect2(Vector2.ZERO, card.size), Color(colour, 0.22))
-	card.draw_rect(Rect2(Vector2.ZERO, card.size), colour if on else Color(colour, 0.35), false, 5 if on else 2)
 	var tex: Texture2D = load("res://assets/chars/%s_front.png" % code)
-	card.draw_texture_rect(tex, Rect2(-40, -108, 360, 360), false)
+	card.draw_texture_rect(tex, Rect2(-23, -62, 240, 240), false)
+	card.draw_rect(Rect2(0, 146, 195, 26), Color(0.01, 0.04, 0.09, 0.82))  # 型別字底，避免和角色疊在一起
+	card.draw_rect(Rect2(Vector2.ZERO, card.size), colour if on else Color(colour, 0.35), false, 5 if on else 2)
 	var font := ThemeDB.fallback_font
-	card.draw_string(font, Vector2(14, 36), Arena.CHAR_NAMES[code], HORIZONTAL_ALIGNMENT_LEFT, -1, 32, colour)
-	card.draw_string(font, Vector2(0, 256), INFO[code], HORIZONTAL_ALIGNMENT_CENTER, 280, 19, Color(0.85, 0.95, 1.0))
+	card.draw_string(font, Vector2(10, 30), Arena.CHAR_NAMES[code], HORIZONTAL_ALIGNMENT_LEFT, -1, 28, colour)
+	card.draw_string(font, Vector2(0, 164), INFO[code], HORIZONTAL_ALIGNMENT_CENTER, 195, 18, TEXT)
 
-func _build_help() -> void:
-	_help = ColorRect.new()
-	_help.color = Color(0.01, 0.04, 0.09, 0.97)
-	_help.size = Vector2(1280, 720)
-	_help.visible = false
-	add_child(_help)
-	_help_text = Label.new()
-	_help_text.position = Vector2(80, 40)
-	_help_text.add_theme_font_size_override("font_size", 26)
-	_help.add_child(_help_text)
-	var close := Button.new()
-	close.text = "返回"
-	close.position = Vector2(1080, 620)
-	close.size = Vector2(150, 64)
-	close.pressed.connect(func(): _help.visible = false)
-	_help.add_child(close)
+# 四個技能的 [按鍵, 名稱, 說明]
+static func skill_rows(code: String) -> Array:
+	var rows := []
+	for k in SKILL_IDS.size():
+		var mv: Dictionary = Sim.character(code).moves[SKILL_IDS[k]]
+		var tags := ["傷害%d" % mv.damage]
+		if mv.height == "low":
+			tags.append("下段")
+		if mv.knockdown:
+			tags.append("倒地")
+		if mv.push < 0:
+			tags.append("拉近")
+		if mv.cost > 0:
+			tags.append("耗1格怒氣")
+		rows.append([SKILL_KEYS[k], SKILLS[code][k][0], "%s｜%s" % [SKILLS[code][k][1], "・".join(PackedStringArray(tags))]])
+	return rows
 
-func combo_text(code: String) -> String:
-	var lines := ["%s 的連招（打中後接著按下一招）" % Arena.CHAR_NAMES[code], ""]
-	var n := 0
-	for route: String in Sim.COMBOS[code]:
-		n += 1
-		var names := Array(route.split(" ")).map(func(id): return INPUT_NAMES[id])
-		lines.append("%d.  %s" % [n, "  →  ".join(PackedStringArray(names))])
-	lines.append_array(["", "後退＝防禦；下＋後退＝蹲防（擋下段）。跳攻擊要站著擋。",
-		"技1／2／3 也可以用搖桿指令：↓↘→＋輕拳、→↓↘＋重拳、↓↙←＋輕腳。",
-		"氣條滿了按「必殺」。三戰兩勝。"])
-	return "\n".join(PackedStringArray(lines))
+static func combo_lines(code: String) -> Array:
+	return Sim.COMBOS[code].map(func(route: String):
+		return " → ".join(PackedStringArray(Array(route.split(" ")).map(func(id): return INPUT_NAMES[id]))))
 
-func _show_help() -> void:
-	_help_text.text = combo_text(chosen)
-	_help.visible = true
+func _text(at: Vector2, text: String, font_size: int, colour := TEXT) -> void:
+	_detail.draw_string(ThemeDB.fallback_font, at, text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, colour)
+
+func _draw_detail() -> void:
+	var colour: Color = Arena.COLORS[chosen]
+	_detail.draw_rect(Rect2(Vector2.ZERO, _detail.size), Color(0.02, 0.07, 0.14, 0.92))
+	_detail.draw_rect(Rect2(Vector2.ZERO, _detail.size), Color(colour, 0.6), false, 2)
+	_text(Vector2(18, 34), "%s・%s" % [Arena.CHAR_NAMES[chosen], INFO[chosen]], 26, colour)
+	for k in TRAITS[chosen].size():
+		_text(Vector2(18, 64 + k * 26), TRAITS[chosen][k], 19)
+	_detail.draw_line(Vector2(18, 104), Vector2(792, 104), Color(colour, 0.35), 1)
+	_text(Vector2(18, 130), "招式（按右下角的鍵）", 20, colour)
+	var y := 160.0
+	for row in skill_rows(chosen):
+		_text(Vector2(18, y), row[0], 21, Color(1.0, 0.45, 0.65) if row[0] == "必殺" else Color(1.0, 0.8, 0.3))
+		_text(Vector2(74, y), row[1], 20)
+		_text(Vector2(74, y + 23), row[2], 17, DIM)
+		y += 54
+	_text(Vector2(430, 130), "連招（打中後接著按）", 20, colour)
+	var lines := combo_lines(chosen)
+	for k in lines.size():
+		_text(Vector2(430, 162 + k * 34), "%d. %s" % [k + 1, lines[k]], 19)
+	_detail.draw_line(Vector2(18, 374), Vector2(792, 374), Color(colour, 0.35), 1)
+	_text(Vector2(18, 400), "↓＋拳腳＝蹲攻擊（↓重腳掃倒）；跳起後按拳腳＝跳攻擊。後退＝防禦，下＋後退＝蹲防（擋下段）。", 16, DIM)
+	_text(Vector2(18, 426), "出招、挨打都累積怒氣，最多 3 格、下一回合保留；必殺耗 1 格。三戰兩勝。", 16, DIM)

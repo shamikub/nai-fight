@@ -59,8 +59,10 @@ func _init() -> void:
 	_test_commands()
 	_test_combos()
 	_test_routes()
+	_test_button_routes()
 	_test_round()
 	_test_match()
+	_test_rage()
 	_test_state()
 	_test_pad()
 	print("failures=%d" % failures)
@@ -337,7 +339,75 @@ func _test_match() -> void:
 	s = close(600)
 	s.fighters[0].meter = Sim.MAX_METER
 	s.step([Sim.HP | Sim.HK, 0])
-	check(s.fighters[0].act == "ult" and s.fighters[0].meter == 0, "大招消耗整條氣")
+	check(s.fighters[0].act == "ult" and s.fighters[0].meter == Sim.MAX_METER - Sim.METER_STOCK, "大招消耗一格怒氣")
+
+func _test_rage() -> void:
+	check(Sim.MAX_METER == 3 * Sim.METER_STOCK, "怒氣最多 3 格")
+	for c in Sim.CHARS:
+		check(Sim.character(c).moves.ult.cost == Sim.METER_STOCK, "%s 必殺耗一格" % c)
+	var s := close(600)
+	s.fighters[0].meter = Sim.METER_STOCK - 1
+	s.step([Sim.HP | Sim.HK, 0])
+	check(s.fighters[0].act != "ult" and s.fighters[0].meter == Sim.METER_STOCK - 1, "不滿一格放不出必殺")
+	s = close(600)
+	s.fighters[0].meter = Sim.MAX_METER
+	for n in 3:
+		s.step([Sim.HP | Sim.HK, 0])
+		check(s.fighters[0].act == "ult" and Sim.stocks(s.fighters[0].meter) == 2 - n, "連放第 %d 次必殺，剩 %d 格" % [n + 1, 2 - n])
+		run(s, 0, 0, s.move(0, "ult").total + 1)
+	s.step([Sim.HP | Sim.HK, 0])
+	check(s.fighters[0].act != "ult", "三格用完就放不出")
+	for guard in [0, Sim.RIGHT]:
+		s = close()
+		s.fighters[0].meter = Sim.MAX_METER
+		run(s, Sim.HP | Sim.HK, guard, 1)
+		run(s, 0, guard, 60)
+		check(s.fighters[1].hp < Sim.MAX_HP and s.fighters[0].meter == Sim.MAX_METER - Sim.METER_STOCK,
+			"必殺%s都剛好耗一格" % ("打中" if guard == 0 else "被擋"))
+	s = close()
+	s.fighters[0].meter = Sim.MAX_METER - 1
+	run(s, Sim.LP, 0, 20)
+	check(s.fighters[0].meter == Sim.MAX_METER, "怒氣不超過上限")
+	s = close()
+	s.rounds_to_win = 2
+	s.fighters[0].meter = 250
+	s.fighters[1].meter = 130
+	s.fighters[1].hp = 1
+	run(s, Sim.LP, 0, 20)
+	var kept := [s.fighters[0].meter, s.fighters[1].meter]
+	run(s, 0, 0, Sim.ROUND_PAUSE)
+	check(s.round_no == 2 and kept[0] > 250 and s.fighters[0].meter == kept[0] and s.fighters[1].meter == kept[1], "怒氣跨回合保留")
+	var copy := Sim.new()
+	copy.load_state(s.save_state())
+	check(copy.fighters[0].meter == kept[0] and copy.checksum() == s.checksum(), "怒氣格數隨存讀狀態保留")
+
+# 手機上技能鍵是兩鍵同按，不搖指令：每套連招用按鍵也要接得上
+func _test_button_routes() -> void:
+	var chords := {}
+	for chord in Sim.CHORDS:
+		chords[chord[1]] = chord[0]
+	for c in Sim.COMBOS:
+		var bad := []
+		for route: String in Sim.COMBOS[c]:
+			var s := close(130, [c, "long"])
+			s.fighters[0].meter = Sim.METER_STOCK
+			var prev := ""
+			var ok := true
+			for id in route.split(" "):
+				while prev != "" and s.fighters[0].act == prev and not s.fighters[0].hit and s.fighters[0].t < s.move(0, prev).total - 1:
+					s.step([0, 0])
+				var mv := s.move(0, id)
+				s.step([chords.get(id, mv.button | (Sim.DOWN if mv.stance == "crouch" else 0)), 0])
+				for tick in Sim.BUFFER:
+					if s.fighters[0].act == id:
+						break
+					s.step([0, 0])
+				ok = ok and s.fighters[0].act == id
+				prev = id
+			run(s, 0, 0, s.move(0, prev).startup + s.move(0, prev).active)
+			if not ok or s.fighters[1].combo != route.split(" ").size():
+				bad.append(route)
+		check(bad.is_empty(), "%s 連招用手機按鍵接得上 %s" % [c, bad])
 
 func _test_state() -> void:
 	var a := close(130, ["dan", "shu"])
