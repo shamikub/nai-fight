@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>奶家大戰 · 觀戰</title>
+<link rel="stylesheet" href="/style.css">
+<link rel="icon" href="/assets/xiao_front.png">
+</head>
+<body>
+<header>
+  <h1>奶家大戰 <small>觀戰</small></h1>
+  <span id="status">連線中…</span>
+</header>
+<main id="lobby">
+  <ul id="matches"></ul>
+  <p id="empty" hidden>目前沒有進行中的對戰，開打後會自動出現。</p>
+</main>
+<main id="watch" hidden>
+  <div class="bar">
+    <button id="back" type="button">← 對戰清單</button>
+    <span id="versus"></span>
+  </div>
+  <canvas id="stage" width="1280" height="720"></canvas>
+  <div id="cards"></div>
+</main>
+<script src="/app.js"></script>
+</body>
+</html>
