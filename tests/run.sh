@@ -8,6 +8,9 @@ PORT=${PORT:-7788}
 "$G" --headless --path . --import >/dev/null 2>&1
 "$G" --headless --path . --script tests/test_sim.gd
 "$G" --headless --path . --script tests/test_net.gd
+lobby_log=$(mktemp)
+"$G" --headless --path . --script tests/test_lobby.gd 2>&1 | tee "$lobby_log"
+! grep -E 'SCRIPT ERROR' "$lobby_log"
 
 # 一台伺服器 + 兩個客戶端實際走網路打一場
 log=$(mktemp -d)
@@ -40,6 +43,21 @@ if command -v python3 >/dev/null; then
 else
 	echo "沒有 python3，略過爛網路實測"
 fi
+
+# 透過大廳邀請打一場（走手機端的畫面流程），打完雙方回到大廳
+timeout 120 "$G" --headless --path . -- --test-client "127.0.0.1:$PORT" --name 受邀 --accept --home >"$log/a" 2>&1 &
+a=$!
+timeout 120 "$G" --headless --path . -- --test-client "127.0.0.1:$PORT" --name 邀請 --invite 受邀 >"$log/b" 2>&1
+wait $a
+echo "== 大廳邀請（受邀方停在首頁）"
+grep -h -E '^test:' "$log/a" "$log/b"
+grep -q 'test: invite on home' "$log/a"
+for f in a b; do
+	grep -q 'test: names=邀請,受邀' "$log/$f"
+	grep -q 'test: back in lobby' "$log/$f"
+done
+! grep -E 'SCRIPT ERROR|^ERROR' "$log/server" "$log/a" "$log/b"
+
 grep -E '^(match|resync|server)' "$log/server"
 ! grep -q '^resync' "$log/server"
 echo "network test OK"

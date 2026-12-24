@@ -1,4 +1,4 @@
-# 連線層：伺服器負責配對、立刻轉發輸入、跑權威模擬；手機端用 rollback.gd 預測與回滾。
+# 連線層：伺服器負責大廳（名單、邀請、配對）、立刻轉發輸入、跑權威模擬；手機端用 rollback.gd 預測與回滾。
 # 對戰中的輸入走 unreliable（靠封包內的冗餘輸入補掉包），其餘走 reliable。
 extends Node
 
@@ -6,10 +6,13 @@ const Sim := preload("res://scripts/sim.gd")
 const Match := preload("res://scripts/match.gd")
 const Gate := preload("res://scripts/auth/gate.gd")
 const DEFAULT_PORT := 7777
-const PROTOCOL := 5
+const PROTOCOL := 6
 const STAGES := 3
 const IDLE_TIMEOUT_MS := 10000  # 對戰中這麼久沒送輸入就判離線
 const PING_EVERY_MS := 500
+const INVITE_TIMEOUT_MS := 30000
+const MODES := ["solo", "duo"]   # 單挑、雙人換角
+const OPEN_MODES := ["solo"]     # 雙人換角做好後加進來 (SHAM-66)
 
 signal status(text: String)
 signal match_started(side: int, chars: Array, stage: int)
@@ -17,13 +20,27 @@ signal inputs_received(first: int, inputs: PackedByteArray, has: int, advantage:
 signal state_corrected(frame: int, state: Dictionary)
 signal match_ended(winner: int, reason: String, state: Dictionary)
 signal connection_lost(text: String)
+# 畫面要用的介面（大廳頁、邀請彈窗只需要這些）：
+# 上線 join(位址, 埠)、下線 leave()；連上並通過驗證就列入名單，不必停在大廳頁。
+# 送給伺服器（.rpc_id(1, …)）：invite_player(peer id, 模式)、answer_invite(編號, 接受)、
+#   cancel_invite(編號)、set_character(代號)、find_match(開或關)
+# players: [[peer id, 暱稱, ID 短碼, 對戰中]]（含自己）
+# me: {"id", "char", "waiting",
+#      "invite": {} 或 {"serial", "incoming", "name", "tag", "mode", "left_ms"}}
+signal lobby_changed(players: Array, me: Dictionary)
+signal notice(text: String)
+signal refused(text: String)  # 伺服器不讓這支手機上線（版本、身分）；不要自動重連
 
-var waiting := 0          # 伺服器：等待配對的 peer id（0 = 沒有人）
-var waiting_char := "xiao"
+var waiting := 0          # 伺服器：等待快速配對的 peer id（0 = 沒有人）
+var lobby := {}           # 伺服器：在大廳或對戰中的玩家，peer id -> {"char"}
+var invites := {}         # 伺服器：邀請編號 -> {"from", "to", "mode", "until"}；每人同時最多牽涉一個
+var invite_ms := INVITE_TIMEOUT_MS
+var _serial := 0
 var character := "xiao"    # 手機端：選的角色
 var _stage := 0
 var matches := {}         # 伺服器：peer id -> {match, peers, seen}
 var ping_ms := -1         # 手機端：到伺服器的來回時間
+var online := false       # 手機端：已列入線上名單
 var _last_ping := 0
 var identity: RefCounted  # 手機端：暱稱與金鑰
 var gate: Node = Gate.new()
@@ -43,6 +60,8 @@ func start_server(port: int) -> Error:
 		return ERR_CANT_CREATE
 	multiplayer.multiplayer_peer = peer
 	multiplayer.peer_disconnected.connect(_on_peer_left)
+	# 斷線要在幾秒內發現，名單和邀請才不會卡著（ENet 預設最久 30 秒）
+	multiplayer.peer_connected.connect(func(id): peer.get_peer(id).set_timeout(32, 3000, 8000))
 	Engine.max_fps = 1000  # 收到封包後 1ms 內處理，又不會占滿一顆 CPU
 	print("server listening on udp %d" % port)
 	return OK
@@ -54,6 +73,7 @@ func join(address: String, port: int) -> Error:
 	if err != OK:
 		return err
 	ping_ms = -1
+	peer.get_peer(1).set_timeout(32, 3000, 8000)  # 連不上或斷線幾秒內就知道，才能重試
 	gate.attach_client(multiplayer, identity, _on_rejected)
 	multiplayer.multiplayer_peer = peer
 	multiplayer.connected_to_server.connect(_on_connected)
@@ -69,10 +89,12 @@ func leave() -> void:
 	if multiplayer.multiplayer_peer is ENetMultiplayerPeer:
 		multiplayer.multiplayer_peer.close()
 	multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
+	online = false
+	ping_ms = -1
 
 func _on_connected() -> void:
-	status.emit("已連上伺服器，等待對手…")
-	find_match.rpc_id(1, PROTOCOL, character)
+	status.emit("已連上伺服器，進入大廳…")
+	enter_lobby.rpc_id(1, PROTOCOL, character)
 
 func _on_failed() -> void:
 	leave()
@@ -80,7 +102,7 @@ func _on_failed() -> void:
 
 func _on_rejected(reason: String) -> void:
 	leave()
-	connection_lost.emit(reason)
+	refused.emit(reason)
 
 func _on_server_gone() -> void:
 	leave()
@@ -89,31 +111,172 @@ func _on_server_gone() -> void:
 # ---- 伺服器 ----
 
 @rpc("any_peer", "call_remote", "reliable")
-func find_match(version: int, choice: String) -> void:
+func enter_lobby(version: int, choice: String) -> void:
 	if not multiplayer.is_server():
 		return
 	var id := multiplayer.get_remote_sender_id()
 	if version != PROTOCOL:
-		ended.rpc_id(id, -1, "版本不符，請更新 App", {})
+		refuse.rpc_id(id, "版本不符，請更新 App")
 		return
-	if matches.has(id) or waiting == id or not choice in Sim.CHARS:
+	if lobby.has(id) or not gate.players.has(id) or not choice in Sim.CHARS:
 		return
-	if waiting == 0:
+	for other in lobby.keys():  # 同一把金鑰重連（例如斷網後）：舊連線移出名單
+		if gate.players.has(other) and gate.players[other].id == gate.players[id].id:
+			_on_peer_left(other)
+			if _reachable(other):
+				refuse.rpc_id(other, "這個身分在別的地方上線了")
+	lobby[id] = {"char": choice}
+	_push_lobby()
+
+# 回傳送出 RPC 的大廳玩家；不在大廳或正在對戰回傳 0
+func _idle_sender() -> int:
+	if not multiplayer.is_server():
+		return 0
+	var id := multiplayer.get_remote_sender_id()
+	return id if lobby.has(id) and not matches.has(id) else 0
+
+@rpc("any_peer", "call_remote", "reliable")
+func set_character(choice: String) -> void:
+	var id := _idle_sender()
+	if id != 0 and choice in Sim.CHARS:
+		lobby[id].char = choice
+		_push_lobby()
+
+# 快速配對：和下一個也按快速配對的人開打
+@rpc("any_peer", "call_remote", "reliable")
+func find_match(on: bool) -> void:
+	var id := _idle_sender()
+	if id == 0:
+		return
+	if not on:
+		if waiting == id:
+			waiting = 0
+	elif waiting != 0 and waiting != id:
+		_start(waiting, id)
+		return
+	elif _invite_of(id) == 0:
 		waiting = id
-		waiting_char = choice
+	_push_lobby()
+
+# 邀請者一律是送出這個 RPC 的連線（已通過金鑰驗證），客戶端無法指定成別人
+@rpc("any_peer", "call_remote", "reliable")
+func invite_player(target: int, mode: String) -> void:
+	var id := _idle_sender()
+	if id == 0 or target == id or not mode in MODES:
 		return
-	var chars := [waiting_char, choice]
+	if not mode in OPEN_MODES:
+		_say(id, "雙人換角尚未開放")
+		return
+	if not lobby.has(target):
+		_say(id, "對方已離線")
+		return
+	var mine := _invite_of(id)
+	if mine != 0:
+		if invites[mine].from == target and invites[mine].mode == mode:  # 同時互邀同一模式：直接開始
+			_start(target, id, mode)
+		else:
+			_say(id, "請先回覆或取消目前的邀請")
+		return
+	if matches.has(target) or _invite_of(target) != 0:
+		_say(id, "對方忙線中")
+		return
+	if waiting == id:
+		waiting = 0
+	_serial += 1
+	invites[_serial] = {"from": id, "to": target, "mode": mode, "until": Time.get_ticks_msec() + invite_ms}
+	_push_lobby()
+
+# 用編號指定要回覆哪一個邀請，晚到的回覆不會接到後來的別人
+@rpc("any_peer", "call_remote", "reliable")
+func answer_invite(serial: int, yes: bool) -> void:
+	var id := _idle_sender()
+	if id == 0:
+		return
+	if not invites.has(serial) or invites[serial].to != id:
+		_say(id, "邀請已失效")
+		return
+	var from: int = invites[serial].from
+	if yes:
+		_start(from, id, invites[serial].mode)
+		return
+	invites.erase(serial)
+	_say(from, "%s 拒絕了邀請" % gate.players[id].name)
+	_push_lobby()
+
+@rpc("any_peer", "call_remote", "reliable")
+func cancel_invite(serial: int) -> void:
+	var id := _idle_sender()
+	if id == 0 or not invites.has(serial) or invites[serial].from != id:
+		return
+	_say(invites[serial].to, "%s 取消了邀請" % gate.players[id].name)
+	invites.erase(serial)
+	_push_lobby()
+
+func _invite_of(id: int) -> int:
+	for serial in invites:
+		if invites[serial].from == id or invites[serial].to == id:
+			return serial
+	return 0
+
+# first 是 0 號位（邀請者），雙方各用自己在大廳選的角色
+func _start(first: int, second: int, mode := "solo") -> void:
+	var peers := [first, second]
+	for id in peers:
+		invites.erase(_invite_of(id))
+		if waiting == id:
+			waiting = 0
+	var chars := [lobby[first].char, lobby[second].char]
 	var sim := Sim.new(chars)
 	sim.freeze = Sim.INTRO_TICKS
 	_stage = (_stage + 1) % STAGES
-	var m := {"match": Match.new(sim), "peers": [waiting, id],
+	var m := {"match": Match.new(sim), "peers": peers, "mode": mode,
 		"seen": [Time.get_ticks_msec(), Time.get_ticks_msec()]}
-	waiting = 0
-	gate.announce(m.peers)
+	gate.announce(peers)
 	for side in 2:
-		matches[m.peers[side]] = m
-		started.rpc_id(m.peers[side], side, chars, _stage)
-	print("match start %s" % [m.peers])
+		matches[peers[side]] = m
+		started.rpc_id(peers[side], side, chars, _stage)
+	_push_lobby()
+	print("match start %s" % [peers])
+
+# 對方可能已經斷線、但事件還沒輪到處理；這時送 RPC 會噴錯
+func _reachable(id: int) -> bool:
+	var peer := multiplayer.multiplayer_peer as ENetMultiplayerPeer
+	return peer != null and id in multiplayer.get_peers() \
+		and peer.get_peer(id).get_state() == ENetPacketPeer.STATE_CONNECTED
+
+func _say(id: int, text: String) -> void:
+	if _reachable(id):
+		notify_text.rpc_id(id, text)
+
+func _push_lobby() -> void:
+	var list := []
+	for id in lobby:
+		if gate.players.has(id):
+			var p: Dictionary = gate.players[id]
+			list.append([id, p.name, p.id.left(6), matches.has(id)])
+	for entry in list:
+		var id: int = entry[0]
+		var info := {}
+		var serial := _invite_of(id)
+		if serial != 0:
+			var v: Dictionary = invites[serial]
+			var other: Dictionary = gate.players[v.to if v.from == id else v.from]
+			info = {"serial": serial, "incoming": v.to == id, "name": other.name, "tag": other.id.left(6),
+				"mode": v.mode,
+				"left_ms": maxi(0, v.until - Time.get_ticks_msec())}
+		if not _reachable(id):
+			continue
+		lobby_state.rpc_id(id, list, {"id": id, "char": lobby[id].char, "waiting": waiting == id, "invite": info})
+
+func _expire_invites() -> void:
+	var now := Time.get_ticks_msec()
+	var expired := invites.keys().filter(func(k): return now >= invites[k].until)
+	for serial in expired:
+		for id in [invites[serial].from, invites[serial].to]:
+			_say(id, "邀請逾時")
+		invites.erase(serial)
+	if not expired.is_empty():
+		_push_lobby()
 
 # 收到就轉給對手，不等伺服器的 tick
 @rpc("any_peer", "call_remote", "unreliable")
@@ -165,6 +328,7 @@ func flush() -> void:
 
 func _process(_delta: float) -> void:
 	if multiplayer.is_server():
+		_expire_invites()
 		return
 	var peer := multiplayer.multiplayer_peer
 	var now := Time.get_ticks_msec()
@@ -187,22 +351,46 @@ func _finish(m: Dictionary, winner: int, reason: String, gone := 0) -> void:
 	var final: Dictionary = m.match.sim.save_state()
 	for id in m.peers:
 		matches.erase(id)
-		if id != gone:
+		if id != gone and _reachable(id):
 			ended.rpc_id(id, winner, reason, final)
+	_push_lobby()
 	print("match end winner=%d frame=%d resyncs=%d %s" % [winner, m.match.frame, m.match.resyncs, reason])
 
 func _on_peer_left(id: int) -> void:
+	if not lobby.erase(id):
+		return
 	if waiting == id:
 		waiting = 0
+	var serial := _invite_of(id)
+	if serial != 0:
+		var v: Dictionary = invites[serial]
+		invites.erase(serial)
+		_say(v.to if v.from == id else v.from, "對方已離線，邀請取消")
 	if matches.has(id):
 		var m: Dictionary = matches[id]
 		_finish(m, 1 - m.peers.find(id), "對手離線", id)
+	else:
+		_push_lobby()
 
 # ---- 手機端 ----
 
 @rpc("authority", "call_remote", "reliable")
 func started(side: int, chars: Array, stage: int) -> void:
 	match_started.emit(side, chars, stage)
+
+@rpc("authority", "call_remote", "reliable")
+func lobby_state(players: Array, me: Dictionary) -> void:
+	online = true
+	lobby_changed.emit(players, me)
+
+@rpc("authority", "call_remote", "reliable")
+func refuse(text: String) -> void:
+	leave()
+	refused.emit(text)
+
+@rpc("authority", "call_remote", "reliable")
+func notify_text(text: String) -> void:
+	notice.emit(text)
 
 @rpc("authority", "call_remote", "unreliable")
 func relay(first: int, bits: PackedByteArray, has: int, advantage: int) -> void:
