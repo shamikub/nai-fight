@@ -2,6 +2,8 @@
 extends Control
 
 const Sim := preload("res://scripts/sim.gd")
+const PadSkin := preload("res://scripts/ui/pad_skin.gd")
+const ICONS := {Sim.PUNCH: "fist", Sim.KICK: "kick", Sim.SHOT: "shot", Sim.SK1: "sk1", Sim.SK2: "sk2", Sim.ULT: "ult"}
 const STICK := Vector2(180, 540)
 const STICK_R := 130.0
 const DEAD_ZONE := 32.0
@@ -23,6 +25,7 @@ const SECTORS := [Sim.RIGHT, Sim.RIGHT | Sim.DOWN, Sim.DOWN, Sim.LEFT | Sim.DOWN
 
 var stocks := 0      # 可用的怒氣格數
 var cooldown := 0.0  # 遠程剩下的冷卻比例（0 = 可用）
+var margin := 0.0    # 寬螢幕時搖桿往左、按鍵往右移多少
 var _touches := {}
 var _stick_finger := -1  # 控制方向的手指，滑出圓圈仍然算方向
 
@@ -69,7 +72,7 @@ static func combine(held: Array) -> int:
 func _input(event: InputEvent) -> void:
 	if event is InputEventScreenTouch:
 		if event.pressed and visible:
-			var pos: Vector2 = make_input_local(event).position
+			var pos := _place(make_input_local(event).position, false)
 			_touches[event.index] = pos
 			if _stick_finger == -1 and pos.distance_to(STICK) <= STICK_R * 1.5:
 				_stick_finger = event.index
@@ -79,40 +82,29 @@ func _input(event: InputEvent) -> void:
 				_stick_finger = -1
 		queue_redraw()
 	elif event is InputEventScreenDrag and _touches.has(event.index):
-		_touches[event.index] = make_input_local(event).position
+		_touches[event.index] = _place(make_input_local(event).position, event.index == _stick_finger)
 		queue_redraw()
+
+# 螢幕位置換回 1280 寬的配置：左半邊跟著搖桿移，右半邊跟著按鍵移
+func _place(pos: Vector2, stick: bool) -> Vector2:
+	return pos + Vector2(margin if stick or pos.x < 640.0 else -margin, 0)
 
 func clear() -> void:
 	_touches.clear()
 	_stick_finger = -1
 
 func _draw() -> void:
-	var held := bits()
-	var cyan := Color(0.25, 0.9, 1.0)
-	draw_circle(STICK, STICK_R, Color(0.02, 0.08, 0.15, 0.4))
-	draw_arc(STICK, STICK_R, 0, TAU, 64, Color(cyan, 0.55), 3)
-	for k in 8:
-		var v := Vector2.from_angle(k * PI / 4)
-		draw_line(STICK + v * 104, STICK + v * 122, Color(cyan, 0.5), 3)
-	var dir := Vector2(int(held & Sim.RIGHT != 0) - int(held & Sim.LEFT != 0),
-		int(held & Sim.DOWN != 0) - int(held & Sim.UP != 0))
-	draw_circle(STICK + dir.normalized() * STICK_R * 0.55, 46, Color(cyan, 0.45))
+	draw_set_transform(Vector2(-margin, 0))
+	PadSkin.stick(self, STICK, STICK_R, bits() & 15)
+	draw_set_transform(Vector2(margin, 0))
 	var pressed := {}
 	for finger in _touches:
 		if finger != _stick_finger:
 			pressed[button_at(_touches[finger])] = true
+	var keys := combine(KEYS.keys().filter(func(k): return Input.is_physical_key_pressed(k)).map(func(k): return KEYS[k])) & Sim.BUTTON_MASK
+	if keys:
+		pressed[keys] = true
 	for btn in BUTTONS:
-		var on: bool = pressed.has(btn[0])
-		var colour: Color = btn[4]
-		var ult: bool = btn[1] == "必殺"
-		var shot: bool = btn[0] == Sim.SHOT
-		var dim: bool = (ult and stocks == 0) or (shot and cooldown > 0.0)
-		draw_circle(btn[2], btn[3], Color(colour, 0.5) if on else Color(0.02, 0.08, 0.15, 0.3))
-		draw_arc(btn[2], btn[3], 0, TAU, 48, Color(colour, 0.3 if dim else 0.95), 3 if dim else 4)
-		draw_string(ThemeDB.fallback_font, btn[2] + Vector2(-btn[3], 10), btn[1], HORIZONTAL_ALIGNMENT_CENTER, btn[3] * 2, 26, Color(1, 1, 1, 0.45 if dim else 0.95))
-		if shot and cooldown > 0.0:  # 冷卻：外圈走一圈就能再丟
-			draw_arc(btn[2], btn[3] - 7, -PI / 2, -PI / 2 + TAU * (1.0 - cooldown), 40, colour, 6)
-		if ult:  # 鍵下半部的三格：亮幾格就能放幾次
-			for k in Sim.MAX_METER / Sim.METER_STOCK:
-				var cell := Rect2(btn[2] + Vector2(-32 + k * 23, 22), Vector2(18, 10))
-				draw_rect(cell, colour if k < stocks else Color(1, 1, 1, 0.18))
+		var ult: bool = btn[0] == Sim.ULT
+		var ready_part := 1.0 - cooldown if btn[0] == Sim.SHOT else (1.0 if not ult or stocks > 0 else 0.0)
+		PadSkin.button(self, btn[2], btn[3], btn[1], ICONS[btn[0]], btn[4], pressed.has(btn[0]), ready_part, stocks if ult else -1)

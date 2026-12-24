@@ -1,6 +1,8 @@
 # 特效層（加色混合）。只是畫面效果，不影響對戰判定，可以自由用亂數。
 extends Node2D
 
+const Kit := preload("res://scripts/ui/kit.gd")
+
 var parts: Array = []  # {kind, pos, vel, life, max, color, size, angle}
 
 func _ready() -> void:
@@ -63,4 +65,4 @@ func _draw() -> void:
 				c.a = k * 0.35
 				draw_circle(p.pos, p.size * (1.6 - k), c)
 			"text":
-				draw_string(ThemeDB.fallback_font, p.pos, str(p.angle as int), HORIZONTAL_ALIGNMENT_CENTER, -1, int(p.size), c)
+				draw_string(Kit.font(900, true), p.pos, str(p.angle as int), HORIZONTAL_ALIGNMENT_CENTER, -1, int(p.size * 1.25), c)

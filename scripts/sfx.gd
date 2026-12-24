@@ -44,3 +44,9 @@ func play(key: String) -> void:
 	_next = (_next + 1) % _players.size()
 	p.stream = _sounds[key]
 	p.play()
+
+# 播到一半就關程式時，先放掉聲音，引擎才不會回報資源沒釋放
+func _exit_tree() -> void:
+	for p in _players:
+		p.stop()
+		p.stream = null

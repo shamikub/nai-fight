@@ -1,0 +1,196 @@
+# 線上大廳：選模式、看誰在線、邀請單挑、快速配對。只負責畫面，規則都在伺服器（net.gd）。
+extends "res://scripts/ui/screen.gd"
+
+const Sim := preload("res://scripts/sim.gd")
+
+signal character_picked(code: String)
+signal invite_requested(peer: int, mode: String)
+signal quick_match(on: bool)
+
+const MODES := [["solo", "單挑", "一對一，三戰兩勝", "swords"], ["duo", "雙人換角", "各帶兩隻，輪流上場", "team"]]
+
+var mode := "solo"
+var open_modes := ["solo"]  # 還沒做好的模式會鎖住
+var _rows := {}             # peer id -> Row
+var _list := VBoxContainer.new()
+var _quick: Button
+var _frame: Control
+var _players := 0
+var _char := "wa"
+var _waiting := false
+var _notice := ""
+var _notice_t := 0.0
+var ping_ms := -1
+
+class Row extends Control:
+	const Kit := preload("res://scripts/ui/kit.gd")
+	const FancyButton := preload("res://scripts/ui/fancy_button.gd")
+	var who := ""
+	var tag := ""
+	var busy := false
+	var face := ""
+	var button: Button
+	func _init() -> void:
+		custom_minimum_size = Vector2(0, 88)
+		mouse_filter = MOUSE_FILTER_PASS
+		button = FancyButton.new("單挑", "solid", Kit.HOT, "swords", 24)
+		button.mouse_filter = MOUSE_FILTER_PASS  # 按在按鈕上也能拖動清單
+		add_child(button)
+		resized.connect(func():
+			button.position = Vector2(size.x - 172, 13)
+			button.size = Vector2(156, 62))
+	func _draw() -> void:
+		var col := Kit.GOLD if busy else Kit.GREEN
+		var r := Rect2(0, 2, size.x, 84)
+		Kit.gradient(self, Kit.cut(r, 16), Color(0.1, 0.18, 0.3, 0.92), Color(0.03, 0.06, 0.12, 0.94))
+		Kit.outline(self, Kit.cut(r, 16), Color(col, 0.4), 1.5)
+		draw_colored_polygon(PackedVector2Array([Vector2(0, 18), Vector2(6, 12), Vector2(6, 86), Vector2(0, 86)]), col)
+		if face != "":
+			Kit.avatar(self, face, Vector2(56, 44), 29, Kit.COLORS[face])
+		else:  # 伺服器沒給頭貼時用暱稱第一個字
+			var shape := Kit.hexagon(Vector2(56, 44), 30, PI / 6)
+			Kit.gradient(self, shape, Color(0.2, 0.5, 0.75), Color(0.05, 0.14, 0.28))
+			Kit.outline(self, shape, Kit.CYAN, 2.5)
+			Kit.text(self, who.left(1), Vector2(26, 55), 30, Color.WHITE, 60, HORIZONTAL_ALIGNMENT_CENTER, 900)
+		Kit.text(self, who, Vector2(102, 41), 25, Kit.TEXT, size.x - 300, HORIZONTAL_ALIGNMENT_LEFT, 900)
+		draw_circle(Vector2(109, 63), 5, col)
+		Kit.text(self, "對戰中" if busy else "可以邀請", Vector2(122, 70), 17, col.lerp(Color.WHITE, 0.3), -1, HORIZONTAL_ALIGNMENT_LEFT, 700)
+		Kit.text(self, "#" + tag, Vector2(208, 70), 17, Kit.DIM)
+
+func _init() -> void:
+	super("線上大廳", "bg_hangar")
+
+func _ready() -> void:
+	super()
+	_frame = Control.new()
+	_frame.mouse_filter = MOUSE_FILTER_IGNORE
+	_frame.draw.connect(_draw_frame)
+	add_child(_frame)
+	for k in MODES.size():
+		var b := Button.new()
+		b.focus_mode = FOCUS_NONE
+		for state in ["normal", "hover", "pressed", "hover_pressed"]:
+			b.add_theme_stylebox_override(state, StyleBoxEmpty.new())
+		b.position = Vector2(36, 136 + k * 122)
+		b.size = Vector2(372, 110)
+		b.pressed.connect(_pick_mode.bind(MODES[k][0]))
+		add_child(b)
+	for k in Sim.CHARS.size():
+		var code: String = Sim.CHARS[k]
+		var b := Button.new()
+		b.focus_mode = FOCUS_NONE
+		for state in ["normal", "hover", "pressed", "hover_pressed"]:
+			b.add_theme_stylebox_override(state, StyleBoxEmpty.new())
+		b.position = Vector2(50 + k * 87, 438)
+		b.size = Vector2(84, 116)
+		b.pressed.connect(func(): character_picked.emit(code))
+		add_child(b)
+	_quick = button("快速配對", "solid", Rect2(36, 596, 372, 88), Kit.HOT, "ult", 32)
+	_quick.pressed.connect(func(): quick_match.emit(not _waiting))
+	var scroll := ScrollContainer.new()
+	scroll.position = Vector2(464, 208)
+	scroll.size = Vector2(756, 456)
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	add_child(scroll)
+	_list.size_flags_horizontal = SIZE_EXPAND_FILL
+	_list.add_theme_constant_override("separation", 10)
+	scroll.add_child(_list)
+
+func _pick_mode(which: String) -> void:
+	if which in open_modes:
+		mode = which
+	else:
+		show_notice("這個模式還沒開放")
+
+func reset() -> void:
+	update([], {"id": 0, "char": _char, "waiting": false, "invite": {}})
+	_notice = ""
+
+func show_notice(text: String) -> void:
+	_notice = text
+	_notice_t = 4.0
+
+# 名單原地更新，不整個重建：別人上下線時，手指正按著的按鈕不會消失
+func update(players: Array, me: Dictionary) -> void:
+	_waiting = me.waiting
+	_char = me.char if me.char in Kit.NAMES else _char
+	var seen := {}
+	for p in players:
+		var id: int = p[0]
+		if id == me.id:
+			continue
+		seen[id] = true
+		if not _rows.has(id):
+			var fresh := Row.new()
+			fresh.button.pressed.connect(func(): invite_requested.emit(id, mode))
+			_list.add_child(fresh)
+			_rows[id] = fresh
+		var row: Row = _rows[id]
+		row.who = str(p[1])
+		row.tag = str(p[2])  # 暱稱可以重複，短碼用來分辨
+		row.busy = p[3]
+		row.face = p[4] if p.size() > 4 and p[4] in Kit.NAMES else ""
+		row.button.disabled = p[3] or not me.invite.is_empty()
+		row.button.label = "對戰中" if p[3] else "單挑"
+		row.queue_redraw()
+	for id in _rows.keys():
+		if not seen.has(id):
+			_rows[id].queue_free()
+			_rows.erase(id)
+	_players = seen.size()
+	_quick.label = "取消配對" if _waiting else "快速配對"
+	_quick.accent = Kit.GOLD.darkened(0.35) if _waiting else Kit.HOT
+
+func _process(delta: float) -> void:
+	super(delta)
+	_notice_t = maxf(_notice_t - delta, 0.0)
+	if visible:
+		_frame.queue_redraw()
+
+func _draw_frame() -> void:
+	var c := _frame
+	for k in MODES.size():
+		var m: Array = MODES[k]
+		var on: bool = m[0] == mode
+		var locked: bool = not m[0] in open_modes
+		var col := Color(0.42, 0.5, 0.62) if locked else (Kit.HOT if on else Kit.CYAN)
+		var r := Rect2(36, 136 + k * 122, 372, 110)
+		if on:
+			Kit.glow(c, r.get_center(), r.size * Vector2(0.68, 0.95), Color(col, 0.24))
+		Kit.panel(c, r, col, on)
+		c.draw_colored_polygon(Kit.hexagon(r.position + Vector2(64, 55), 38), Color(col, 0.26))
+		Kit.outline(c, Kit.hexagon(r.position + Vector2(64, 55), 38), col, 2.5)
+		Kit.icon(c, m[3], r.position + Vector2(64, 55), 21, Color.WHITE if not locked else Kit.DIM)
+		Kit.text(c, m[1], r.position + Vector2(122, 50), 30, Kit.TEXT if not locked else Kit.DIM, -1, HORIZONTAL_ALIGNMENT_LEFT, 900, true)
+		Kit.text(c, "尚未開放" if locked else m[2], r.position + Vector2(122, 82), 18, Kit.DIM)
+		if locked:
+			Kit.icon(c, "lock", r.position + Vector2(334, 52), 17, Kit.DIM)
+	Kit.panel(c, Rect2(36, 384, 372, 190), Kit.COLORS[_char])
+	Kit.heading(c, "出戰角色", Vector2(56, 424), Kit.COLORS[_char], 22)
+	for k in Sim.CHARS.size():
+		var code: String = Sim.CHARS[k]
+		var on := code == _char
+		var at := Vector2(92 + k * 87, 488)
+		Kit.avatar(c, code, at, 38 if on else 32, Kit.COLORS[code] if on else Color(0.32, 0.42, 0.58))
+		Kit.text(c, Kit.NAMES[code], Vector2(at.x - 43, 552), 17, Kit.COLORS[code] if on else Kit.DIM, 86, HORIZONTAL_ALIGNMENT_CENTER, 900 if on else 500)
+	Kit.panel(c, Rect2(440, 136, 804, 548), Kit.CYAN)
+	Kit.heading(c, "線上玩家", Vector2(466, 184), Kit.CYAN, 26)
+	Kit.chip(c, "%d 人" % _players, Vector2(620, 160), Kit.GREEN, 17)
+	if ping_ms >= 0:
+		var pc := Kit.GREEN if ping_ms < 80 else (Kit.GOLD if ping_ms < 160 else Kit.HOT)
+		Kit.text(c, "延遲 %d ms" % ping_ms, Vector2(1020, 182), 18, pc, 200, HORIZONTAL_ALIGNMENT_RIGHT, 700)
+	if _players == 0:
+		var mid := Vector2(842, 392)
+		for k in 3:  # 雷達波紋
+			var p := fmod(_t * 0.4 + k / 3.0, 1.0)
+			c.draw_arc(mid, 26 + p * 110, 0, TAU, 48, Color(Kit.CYAN, (1.0 - p) * 0.7), 2.5, true)
+		Kit.icon(c, "team", mid, 26, Kit.CYAN)
+		Kit.text(c, "目前沒有其他玩家在線上", Vector2(464, 566), 24, Kit.TEXT, 756, HORIZONTAL_ALIGNMENT_CENTER, 700)
+		Kit.text(c, "可以先按「快速配對」排隊，有人上線就開打。", Vector2(464, 598), 18, Kit.DIM, 756, HORIZONTAL_ALIGNMENT_CENTER)
+	var line := _notice if _notice_t > 0.0 else ("正在找對手…" if _waiting else "")
+	if line != "":
+		var w := Kit.text_width(line, 21, 700) + 56
+		var r := Rect2(1244 - w, 36, w, 42)
+		Kit.gradient(c, Kit.slant(r, 12), Color(Kit.GOLD.darkened(0.5), 0.96), Color(0.12, 0.07, 0.02, 0.96))
+		Kit.outline(c, Kit.slant(r, 12), Kit.GOLD, 2.0)
+		Kit.text(c, line, Vector2(r.position.x, 64), 21, Color(1, 0.96, 0.85), w, HORIZONTAL_ALIGNMENT_CENTER, 700)

@@ -1,0 +1,95 @@
+# 設定：暱稱、頭貼、音量、伺服器位址。
+extends "res://scripts/ui/screen.gd"
+
+const Sim := preload("res://scripts/sim.gd")
+
+signal saved(nickname: String, avatar: String, address: String)
+signal volume_changed(value: float)
+
+var avatar_code := "wa"
+var name_field := LineEdit.new()
+var address_field := LineEdit.new()
+var volume := HSlider.new()
+var _panel: Control
+var _save: Button
+var _note := ""
+var _good := true
+
+func _init() -> void:
+	super("設定", "bg_hangar")
+
+func _ready() -> void:
+	super()
+	_panel = Control.new()
+	_panel.mouse_filter = MOUSE_FILTER_IGNORE
+	_panel.draw.connect(_draw_panel)
+	add_child(_panel)
+	name_field.placeholder_text = "最多 12 個字"
+	name_field.max_length = 12
+	_place(name_field, Rect2(76, 232, 500, 64))
+	address_field.placeholder_text = "IP 或網域，例如 203.0.113.5"
+	address_field.virtual_keyboard_type = LineEdit.KEYBOARD_TYPE_URL
+	_place(address_field, Rect2(704, 232, 500, 64))
+	volume.max_value = 1.0
+	volume.step = 0.05
+	volume.value_changed.connect(func(v): volume_changed.emit(v))
+	_place(volume, Rect2(776, 452, 350, 48))
+	for k in Sim.CHARS.size():
+		var code: String = Sim.CHARS[k]
+		var b := Button.new()
+		b.focus_mode = FOCUS_NONE
+		for state in ["normal", "hover", "pressed", "hover_pressed"]:
+			b.add_theme_stylebox_override(state, StyleBoxEmpty.new())
+		b.pressed.connect(func(): avatar_code = code)
+		_place(b, Rect2(76 + k * 126, 396, 122, 140))
+	_save = button("儲存", "solid", Rect2(470, 604, 340, 80), Kit.CYAN, "", 32)
+	_save.pressed.connect(_submit)
+
+func _place(c: Control, r: Rect2) -> void:
+	c.position = r.position
+	c.size = r.size
+	add_child(c)
+
+func open(nickname: String, avatar: String, address: String, sound: float, hint := "") -> void:
+	name_field.text = nickname
+	avatar_code = avatar
+	address_field.text = address
+	volume.set_value_no_signal(sound)
+	note(hint, hint == "")
+
+func note(text: String, good: bool) -> void:
+	_note = text
+	_good = good
+
+func _submit() -> void:
+	saved.emit(name_field.text, avatar_code, address_field.text.strip_edges())
+
+func set_busy(on: bool) -> void:
+	_save.disabled = on
+	_save.label = "準備中…" if on else "儲存"
+
+func _process(delta: float) -> void:
+	super(delta)
+	if visible:
+		_panel.queue_redraw()
+
+func _draw_panel() -> void:
+	var c := _panel
+	Kit.panel(c, Rect2(36, 136, 588, 440), Kit.CYAN)
+	Kit.panel(c, Rect2(656, 136, 588, 440), Kit.CYAN)
+	Kit.heading(c, "暱稱", Vector2(76, 204))
+	Kit.heading(c, "頭貼", Vector2(76, 362))
+	Kit.heading(c, "伺服器位址", Vector2(704, 204))
+	Kit.text(c, "和朋友填同一個位址，才會在同一個大廳。", Vector2(704, 334), 18, Kit.DIM)
+	Kit.heading(c, "音量", Vector2(704, 420))
+	Kit.icon(c, "sound", Vector2(728, 476), 20, Kit.CYAN)
+	Kit.text(c, "%d%%" % roundi(volume.value * 100), Vector2(1130, 486), 26, Kit.TEXT, 74, HORIZONTAL_ALIGNMENT_RIGHT, 900, true)
+	for k in Sim.CHARS.size():
+		var code: String = Sim.CHARS[k]
+		var on := code == avatar_code
+		var col: Color = Kit.COLORS[code]
+		var at := Vector2(137 + k * 126, 452)
+		Kit.avatar(c, code, at, 50 if on else 44, col if on else Color(0.32, 0.42, 0.58))
+		Kit.text(c, Kit.NAMES[code], Vector2(at.x - 61, 534), 19, col if on else Kit.DIM, 122, HORIZONTAL_ALIGNMENT_CENTER, 700)
+	if _note != "":
+		Kit.text(c, _note, Vector2(830, 652), 21, Kit.GREEN if _good else Color(1.0, 0.62, 0.5), 410, HORIZONTAL_ALIGNMENT_LEFT, 700)

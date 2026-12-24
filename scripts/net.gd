@@ -6,7 +6,7 @@ const Sim := preload("res://scripts/sim.gd")
 const Match := preload("res://scripts/match.gd")
 const Gate := preload("res://scripts/auth/gate.gd")
 const DEFAULT_PORT := 7777
-const PROTOCOL := 6
+const PROTOCOL := 7
 const STAGES := 3
 const IDLE_TIMEOUT_MS := 10000  # 對戰中這麼久沒送輸入就判離線
 const PING_EVERY_MS := 500
@@ -23,10 +23,10 @@ signal connection_lost(text: String)
 # 畫面要用的介面（大廳頁、邀請彈窗只需要這些）：
 # 上線 join(位址, 埠)、下線 leave()；連上並通過驗證就列入名單，不必停在大廳頁。
 # 送給伺服器（.rpc_id(1, …)）：invite_player(peer id, 模式)、answer_invite(編號, 接受)、
-#   cancel_invite(編號)、set_character(代號)、find_match(開或關)
-# players: [[peer id, 暱稱, ID 短碼, 對戰中]]（含自己）
-# me: {"id", "char", "waiting",
-#      "invite": {} 或 {"serial", "incoming", "name", "tag", "mode", "left_ms"}}
+#   cancel_invite(編號)、set_character(代號)、set_avatar(代號)、find_match(開或關)
+# players: [[peer id, 暱稱, ID 短碼, 對戰中, 頭貼]]（含自己）
+# me: {"id", "char", "avatar", "waiting",
+#      "invite": {} 或 {"serial", "incoming", "name", "tag", "mode", "avatar", "left_ms"}}
 signal lobby_changed(players: Array, me: Dictionary)
 signal notice(text: String)
 signal refused(text: String)  # 伺服器不讓這支手機上線（版本、身分）；不要自動重連
@@ -125,7 +125,7 @@ func enter_lobby(version: int, choice: String) -> void:
 			_on_peer_left(other)
 			if _reachable(other):
 				refuse.rpc_id(other, "這個身分在別的地方上線了")
-	lobby[id] = {"char": choice}
+	lobby[id] = {"char": choice, "avatar": choice}
 	_push_lobby()
 
 # 回傳送出 RPC 的大廳玩家；不在大廳或正在對戰回傳 0
@@ -140,6 +140,16 @@ func set_character(choice: String) -> void:
 	var id := _idle_sender()
 	if id != 0 and choice in Sim.CHARS:
 		lobby[id].char = choice
+		_push_lobby()
+
+# 頭貼用角色代號，別人在名單和邀請裡看得到
+@rpc("any_peer", "call_remote", "reliable")
+func set_avatar(choice: String) -> void:
+	if not multiplayer.is_server():
+		return
+	var id := multiplayer.get_remote_sender_id()
+	if lobby.has(id) and choice in Sim.CHARS and lobby[id].avatar != choice:
+		lobby[id].avatar = choice
 		_push_lobby()
 
 # 快速配對：和下一個也按快速配對的人開打
@@ -253,20 +263,21 @@ func _push_lobby() -> void:
 	for id in lobby:
 		if gate.players.has(id):
 			var p: Dictionary = gate.players[id]
-			list.append([id, p.name, p.id.left(6), matches.has(id)])
+			list.append([id, p.name, p.id.left(6), matches.has(id), lobby[id].avatar])
 	for entry in list:
 		var id: int = entry[0]
 		var info := {}
 		var serial := _invite_of(id)
 		if serial != 0:
 			var v: Dictionary = invites[serial]
-			var other: Dictionary = gate.players[v.to if v.from == id else v.from]
+			var other_id: int = v.to if v.from == id else v.from
+			var other: Dictionary = gate.players[other_id]
 			info = {"serial": serial, "incoming": v.to == id, "name": other.name, "tag": other.id.left(6),
-				"mode": v.mode,
+				"mode": v.mode, "avatar": lobby[other_id].avatar,
 				"left_ms": maxi(0, v.until - Time.get_ticks_msec())}
 		if not _reachable(id):
 			continue
-		lobby_state.rpc_id(id, list, {"id": id, "char": lobby[id].char, "waiting": waiting == id, "invite": info})
+		lobby_state.rpc_id(id, list, {"id": id, "char": lobby[id].char, "avatar": lobby[id].avatar, "waiting": waiting == id, "invite": info})
 
 func _expire_invites() -> void:
 	var now := Time.get_ticks_msec()

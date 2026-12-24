@@ -1,40 +1,41 @@
+# 流程：首頁、設定、招式示範、大廳、對戰之間的切換，以及和伺服器的連線。畫面都在 scripts/ui/。
 extends Node2D
 
 const Net := preload("res://scripts/net.gd")
 const Arena := preload("res://scripts/arena.gd")
-const Menu := preload("res://scripts/menu.gd")
-const Lobby := preload("res://scripts/lobby.gd")
-const InvitePopup := preload("res://scripts/invite_popup.gd")
 const Pad := preload("res://scripts/pad.gd")
 const Sim := preload("res://scripts/sim.gd")
 const Rollback := preload("res://scripts/rollback.gd")
 const Identity := preload("res://scripts/auth/identity.gd")
-const AuthPanel := preload("res://scripts/auth/panel.gd")
-const NameTags := preload("res://scripts/auth/name_tags.gd")
+const Kit := preload("res://scripts/ui/kit.gd")
+const Home := preload("res://scripts/ui/home.gd")
+const Settings := preload("res://scripts/ui/settings.gd")
+const Dojo := preload("res://scripts/ui/dojo.gd")
+const Lobby := preload("res://scripts/ui/lobby.gd")
+const Invite := preload("res://scripts/ui/invite.gd")
+const Hud := preload("res://scripts/ui/hud.gd")
 const SETTINGS := "user://settings.cfg"
 const RETRY_MS := 5000
 
 var net: Node
 var arena: Node2D
+var hud: Control
 var pad: Control
-var menu: Control
-var lobby: Control
+var pages := {}       # home、settings、dojo、lobby
 var popup: Control
-var _want_lobby := false  # 按了「戰鬥」，連上後進大廳
-var _server := ""         # 已確定的伺服器位址（打字中的不算）
-var _linked := ""         # 目前這條連線用的「位址＋暱稱」；空字串 = 沒有連線
-var _refused := false     # 被伺服器拒絕：按「戰鬥」或改位址前不再自動連
-var _retry_at := 0
-var screen := "menu"  # menu、lobby、match、result
-var _round := 0      # 第幾場：結算畫面的計時器用來確認自己沒過期
-var address: LineEdit
-var button: Button
-var message: Label
-var ping_label: Label
+var screen := ""      # pages 的其中一頁，或 match、result
 var session: RefCounted  # 對戰中的 Rollback；null 代表不在對戰
-var name_tags: Node2D
 var side := 0
-var bot := false  # 只給自動化連線測試用，不是遊戲模式
+var character := "wa"
+var avatar := "wa"
+var volume := 0.8
+var _round := 0           # 第幾場：結算畫面的計時器用來確認自己沒過期
+var _want_lobby := false  # 按了「戰鬥」，連上後進大廳
+var _server := ""         # 已儲存的伺服器位址
+var _linked := ""         # 目前這條連線用的「位址＋暱稱」；空字串 = 沒有連線
+var _refused := false     # 被伺服器拒絕：按「戰鬥」或改設定前不再自動連
+var _retry_at := 0
+var bot := false          # 只給自動化連線測試用，不是遊戲模式
 var _bot_invite := ""     # --invite <暱稱>：看到他閒置就邀請
 var _bot_accept := false  # --accept：收到邀請就接受
 var _bot_asked := false
@@ -51,8 +52,12 @@ func _ready() -> void:
 			printerr("cannot listen on port %d" % port)
 			get_tree().quit(1)
 		return
+	bot = "--test-client" in args
+	# NAIJIA_IDENTITY 指定測試用的身分資料夾；沒設就用拋棄式身分
+	net.identity = Identity.open(OS.get_environment("NAIJIA_IDENTITY")) if bot else Identity.open()
+	if not bot:
+		_load_settings()
 	_build_ui()
-	net.status.connect(func(t): message.text = t)
 	net.match_started.connect(_on_started)
 	net.inputs_received.connect(_on_inputs)
 	net.state_corrected.connect(_on_corrected)
@@ -60,121 +65,195 @@ func _ready() -> void:
 	net.connection_lost.connect(_on_lost)
 	net.refused.connect(_on_refused)
 	net.lobby_changed.connect(_on_lobby)
-	net.notice.connect(lobby.show_notice)
-	net.gate.players_announced.connect(name_tags.show_names)
-	if "--test-client" in args:
-		bot = true
-		# NAIJIA_IDENTITY 指定存放身分的資料夾；沒設就用拋棄式身分
-		net.identity = Identity.open(OS.get_environment("NAIJIA_IDENTITY"))
+	net.notice.connect(pages.lobby.show_notice)
+	net.gate.players_announced.connect(func(names): hud.names = names)
+	_open("home")
+	if bot:
 		net.identity.set_nickname(_arg(args, "--name", "測試員"))
 		net.gate.players_announced.connect(func(n): print("test: names=%s" % ",".join(PackedStringArray(n))))
-		address.text = _arg(args, "--test-client", "127.0.0.1")
-		menu.select(_arg(args, "--char", "xiao"))
+		_server = _arg(args, "--test-client", "127.0.0.1")
+		character = _arg(args, "--char", "xiao")
 		_bot_invite = _arg(args, "--invite", "")
 		_bot_accept = "--accept" in args
-		_server = address.text
 		if "--home" in args:  # 停在首頁，只上線等邀請
 			_join()
 		else:
-			_connect()
+			_battle()
 
 func _arg(args: PackedStringArray, flag: String, fallback: String) -> String:
 	var i := args.find(flag)
 	return args[i + 1] if i >= 0 and i + 1 < args.size() else fallback
 
+func _exit_tree() -> void:
+	ThemeDB.fallback_font = null
+	Kit.clear_cache()
+
+# ---- 設定 ----
+
+func _load_settings() -> void:
+	var cfg := ConfigFile.new()
+	cfg.load(SETTINGS)
+	_server = str(cfg.get_value("net", "address", ""))
+	character = _known(cfg.get_value("net", "character", ""))
+	avatar = _known(cfg.get_value("ui", "avatar", character))
+	volume = clampf(float(cfg.get_value("ui", "volume", 0.8)), 0.0, 1.0)
+
+# 舊版存的角色可能已經換掉
+func _known(code: Variant) -> String:
+	return code if code is String and code in Sim.CHARS else "wa"
+
+func _store() -> void:
+	if bot:
+		return
+	var cfg := ConfigFile.new()
+	cfg.load(SETTINGS)
+	cfg.set_value("net", "address", _server)
+	cfg.set_value("net", "character", character)
+	cfg.set_value("ui", "avatar", avatar)
+	cfg.set_value("ui", "volume", volume)
+	cfg.save(SETTINGS)
+
+func _set_volume(value: float) -> void:
+	volume = value
+	AudioServer.set_bus_volume_db(0, linear_to_db(maxf(value, 0.0001)))
+	AudioServer.set_bus_mute(0, value <= 0.0)
+
+func _open_settings(hint := "") -> void:
+	pages.settings.open(net.identity.nickname, avatar, _server, volume, hint)
+	_open("settings")
+
+func _save_settings(nickname: String, face: String, address: String) -> void:
+	var page: Control = pages.settings
+	if not net.identity.set_nickname(nickname):
+		page.note("暱稱要 1～12 個字，只能用文字、數字、空格和 _ - .", false)
+		return
+	if address.is_empty():
+		page.note("請填伺服器位址", false)
+		return
+	avatar = face
+	_server = address
+	_refused = false
+	_store()
+	page.set_busy(true)
+	await get_tree().process_frame
+	await get_tree().process_frame  # 讓字先畫出來，第一次產生金鑰會卡一下
+	net.identity.key()
+	page.set_busy(false)
+	if net.online and _linked == _link_key():
+		net.set_avatar.rpc_id(1, avatar)
+	_retry_at = 0
+	if screen == "settings":
+		_open("home")
+
+# ---- 頁面 ----
+
 func _build_ui() -> void:
-	# 讓中文字用手機內建字型
-	var font := SystemFont.new()
-	font.font_names = PackedStringArray(["Noto Sans CJK TC", "Noto Sans CJK", "sans-serif"])
-	ThemeDB.fallback_font = font
+	ThemeDB.fallback_font = Kit.font(500)
 	arena = Arena.new()
 	add_child(arena)
-	arena.visible = false
-	name_tags = NameTags.new()
-	add_child(name_tags)
+	hud = Hud.new()
+	add_child(hud)
 	pad = Pad.new()
-	pad.visible = false
 	add_child(pad)
-	var backdrop := TextureRect.new()
-	backdrop.texture = load("res://assets/stages/bg_hangar.jpg")
-	backdrop.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	backdrop.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
-	backdrop.size = Vector2(1280, 720)
-	backdrop.modulate = Color(0.45, 0.5, 0.65)
-	menu = Menu.new()
-	var theme := Theme.new()
-	theme.default_font = font
-	theme.default_font_size = 30
-	menu.theme = theme
-	add_child(menu)
-	menu.add_child(backdrop)
-	menu.move_child(backdrop, 0)
-	address = LineEdit.new()
-	address.placeholder_text = "伺服器 IP 或網域"
-	var cfg := ConfigFile.new()
-	if cfg.load(SETTINGS) == OK:
-		address.text = cfg.get_value("net", "address", "")
-		var saved: String = cfg.get_value("net", "character", "xiao")
-		menu.select(saved if saved in Sim.CHARS else "xiao")  # 舊版存的角色可能已經換掉
-	menu.side_box.add_child(address)
-	button = Button.new()
-	button.text = "戰鬥"
-	button.custom_minimum_size = Vector2(0, 90)
-	button.add_theme_font_size_override("font_size", 40)
-	button.pressed.connect(_connect)
-	menu.side_box.add_child(button)
-	message = Label.new()
-	message.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	menu.side_box.add_child(message)
-	menu.picked.connect(_on_picked)
-	_server = address.text
-	address.text_submitted.connect(func(_t):
-		address.release_focus()
-		_commit_address())
-	address.focus_exited.connect(_commit_address)
-	lobby = Lobby.new()
-	lobby.theme = theme
-	lobby.visible = false
-	add_child(lobby)
-	lobby.character_picked.connect(menu.select)
-	lobby.invite_requested.connect(func(id): net.invite_player.rpc_id(1, id, "solo"))
-	lobby.quick_match.connect(func(on): net.find_match.rpc_id(1, on))
-	lobby.left.connect(_go_home)
-	popup = InvitePopup.new()
-	popup.theme = theme
+	pages = {"home": Home.new(), "settings": Settings.new(), "dojo": Dojo.new(), "lobby": Lobby.new()}
+	for key in pages:
+		pages[key].visible = false
+		add_child(pages[key])
+		pages[key].back.connect(_open.bind("home"))
+	popup = Invite.new()
 	add_child(popup)
+	var home: Control = pages.home
+	home.battle.connect(_battle)
+	home.open_settings.connect(_open_settings)
+	home.open_dojo.connect(func():
+		pages.dojo.show_character(character)
+		_open("dojo"))
+	home.picked.connect(_pick)
+	pages.settings.saved.connect(_save_settings)
+	pages.settings.volume_changed.connect(func(v):
+		_set_volume(v)
+		arena.sfx.play("select")
+		_store())
+	var lobby: Control = pages.lobby
+	lobby.open_modes = Net.OPEN_MODES
+	lobby.character_picked.connect(_pick)
+	lobby.invite_requested.connect(func(id, mode): net.invite_player.rpc_id(1, id, mode))
+	lobby.quick_match.connect(func(on): net.find_match.rpc_id(1, on))
 	popup.answered.connect(func(serial, yes): net.answer_invite.rpc_id(1, serial, yes))
 	popup.cancelled.connect(func(serial): net.cancel_invite.rpc_id(1, serial))
-	ping_label = Label.new()
-	ping_label.position = Vector2(540, 84)
-	ping_label.custom_minimum_size = Vector2(200, 0)
-	ping_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	ping_label.add_theme_font_size_override("font_size", 22)
-	add_child(ping_label)
-	if not "--test-client" in OS.get_cmdline_user_args():
-		net.identity = Identity.open()
-		var panel := AuthPanel.new()
-		panel.setup(net.identity, [address, button] as Array[Control])
-		menu.side_box.add_child(panel)
-		menu.side_box.move_child(panel, 0)  # 放在最上面，避免被螢幕鍵盤蓋住
+	_set_volume(volume)
+	pages.home.select(character)
+	get_tree().root.size_changed.connect(_fit)
+	get_tree().quit_on_go_back = false
+	_fit()
+
+# 比 16:9 寬的螢幕：內容置中、背景鋪滿、按鍵靠兩側；比較方的螢幕（平板）上下留邊
+func _fit() -> void:
+	var window := get_tree().root
+	var wide := float(window.size.x) / maxf(window.size.y, 1.0) >= 16.0 / 9.0 - 0.01
+	var aspect := Window.CONTENT_SCALE_ASPECT_EXPAND if wide else Window.CONTENT_SCALE_ASPECT_KEEP
+	if window.content_scale_aspect != aspect:
+		window.content_scale_aspect = aspect
+	var extra := maxf(get_viewport_rect().size.x - Kit.W, 0.0) / 2.0
+	position.x = extra
+	pad.margin = minf(extra * 0.75, 170.0)
+
+func _open(page: String) -> void:
+	if screen == "lobby" and page != "lobby" and net.online:
+		net.find_match.rpc_id(1, false)  # 離開大廳就取消排隊，但保持上線
+	screen = page
+	session = null
+	if page != "lobby":
+		_want_lobby = false
+	for key in pages:
+		pages[key].visible = key == page
+	arena.visible = false
+	arena.reset()
+	hud.visible = false
+	hud.reset()
+	pad.visible = false
+	pad.clear()
+	_refresh_home()
+
+func _refresh_home(problem := "") -> void:
+	var home: Control = pages.home
+	home.nickname = net.identity.nickname
+	home.avatar_code = avatar
+	home.online = "online" if net.online else ("connecting" if _linked != "" else "offline")
+	home.status_text = problem
+	popup.my_avatar = avatar
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_GO_BACK_REQUEST:  # Android 返回鍵
+		if popup != null and popup.visible or screen in ["match", "result"]:
+			return
+		if screen == "home":
+			get_tree().quit()
+		else:
+			_open("home")
+
+func _pick(code: String) -> void:
+	character = code
+	pages.home.select(code)
+	arena.sfx.play("select")
+	net.character = code
+	if net.online:
+		net.set_character.rpc_id(1, code)
+	_store()
+
+# ---- 連線 ----
 
 # 按「戰鬥」：已上線就直接進大廳，否則先連線
-func _connect() -> void:
-	_server = address.text.strip_edges()
-	if _server.is_empty():
-		message.text = "請輸入伺服器位址"
-		return
-	if net.identity.nickname.is_empty():  # 沒有身分不能配對
-		message.text = "請先輸入暱稱"
+func _battle() -> void:
+	arena.sfx.play("go")
+	if net.identity.nickname.is_empty() or _server.is_empty():
+		_open_settings("先取暱稱、填伺服器位址，就能上線對戰")
 		return
 	_refused = false
-	_want_lobby = true
 	if net.online and _linked == _link_key():
-		_show_lobby()
+		_open("lobby")
 		return
-	button.disabled = true
-	message.text = "連線中…"
+	_want_lobby = true
 	_join()
 
 func _link_key() -> String:
@@ -184,128 +263,84 @@ func _join() -> void:
 	_linked = _link_key()
 	var parts := _server.split(":")
 	var port := int(parts[1]) if parts.size() == 2 else Net.DEFAULT_PORT
-	if not bot:
-		var cfg := ConfigFile.new()
-		cfg.load(SETTINGS)
-		cfg.set_value("net", "address", _server)
-		cfg.save(SETTINGS)
-	lobby.reset()
+	pages.lobby.reset()
 	popup.show_invite({})
-	net.character = menu.chosen
+	net.character = character
 	if net.join(parts[0], port) != OK:
 		net.leave()
-		_show_menu("位址格式錯誤")
+		_on_refused("伺服器位址格式錯誤")
+		return
+	_refresh_home()
 
-# 開著首頁就保持上線，別人才看得到、邀得到；改了位址或暱稱就用新的重連
+# 開著 App 就保持上線，別人才看得到、邀得到；改了位址或暱稱就用新的重連
 func _stay_online() -> void:
-	if bot or _refused or screen != "menu" or _server.is_empty() or net.identity.nickname.is_empty():
+	if bot or _refused or session != null or _server.is_empty() or net.identity.nickname.is_empty():
 		return
 	if _linked != _link_key():
 		_join()
 
-func _commit_address() -> void:
-	var text := address.text.strip_edges()
-	if text != _server:
-		_server = text
-		_refused = false
-		_retry_at = 0
-
-func _on_picked(code: String) -> void:
-	arena.sfx.play("select")
-	net.character = code
-	if net.online:
-		net.set_character.rpc_id(1, code)
-	if not bot:
-		var cfg := ConfigFile.new()
-		cfg.load(SETTINGS)
-		cfg.set_value("net", "character", code)
-		cfg.save(SETTINGS)
-
 func _on_lobby(players: Array, me: Dictionary) -> void:
-	lobby.update(players, me)
+	pages.lobby.update(players, me)
+	pages.home.others = maxi(players.size() - 1, 0)
 	popup.show_invite(me.invite)
-	if me.char != menu.chosen:  # 連線途中換過角色
-		net.set_character.rpc_id(1, menu.chosen)
-	if screen == "menu":
-		if _want_lobby:
-			_show_lobby()
-		else:
-			message.text = "已上線"
+	if me.char != character:  # 連線途中換過角色
+		net.set_character.rpc_id(1, character)
+	if me.avatar != avatar:
+		net.set_avatar.rpc_id(1, avatar)
+	if screen == "home" and _want_lobby:
+		_open("lobby")
+	_refresh_home()
 	if bot and not _bot_played:
-		if screen == "menu" and popup.visible:
+		if screen == "home" and popup.visible:
 			print("test: invite on home")
 		_bot_lobby(players, me)
-
-# 回首頁但保持上線
-func _go_home() -> void:
-	if net.online:
-		net.find_match.rpc_id(1, false)
-	screen = "menu"
-	_want_lobby = false
-	lobby.visible = false
-	menu.visible = true
-	button.disabled = false
-	message.text = "已上線" if net.online else ""
 
 func _on_lost(text: String) -> void:
 	_linked = ""
 	popup.show_invite({})
 	_retry_at = Time.get_ticks_msec() + RETRY_MS
-	if screen == "menu" and not _want_lobby and not bot:
-		message.text = "離線中，稍後自動重連"
-	else:
-		_show_menu(text)
+	_offline(text + "，稍後自動重連")
 
 func _on_refused(text: String) -> void:
 	_refused = true
 	_linked = ""
 	popup.show_invite({})
-	_show_menu(text)
+	_offline(text)
 
-func _show_lobby() -> void:
-	screen = "lobby"
-	session = null
-	pad.visible = false
-	pad.clear()
-	name_tags.clear()
-	menu.visible = false
-	arena.visible = false
-	arena.reset()
-	lobby.visible = true
+# 設定和招式示範離線也能用，不用趕人；其他頁面回首頁
+func _offline(text: String) -> void:
+	if bot:
+		printerr("test: " + text)
+		get_tree().quit(1)
+	if not screen in ["settings", "dojo"]:
+		_open("home")
+	_refresh_home(text)
 
-# 自動化測試：依參數邀請、接受，或走快速配對
-func _bot_lobby(players: Array, me: Dictionary) -> void:
-	if _bot_accept:
-		if not me.invite.is_empty() and me.invite.incoming:
-			net.answer_invite.rpc_id(1, me.invite.serial, true)
-	elif _bot_invite.is_empty():
-		if not _bot_asked:
-			_bot_asked = true
-			net.find_match.rpc_id(1, true)
-	elif me.invite.is_empty():
-		for p in players:
-			if p[1] == _bot_invite and not p[3]:
-				net.invite_player.rpc_id(1, p[0], "solo")
+# ---- 對戰 ----
 
 func _on_started(s: int, chars: Array, stage: int) -> void:
-	screen = "match"
+	var names: Array = hud.names
+	_open("match")
 	_round += 1
 	_bot_played = true
-	_want_lobby = true  # 打完回大廳
-	lobby.visible = false
 	popup.show_invite({})
 	side = s
-	arena.reset()
 	arena.side = s
 	arena.stage = stage
 	arena.visible = true
+	hud.side = s
+	hud.names = names
+	hud.visible = true
+	pad.visible = true
 	var sim := Sim.new(chars)
 	sim.freeze = Sim.INTRO_TICKS
 	session = Rollback.new(sim, s)
-	arena.show_state(sim.snapshot())
-	menu.visible = false
-	pad.visible = true
+	_show(sim.snapshot())
 	print("test: started side=%d" % s)
+
+func _show(shot: Dictionary) -> void:
+	arena.show_state(shot)
+	hud.show_state(shot)
 
 func _on_inputs(first: int, inputs: PackedByteArray, has: int, advantage: int) -> void:
 	if session != null:
@@ -316,11 +351,10 @@ func _on_corrected(at: int, state: Dictionary) -> void:
 		session.resync(at, state)
 
 func _on_ended(winner: int, reason: String, state: Dictionary) -> void:
-	var text := "平手" if winner == -1 else ("你贏了！" if winner == side else "你輸了")
-	if not state.is_empty():  # 最後畫面以伺服器為準
+	if not state.is_empty() and screen == "match":  # 最後畫面以伺服器為準
 		var last := Sim.new()  # 伺服器送來的是內部單位，換成畫面用的像素
 		last.load_state(state)
-		arena.show_state(last.snapshot())
+		_show(last.snapshot())
 	if bot:
 		var hp: Array = [state.f[0].hp, state.f[1].hp] if not state.is_empty() else []
 		print("test: ended winner=%d hp=%s" % [winner, hp])
@@ -329,7 +363,6 @@ func _on_ended(winner: int, reason: String, state: Dictionary) -> void:
 		if _bot_invite.is_empty() and not _bot_accept:
 			get_tree().quit(0)
 			return
-	var full: String = text if reason.is_empty() else "%s（%s）" % [text, reason]
 	if screen != "match":
 		return
 	screen = "result"
@@ -337,39 +370,28 @@ func _on_ended(winner: int, reason: String, state: Dictionary) -> void:
 	pad.visible = false
 	pad.clear()
 	var ended_round := _round
-	await get_tree().create_timer(2.5).timeout  # 先看完 K.O. 和勝利動作
+	await get_tree().create_timer(1.7 if reason.is_empty() else 0.1).timeout  # 先看完 K.O.
 	if screen != "result" or _round != ended_round:
 		return
-	_show_lobby()
-	lobby.show_notice(full)
+	hud.banner("平手" if winner == -1 else ("你贏了" if winner == side else "你輸了"), 2.4, "gold" if winner == side else "ice")
+	await get_tree().create_timer(2.2).timeout
+	if screen != "result" or _round != ended_round:
+		return
+	_open("lobby" if net.online else "home")
+	if not reason.is_empty():
+		pages.lobby.show_notice(reason)
 	if bot:
 		print("test: back in lobby")
 		get_tree().quit(0)
 
-func _show_menu(text: String) -> void:
-	if bot:
-		printerr("test: " + text)
-		get_tree().quit(1)
-	screen = "menu"
-	_want_lobby = false
-	lobby.visible = false
-	session = null
-	pad.visible = false
-	pad.clear()
-	name_tags.clear()
-	menu.visible = true
-	arena.visible = false
-	arena.reset()
-	button.disabled = false
-	message.text = text
-
 func _physics_process(_delta: float) -> void:
-	if ping_label == null:
+	if hud == null:
 		return
 	if Time.get_ticks_msec() >= _retry_at:
 		_retry_at = Time.get_ticks_msec() + 500
 		_stay_online()
-	ping_label.text = "ping %d ms" % net.ping_ms if net.ping_ms >= 0 and screen != "menu" else ""
+	hud.ping_ms = net.ping_ms
+	pages.lobby.ping_ms = net.ping_ms
 	if session == null:
 		return
 	multiplayer.poll()  # 先收對手的輸入再模擬，少一個 frame 的延遲
@@ -387,12 +409,28 @@ func _physics_process(_delta: float) -> void:
 		net.report_checksum.rpc_id(1, report[0], report[1])
 	net.flush()
 	var shot: Dictionary = session.sim.snapshot()
-	arena.show_state(shot)
+	_show(shot)
 	pad.stocks = Sim.stocks(shot.f[side].meter)
 	var cd: int = Sim.character(shot.chars[side]).moves.shot.cooldown
 	pad.cooldown = float(shot.f[side].cd) / cd
 
-# 自動化測試：0 號走近後連續出招（會用到大招），1 號站著偶爾防禦
+# ---- 自動化測試 ----
+
+# 依參數邀請、接受，或走快速配對
+func _bot_lobby(players: Array, me: Dictionary) -> void:
+	if _bot_accept:
+		if not me.invite.is_empty() and me.invite.incoming:
+			net.answer_invite.rpc_id(1, me.invite.serial, true)
+	elif _bot_invite.is_empty():
+		if not _bot_asked:
+			_bot_asked = true
+			net.find_match.rpc_id(1, true)
+	elif me.invite.is_empty():
+		for p in players:
+			if p[1] == _bot_invite and not p[3]:
+				net.invite_player.rpc_id(1, p[0], "solo")
+
+# 0 號走近後連續出招（會用到大招），1 號站著偶爾防禦
 func _bot_input() -> int:
 	if side != 0:
 		return Sim.RIGHT if session.frame % 90 < 12 else 0

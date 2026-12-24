@@ -1,19 +1,20 @@
-# 場地、角色動作、招式特效與 HUD。只根據 snapshot 畫圖，不改對戰狀態。
+# 場地、角色動作、招式特效。HUD 在 ui/hud.gd。只根據 snapshot 畫圖，不改對戰狀態。
 extends Node2D
 
 const Sim := preload("res://scripts/sim.gd")
+const Kit := preload("res://scripts/ui/kit.gd")
 const Fx := preload("res://scripts/fx.gd")
 const Sfx := preload("res://scripts/sfx.gd")
 const FLOOR := 600.0
-const CHAR_NAMES := {"xiao": "小奶蛙", "wa": "奶蛙", "dan": "奶蛋", "shu": "奶鼠"}
-const COLORS := {"xiao": Color(1.0, 0.55, 0.1), "wa": Color(0.2, 1.0, 0.55),
-	"dan": Color(1.0, 0.85, 0.2), "shu": Color(1.0, 0.3, 0.75)}
+const CHAR_NAMES := Kit.NAMES
+const COLORS := Kit.COLORS
 const STAGE_FILES := ["bg_hangar", "bg_reactor", "bg_rooftop"]
 const CYAN := Color(0.25, 0.9, 1.0)
 
 var snap: Dictionary = {}
 var side := 0
 var stage := 0
+var show_marker := true
 var sfx: Node
 var sprites := {}     # 代號 -> Texture2D
 var fronts := {}
@@ -24,16 +25,10 @@ var _fighters: Array[Node2D] = []
 var _under: Node2D    # 角色後面的特效
 var _fx: Node2D       # 角色前面的特效
 var _over: Node2D     # 招式光效
-var _hud: Node2D
+var _marker: Node2D
 var _shake := 0.0
 var _clock := 0.0
-var _ghost := [float(Sim.MAX_HP), float(Sim.MAX_HP)]
 var _hurt_flash := [0.0, 0.0]
-var _banner := ""
-var _banner_t := 0.0
-var _combo_show := [0, 0]
-var _combo_t := [0.0, 0.0]
-var _heads := {}      # 頭像裁切範圍
 var _zoom := 1.0      # 鏡頭：兩人靠近時拉近
 var _cam_x := 640.0
 var _end_t := 0.0     # 整場結束後經過的時間（此時對戰狀態已停格）
@@ -67,15 +62,12 @@ func _ready() -> void:
 	add_child(_over)
 	_fx = Fx.new()
 	add_child(_fx)
-	_hud = Layer.new(_draw_hud)
-	add_child(_hud)
+	_marker = Layer.new(_draw_marker)
+	add_child(_marker)
 
 func reset() -> void:
 	snap = {}
 	_prev = {}
-	_ghost = [float(Sim.MAX_HP), float(Sim.MAX_HP)]
-	_combo_t = [0.0, 0.0]
-	_banner_t = 0.0
 	_shake = 0.0
 	position = Vector2.ZERO
 	scale = Vector2.ONE
@@ -110,13 +102,8 @@ func show_state(new_snap: Dictionary) -> void:
 				sfx.play("heavy" if heavy else "hit")
 				_shake = maxf(_shake, lost * 1.1)
 				_hurt_flash[i] = 0.16
-			if f.combo >= 2:
-				_combo_show[1 - i] = f.combo
-				_combo_t[1 - i] = 1.4
 		if f.act == "broken" and p.act != "broken":  # 破防
 			_fx.impact(at + Vector2(f.face * 40, 0), Color.WHITE, true)
-			_banner = "破防！"
-			_banner_t = 0.8
 			sfx.play("heavy")
 			_shake = maxf(_shake, 14.0)
 		if f.shot_t == 0 and p.shot_t > 0 and f.hp == p.hp:  # 飛行道具消散（打中時另有打擊特效）
@@ -124,8 +111,6 @@ func show_state(new_snap: Dictionary) -> void:
 		if f.move != "" and (p.move != f.move or f.move_t < p.move_t):
 			if f.move == "ult":
 				sfx.play("ult")
-				_banner = "%s 必殺" % CHAR_NAMES[snap.chars[i]]
-				_banner_t = 1.0
 				_shake = 10.0
 				_fx.add("ring", at, COLORS[snap.chars[i]], 420.0, 0.6)
 			elif f.move in ["sk1", "sk2", "shot"]:
@@ -142,16 +127,11 @@ func show_state(new_snap: Dictionary) -> void:
 			_fx.add("ring", at, CYAN, 200.0, 0.5)
 			sfx.play("go")
 	if snap.round == _prev.round and snap.pause > 0 and _prev.pause == 0 or snap.winner != -2 and _prev.winner == -2:
-		_banner = "K.O." if mini(snap.f[0].hp, snap.f[1].hp) <= 0 else "TIME UP"
-		_banner_t = 2.0
 		sfx.play("ko")
 		_shake = 22.0
 	if snap.freeze == 0 and _prev.freeze > 0:
-		_banner = "FIGHT!"
-		_banner_t = 0.7
 		sfx.play("go")
 	if snap.round != _prev.round:
-		_ghost = [float(Sim.MAX_HP), float(Sim.MAX_HP)]
 		_fx.clear()
 
 func _dust(x: float) -> void:
@@ -161,12 +141,8 @@ func _dust(x: float) -> void:
 func _process(delta: float) -> void:
 	_clock += delta
 	_end_t = _end_t + delta if not snap.is_empty() and snap.winner != -2 else 0.0
-	_banner_t = maxf(_banner_t - delta, 0.0)
 	for i in 2:
 		_hurt_flash[i] = maxf(_hurt_flash[i] - delta, 0.0)
-		_combo_t[i] = maxf(_combo_t[i] - delta, 0.0)
-		if not snap.is_empty():
-			_ghost[i] = maxf(float(snap.f[i].hp), _ghost[i] - delta * Sim.MAX_HP * 0.35)
 	_shake = maxf(_shake - delta * 60.0, 0.0)
 	if not snap.is_empty():
 		var gap := absf(snap.f[0].x - snap.f[1].x)
@@ -180,7 +156,7 @@ func _process(delta: float) -> void:
 	position = Vector2(640.0 - cx * _zoom, FLOOR * (1.0 - _zoom)) + Vector2(randf_range(-1, 1), randf_range(-1, 1)) * _shake * 0.6
 	if not _fighters.is_empty():
 		queue_redraw()
-		for n in [_under, _over, _hud]:
+		for n in [_under, _over, _marker]:
 			n.queue_redraw()
 		for n in _fighters:
 			n.queue_redraw()
@@ -194,14 +170,14 @@ func _draw() -> void:
 	var drift := 0.0
 	if not snap.is_empty():
 		drift = clampf((snap.f[0].x + snap.f[1].x) / 2.0 - 640.0, -500, 500) * -0.06
-	draw_texture_rect(tex, Rect2(-50 + drift, -40, 1380, 789), false, Color(0.78, 0.8, 0.9))
+	draw_texture_rect(tex, Rect2(-190 + drift, -120, 1660, 949), false, Color(0.78, 0.8, 0.9))
 	# 科技地板：掃描線和透視格線
-	draw_rect(Rect2(-60, FLOOR, 1400, 160), Color(0.02, 0.05, 0.1, 0.55))
-	draw_line(Vector2(-60, FLOOR), Vector2(1340, FLOOR), Color(CYAN, 0.9), 3)
+	draw_rect(Rect2(-260, FLOOR, 1800, 160), Color(0.02, 0.05, 0.1, 0.55))
+	draw_line(Vector2(-260, FLOOR), Vector2(1540, FLOOR), Color(CYAN, 0.9), 3)
 	for k in 6:
 		var y := FLOOR + pow(k / 6.0, 1.6) * 130.0 + fmod(_clock * 6.0, 4.0)
-		draw_line(Vector2(-60, y), Vector2(1340, y), Color(CYAN, 0.16), 1.5)
-	for k in range(-8, 9):
+		draw_line(Vector2(-260, y), Vector2(1540, y), Color(CYAN, 0.16), 1.5)
+	for k in range(-12, 13):
 		draw_line(Vector2(640 + k * 90 + drift, FLOOR), Vector2(640 + k * 190 + drift, 760), Color(CYAN, 0.16), 1.5)
 
 func _draw_under(c: CanvasItem) -> void:
@@ -332,28 +308,14 @@ func _draw_fighter(c: CanvasItem, i: int) -> void:
 
 # ---- 招式光效：位置直接取自判定框，看到的範圍就是打得到的範圍 ----
 
-func _gauntlet(c: CanvasItem, tip: Vector2, d: float, size: float, col: Color, a: float) -> void:
-	# 機械能量拳套
-	var pts := PackedVector2Array()
-	for v in [Vector2(-1.3, -0.45), Vector2(-0.5, -0.6), Vector2(-0.2, -0.95), Vector2(0.75, -0.8), Vector2(1.05, -0.25),
-			Vector2(1.05, 0.35), Vector2(0.65, 0.85), Vector2(-0.35, 0.8), Vector2(-0.55, 0.5), Vector2(-1.3, 0.45)]:
-		pts.append(tip + Vector2((v.x - 1.0) * d, v.y) * size)
-	c.draw_colored_polygon(pts, Color(col, 0.3 * a))
-	pts.append(pts[0])
-	c.draw_polyline(pts, Color(col, a), 4)
-	for k in 3:
-		var y := (-0.45 + k * 0.45) * size
-		c.draw_line(tip + Vector2(-0.95 * size * d, y), tip + Vector2(-0.25 * size * d, y), Color(1, 1, 1, 0.8 * a), 3)
-	c.draw_circle(tip + Vector2(-1.55 * size * d, 0), size * 0.28, Color(col, 0.6 * a))
-
 func _bolt(c: CanvasItem, from: Vector2, to: Vector2, col: Color, width: float, jitter: float) -> void:
 	var pts := PackedVector2Array([from])
 	for k in range(1, 9):
 		var p := from.lerp(to, k / 9.0)
 		pts.append(p + Vector2(randf_range(-jitter, jitter), randf_range(-jitter, jitter)))
 	pts.append(to)
-	c.draw_polyline(pts, Color(col, 0.55), width * 2.2)
-	c.draw_polyline(pts, Color(1, 1, 1, 0.9), width)
+	c.draw_polyline(pts, Color(col, 0.55 * col.a), width * 2.2, true)
+	c.draw_polyline(pts, Color(1, 1, 1, 0.9 * col.a), width, true)
 
 func _draw_over(c: CanvasItem) -> void:
 	if snap.is_empty():
@@ -386,7 +348,7 @@ func _draw_over(c: CanvasItem) -> void:
 			if f.move in ["sk1", "sk2", "ult"]:  # 蓄力
 				var r: float = (90.0 if f.move == "ult" else 50.0) * (1.2 - ph[1])
 				c.draw_arc(foot + Vector2(d * 30, -100), r, 0, TAU, 32, Color(col, ph[1]), 5)
-				c.draw_circle(foot + Vector2(d * 30, -100), 14 * ph[1], Color(col, 0.8))
+				Kit.glow(c, foot + Vector2(d * 30, -100), Vector2.ONE * 70 * ph[1], Color(col, 1.0))
 			continue
 		var a: float = 1.0 if ph[0] == 1 else maxf(0.0, 1.0 - ph[1] * 2.5)
 		if a <= 0.0:
@@ -395,40 +357,83 @@ func _draw_over(c: CanvasItem) -> void:
 		var tip := near.lerp(far, reach)
 		match f.move:
 			"ult":
-				var h: float = box[3] / 2.0
-				for layer in [[1.0, 0.22], [0.66, 0.4], [0.3, 0.9]]:
-					var w: float = h * layer[0] * (0.9 + 0.1 * sin(_clock * 60.0))
-					var colour := Color(col, layer[1] * a) if layer[0] > 0.4 else Color(1, 1, 1, layer[1] * a)
-					c.draw_colored_polygon(PackedVector2Array([near + Vector2(0, -w * 0.5), tip + Vector2(0, -w),
-						tip + Vector2(0, w), near + Vector2(0, w * 0.5)]), colour)
-					c.draw_circle(tip, w, colour)
-				for k in 4:
-					_bolt(c, near, tip + Vector2(0, randf_range(-h, h)), col, 3, 26)
+				var h: float = box[3] / 2.0 * (0.94 + 0.06 * sin(_clock * 60.0))
+				Kit.glow(c, tip, Vector2(h * 2.1, h * 2.1), Color(col, 0.9 * a))
+				Kit.glow(c, near, Vector2(h * 1.3, h * 1.3), Color(1, 1, 1, 0.9 * a))
+				_beam(c, near, tip, h * 0.7, h * 1.15, col, 0.75 * a)
+				_beam(c, near, tip, h * 0.35, h * 0.62, col.lerp(Color.WHITE, 0.75), a)
+				Kit.glow(c, tip, Vector2(h * 0.9, h * 1.2), Color(1, 1, 1, 0.85 * a))
+				for k in 3:  # 沿著光束往前衝的環
+					var u := fmod(_clock * 3.0 + k / 3.0, 1.0)
+					c.draw_set_transform(near.lerp(tip, u), 0, Vector2(0.3, 1.0))
+					c.draw_arc(Vector2.ZERO, h * (0.7 + 0.5 * u), 0, TAU, 32, Color(1, 1, 1, (1.0 - u) * 0.7 * a), 6, true)
+					c.draw_set_transform(Vector2.ZERO)
+				for k in 3:
+					_bolt(c, near, tip + Vector2(0, randf_range(-h, h)), Color(col, a), 2.5, 24)
 			"sk1":
-				_bolt(c, near, tip, col, 7, 9)
-				c.draw_line(near, tip, Color(col, 0.6 * a), box[3] * 0.7)
-				_gauntlet(c, tip, d, 34, col, a)
+				var h: float = box[3] / 2.0
+				_beam(c, near - Vector2(d * 60, 0), tip, h * 0.15, h * 0.9, col, 0.8 * a)
+				_bolt(c, near, tip, Color(col, a), 5, 10)
+				_impact_head(c, tip, d, 46, col, a)
 			"sk2":
 				var base := Vector2(f.x + d * (box[0] + box[2] / 2.0), FLOOR)
 				var top := Vector2(base.x, foot.y + box[1])
-				c.draw_line(base, top, Color(col, 0.3 * a), box[2] * 0.9)
-				c.draw_line(base, top, Color(col, 0.6 * a), box[2] * 0.45)
-				for k in 3:
-					_bolt(c, base + Vector2(randf_range(-30, 30), 0), top, col, 3, 20)
-				_gauntlet(c, top + Vector2(d * 30, 20), d, 40, col, a)
+				var w: float = box[2] * 0.5
+				_beam(c, base, top, w * 1.25, w * 0.5, col, 0.6 * a)
+				_beam(c, base, top, w * 0.4, w * 0.16, Color.WHITE, 0.55 * a)
+				c.draw_set_transform(base, 0, Vector2(1, 0.24))
+				c.draw_arc(Vector2.ZERO, w * 1.5, 0, TAU, 40, Color(col, a), 9, true)
+				c.draw_set_transform(Vector2.ZERO)
+				for k in 5:  # 螺旋上升的光弧
+					var u := fmod(_clock * 2.6 + k / 5.0, 1.0)
+					var at := base.lerp(top, u)
+					c.draw_set_transform(at, 0, Vector2(1, 0.3))
+					c.draw_arc(Vector2.ZERO, w * (1.2 - 0.6 * u), _clock * 14.0 + k, _clock * 14.0 + k + 3.4, 24, Color(1, 1, 1, (1.0 - u) * a), 6, true)
+					c.draw_set_transform(Vector2.ZERO)
+				Kit.glow(c, top, Vector2(80, 80), Color(col, a))
+				Kit.glow(c, top, Vector2(34, 34), Color(1, 1, 1, a))
 			_:
 				var heavy: bool = f.move in ["punch3", "kick2"]
 				var size := 30.0 if heavy else 21.0
 				if mv.command.ends_with("K"):  # 腳：刀光弧線
-					var centre := Vector2(f.x, y)
-					var r := absf(tip.x - f.x)
-					var from := -0.75 if d > 0 else PI - 0.75
-					c.draw_arc(centre, r, from, from + 1.5, 28, Color(col, a), size * 0.55)
-					c.draw_arc(centre, r - 4, from + 0.2, from + 1.3, 28, Color(1, 1, 1, a), 4)
-					c.draw_line(near, tip, Color(col, 0.35 * a), 10)
+					_slash(c, Vector2(f.x, y), absf(tip.x - f.x), d, size * 1.5, col, a)
 				else:
-					c.draw_line(near, tip + Vector2(-d * size, 0), Color(col, 0.45 * a), size * 0.6)
-					_gauntlet(c, tip, d, size, col, a)
+					_beam(c, near - Vector2(d * 20, 0), tip, 2, size * 0.8, col, 0.75 * a)
+					_impact_head(c, tip, d, size * 1.25, col, a)
+
+# 柔邊光束：中間最亮，往兩側淡掉；w0、w1 是兩端的半寬
+func _beam(c: CanvasItem, from: Vector2, to: Vector2, w0: float, w1: float, col: Color, a: float) -> void:
+	if from.distance_squared_to(to) < 4.0:
+		return
+	var n := (to - from).normalized().orthogonal()
+	var clear := Color(col, 0.0)
+	for s in [-1.0, 1.0]:
+		c.draw_polygon(PackedVector2Array([from, to, to + n * w1 * s, from + n * w0 * s]),
+			PackedColorArray([Color(col, a * 0.7), Color(col, a), clear, clear]))
+
+# 拳的前端：弧形衝擊波
+func _impact_head(c: CanvasItem, tip: Vector2, d: float, size: float, col: Color, a: float) -> void:
+	Kit.glow(c, tip - Vector2(d * size * 0.4, 0), Vector2(size * 1.7, size * 1.5), Color(col, a))
+	Kit.glow(c, tip - Vector2(d * size * 0.3, 0), Vector2(size * 0.8, size * 0.8), Color(1, 1, 1, a))
+	_slash(c, tip - Vector2(d * size * 1.1, 0), size * 1.3, d, size * 0.45, col, a, 1.15)
+
+# 月牙刀光：兩端尖、中間厚
+func _slash(c: CanvasItem, centre: Vector2, r: float, d: float, thick: float, col: Color, a: float, half := 0.95) -> void:
+	var turn := 0.0 if d > 0 else PI
+	for layer in [[1.0, col, 0.8], [0.4, Color.WHITE, 1.0]]:
+		var prev_out := Vector2.ZERO
+		var prev_in := Vector2.ZERO
+		for k in 17:
+			var u := k / 16.0
+			var v := Vector2.from_angle(turn + lerpf(-half, half, u))
+			var out := centre + v * r
+			var inner := centre + v * (r - maxf(thick * layer[0] * sin(u * PI), 0.4))
+			if k > 0:
+				var bright := Color(layer[1], a * layer[2])
+				var fade := Color(layer[1], 0.0)
+				c.draw_primitive(PackedVector2Array([prev_out, out, inner, prev_in]), PackedColorArray([bright, bright, fade, fade]), PackedVector2Array())
+			prev_out = out
+			prev_in = inner
 
 # 飛行道具：大小和位置就是判定框
 func _draw_shot(c: CanvasItem, i: int, col: Color) -> void:
@@ -439,6 +444,7 @@ func _draw_shot(c: CanvasItem, i: int, col: Color) -> void:
 	var d: float = f.shot_dir
 	var centre := Vector2(f.shot_x + d * (box[0] + box[2] / 2.0), FLOOR + box[1] + box[3] / 2.0)
 	var r := Vector2(box[2], box[3]) / 2.0
+	Kit.glow(c, centre, r * 2.4, Color(col, 0.8))
 	for k in 3:  # 拖尾
 		c.draw_circle(centre - Vector2(d * r.x * (k + 1) * 0.7, 0), r.y * (0.8 - k * 0.2), Color(col, 0.3 - k * 0.08))
 	c.draw_set_transform(centre, 0, Vector2(r.x / r.y, 1.0))
@@ -447,91 +453,13 @@ func _draw_shot(c: CanvasItem, i: int, col: Color) -> void:
 	c.draw_arc(Vector2.ZERO, r.y, _clock * 12.0, _clock * 12.0 + 4.0, 24, Color(col, 1.0), 4)
 	c.draw_set_transform(Vector2.ZERO)
 
-# ---- HUD ----
+# ---- 自己頭上的標記 ----
 
-func _slant(c: CanvasItem, x: float, y: float, w: float, h: float, lean: float, colour: Color) -> void:
-	c.draw_colored_polygon(PackedVector2Array([Vector2(x + lean, y), Vector2(x + w + lean, y), Vector2(x + w, y + h), Vector2(x, y + h)]), colour)
-
-func _label(c: CanvasItem, text: String, at: Vector2, width: float, size: int, colour: Color, align := HORIZONTAL_ALIGNMENT_CENTER) -> void:
-	var font := ThemeDB.fallback_font
-	c.draw_string_outline(font, at, text, align, width, size, 8, Color(0, 0.03, 0.08, colour.a))
-	c.draw_string(font, at, text, align, width, size, colour)
-
-func _draw_hud(c: CanvasItem) -> void:
-	if snap.is_empty():
+func _draw_marker(c: CanvasItem) -> void:
+	if snap.is_empty() or not show_marker:
 		return
-	var screen := transform.affine_inverse()  # HUD 不跟著鏡頭和震動
-	c.draw_set_transform_matrix(screen)
-	if _banner.ends_with("必殺") and _banner_t > 0.0:
-		c.draw_rect(Rect2(0, 130, 1280, 14), Color(0, 0, 0, 0.8))
-		c.draw_rect(Rect2(0, 250, 1280, 14), Color(0, 0, 0, 0.8))
-	for i in 2:
-		var f: Dictionary = snap.f[i]
-		var code: String = snap.chars[i]
-		var col: Color = COLORS[code]
-		var left := i == 0
-		var x := 122.0 if left else 658.0
-		var w := 500.0
-		_slant(c, x - 6, 22, w + 12, 40, 12, Color(0.02, 0.05, 0.1, 0.85))
-		var ghost: float = w * _ghost[i] / Sim.MAX_HP
-		var hp: float = w * f.hp / Sim.MAX_HP
-		_slant(c, x if left else x + w - ghost, 26, ghost, 32, 9, Color(1, 0.25, 0.2))
-		_slant(c, x if left else x + w - hp, 26, hp, 32, 9, col)
-		_slant(c, x if left else x + w - hp, 26, hp, 10, 3, Color(1, 1, 1, 0.3))
-		# 頭像
-		var px := 16.0 if left else 1168.0
-		c.draw_rect(Rect2(px, 14, 96, 96), Color(0.02, 0.05, 0.1, 0.9))
-		if not _heads.has(code):
-			_heads[code] = fronts[code].get_image().get_used_rect()
-		var box: Rect2 = _heads[code]
-		var side_len := box.size.x * 0.9
-		var head := Rect2(box.position.x + (box.size.x - side_len) / 2.0, box.position.y, side_len, side_len)
-		c.draw_texture_rect_region(fronts[code], Rect2(px + 2, 16, 92, 92), head)
-		c.draw_rect(Rect2(px, 14, 96, 96), col, false, 3)
-		# 怒氣：三格，從靠頭像那側開始填
-		var full: bool = f.meter >= Sim.MAX_METER
-		var mc := CYAN.lerp(Color.WHITE, 0.5 + 0.5 * sin(_clock * 14.0)) if full else CYAN
-		for k in Sim.MAX_METER / Sim.METER_STOCK:
-			var cell := 122.0 + k * 104 if left else 1058.0 - k * 104
-			_slant(c, cell - 4, 68, 100, 16, 5, Color(0.02, 0.05, 0.1, 0.85))
-			var part := clampf(float(f.meter - k * Sim.METER_STOCK) / Sim.METER_STOCK, 0.0, 1.0)
-			if part > 0.0:
-				var fill := mc if part >= 1.0 else Color(CYAN, 0.55)
-				_slant(c, cell if left else cell + 92 * (1.0 - part), 71, 92 * part, 10, 3, fill)
-		# 格擋耐久
-		var gx := 122.0 if left else 958.0
-		c.draw_rect(Rect2(gx, 92, 200, 7), Color(0.02, 0.05, 0.1, 0.85))
-		var left_over: float = 200.0 * f.guard / Sim.GUARD_MAX
-		c.draw_rect(Rect2(gx if left else gx + 200 - left_over, 92, left_over, 7),
-			Color(1.0, 0.25, 0.2) if f.act == "broken" or f.guard < Sim.GUARD_MAX / 3 else Color(0.8, 0.9, 1.0))
-		var count := "MAX" if full else "×%d" % Sim.stocks(f.meter)
-		_label(c, count, Vector2(434 if left else 786, 83), 60, 18, mc)
-		for k in int(snap.need):  # 勝場
-			var pip := Vector2(600 - k * 26 if left else 680 + k * 26, 75)
-			c.draw_circle(pip, 9, Color(0.02, 0.05, 0.1, 0.9))
-			c.draw_circle(pip, 6, col if k < f.wins else Color(1, 1, 1, 0.15))
-		if i == side:
-			var tip: Vector2 = transform * Vector2(f.x, FLOOR + f.y - 250)
-			tip.y = maxf(tip.y, 135.0)
-			c.draw_colored_polygon(PackedVector2Array([tip + Vector2(-12, -14), tip + Vector2(12, -14), tip]), Color(CYAN, 0.9))
-		if _combo_t[i] > 0.0:
-			var a := minf(1.0, _combo_t[i] * 2.0)
-			var cx := 40.0 if left else 940.0
-			var pop: float = 1.0 + maxf(0.0, _combo_t[i] - 1.25) * 2.5
-			_label(c, "%d HIT" % _combo_show[i], Vector2(cx, 230), 300, int(58 * pop), Color(col, a))
-			_label(c, "COMBO", Vector2(cx, 262), 300, 24, Color(1, 1, 1, a))
-	var hexagon := PackedVector2Array()
-	for k in 6:
-		hexagon.append(Vector2(640, 40) + Vector2.from_angle(k * TAU / 6.0) * 36.0)
-	c.draw_colored_polygon(hexagon, Color(0.02, 0.05, 0.1, 0.92))
-	hexagon.append(hexagon[0])
-	c.draw_polyline(hexagon, CYAN, 3)
-	_label(c, str(ceili(float(snap.time) / Sim.TICKS)), Vector2(590, 53), 100, 34, Color.WHITE)
-	if snap.freeze > 0:
-		var text := "ROUND %d" % snap.round if snap.freeze > 30 else "READY"
-		_label(c, text, Vector2(240, 320), 800, 84, CYAN.lerp(Color.WHITE, 0.4))
-	elif _banner_t > 0.0:
-		var ult := _banner.ends_with("必殺")
-		var size := 60 if ult else int(130 + maxf(0.0, _banner_t - 1.7) * 200)
-		_label(c, _banner, Vector2(140, 210 if ult else 340), 1000, size, Color(1.0, 0.9, 0.35, minf(1.0, _banner_t * 2.0)))
-	c.draw_set_transform(Vector2.ZERO)
+	var f: Dictionary = snap.f[side]
+	var tip := Vector2(f.x, FLOOR + f.y - 262 + sin(_clock * 5.0) * 5.0)
+	Kit.glow(c, tip + Vector2(0, -10), Vector2(34, 34), Color(CYAN, 0.7))
+	c.draw_colored_polygon(PackedVector2Array([tip + Vector2(-15, -20), tip + Vector2(15, -20), tip]), Color(0, 0.02, 0.06, 0.9))
+	c.draw_colored_polygon(PackedVector2Array([tip + Vector2(-10, -17), tip + Vector2(10, -17), tip + Vector2(0, -4)]), CYAN)

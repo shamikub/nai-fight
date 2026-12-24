@@ -112,6 +112,11 @@ func run() -> void:
 	check(not a.invite().incoming and a.invite().left_ms > 29000, "邀請方看到倒數")
 
 	check(b.invite().mode == "solo" and a.invite().mode == "solo", "邀請帶模式")
+	b.net.set_avatar.rpc_id(1, "dan")
+	check(await until(func(): return a.invite().get("avatar") == "dan"), "邀請和名單看得到對方頭貼")
+	b.net.set_avatar.rpc_id(1, "../x")
+	await settle()
+	check(a.invite().avatar == "dan", "不認得的頭貼不理")
 	# 忙線
 	c.net.invite_player.rpc_id(1, b.id(), "solo")
 	check(await until(func(): return c.notices.has("對方忙線中")), "邀請正在被邀請的人：忙線")
