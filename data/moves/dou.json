@@ -1,0 +1,15 @@
+{
+  "walk": 6,
+  "moves": [
+    {"id": "punch", "name": "豆拳", "command": "P", "startup": 4, "active": 3, "recovery": 9, "damage": 3, "hitstun": 16, "blockstun": 10, "push": 3, "hitbox": [20, -105, 100, 50], "chip": 1, "cancel_into": ["punch2"], "hold": 2},
+    {"id": "punch2", "name": "反手豆拳", "command": "P", "startup": 5, "active": 3, "recovery": 11, "damage": 5, "hitstun": 24, "blockstun": 12, "push": 10, "hitbox": [20, -110, 115, 60], "cancel_into": ["kick2", "shot", "sk1", "sk2", "ult"], "chain": true, "dash": 8},
+    {"id": "kick", "name": "翻滾踢", "command": "K", "startup": 7, "active": 5, "recovery": 16, "damage": 7, "hitstun": 22, "blockstun": 13, "push": 12, "hitbox": [10, -130, 135, 110], "cancel_into": ["kick2"], "back": 4},
+    {"id": "kick2", "name": "追身翻踢", "command": "K", "startup": 8, "active": 5, "recovery": 19, "damage": 9, "hitstun": 22, "blockstun": 15, "push": 32, "hitbox": [10, -100, 150, 90], "cancel_into": [], "chain": true, "knockdown": true, "dash": 12},
+    {"id": "j_punch", "name": "空中豆拳", "command": "j.P", "startup": 4, "active": 12, "recovery": 4, "damage": 5, "hitstun": 22, "blockstun": 11, "push": 8, "hitbox": [0, -100, 110, 95], "cancel_into": []},
+    {"id": "j_kick", "name": "空中翻踢", "command": "j.K", "startup": 6, "active": 14, "recovery": 6, "damage": 8, "hitstun": 22, "blockstun": 13, "push": 12, "hitbox": [-10, -80, 125, 100], "cancel_into": []},
+    {"id": "shot", "name": "三連豆", "command": "S", "startup": 12, "active": 1, "recovery": 22, "damage": 4, "hitstun": 20, "blockstun": 11, "push": 8, "hitbox": [20, -110, 44, 40], "chip": 1, "cancel_into": [], "speed": 10, "life": 45, "fan": 3, "cooldown": 110},
+    {"id": "sk1", "name": "彈彈豆", "command": "SK1", "startup": 9, "active": 24, "recovery": 20, "damage": 12, "hitstun": 24, "blockstun": 16, "push": 36, "hitbox": [-60, -130, 120, 130], "cancel_into": [], "hopping": [-900, 900], "knockdown": true},
+    {"id": "sk2", "name": "發芽", "command": "SK2", "startup": 18, "active": 6, "recovery": 22, "damage": 13, "hitstun": 26, "blockstun": 18, "push": 6, "hitbox": [-65, -150, 130, 150], "cancel_into": [], "at_foe": true, "low": true, "vine": true, "knockdown": true},
+    {"id": "ult", "name": "豆豆雨", "command": "ULT", "startup": 14, "active": 40, "recovery": 32, "damage": 7, "hitstun": 24, "blockstun": 12, "push": 4, "hitbox": [40, -600, 480, 600], "cancel_into": [], "cost": 100, "hits": 6, "every": 7, "last_push": 40, "chip": 2, "guard": 80, "knockdown": true}
+  ]
+}

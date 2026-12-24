@@ -2,7 +2,7 @@
 #   xvfb-run -a godot --path . --rendering-driver opengl3 --audio-driver Dummy --script tests/bench_images.gd
 extends SceneTree
 
-const CASTS := [["xiao", "wa"], ["dan", "shu"], [["xiao", "dan"], ["wa", "shu"]]]
+const CASTS := [["xiao", "wa"], ["dan", "shu"], ["ba", "shi"], ["gema", "dou"], [["xiao", "ba"], ["wa", "shi"]], [["dan", "gema"], ["shu", "dou"]]]
 const MATCHES := 10
 const SpriteAtlas := preload("res://scripts/sprite_atlas.gd")
 

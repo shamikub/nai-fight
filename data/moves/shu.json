@@ -1,16 +1,16 @@
 {
   "walk": 7,
   "moves": [
-    {"id": "punch", "name": "快爪", "command": "P", "startup": 4, "active": 2, "recovery": 8, "damage": 3, "hitstun": 14, "blockstun": 9, "push": 6, "hitbox": [20, -150, 90, 40], "cancel_into": ["punch2"]},
-    {"id": "punch2", "name": "雙爪", "command": "P", "startup": 4, "active": 3, "recovery": 9, "damage": 3, "hitstun": 15, "blockstun": 10, "push": 6, "hitbox": [20, -155, 100, 45], "cancel_into": ["punch3", "kick2", "shot", "sk1"], "chain": true},
+    {"id": "punch", "name": "快爪", "command": "P", "startup": 4, "active": 2, "recovery": 8, "damage": 3, "hitstun": 14, "blockstun": 9, "push": 6, "hitbox": [20, -150, 90, 40], "cancel_into": ["punch2"], "steal": 15},
+    {"id": "punch2", "name": "雙爪", "command": "P", "startup": 4, "active": 3, "recovery": 9, "damage": 3, "hitstun": 15, "blockstun": 10, "push": 6, "hitbox": [20, -155, 100, 45], "cancel_into": ["punch3", "kick2", "shot", "sk1"], "chain": true, "steal": 10},
     {"id": "punch3", "name": "亂抓", "command": "P", "startup": 5, "active": 3, "recovery": 11, "damage": 4, "hitstun": 19, "blockstun": 11, "push": 8, "hitbox": [20, -160, 110, 60], "cancel_into": ["kick", "sk2", "ult"], "chain": true},
-    {"id": "kick", "name": "鼠踢", "command": "K", "startup": 5, "active": 3, "recovery": 10, "damage": 5, "hitstun": 17, "blockstun": 11, "push": 8, "hitbox": [20, -105, 120, 45], "cancel_into": ["punch", "kick2"]},
+    {"id": "kick", "name": "鼠踢", "command": "K", "startup": 5, "active": 3, "recovery": 10, "damage": 5, "hitstun": 17, "blockstun": 11, "push": 8, "hitbox": [20, -105, 120, 45], "cancel_into": ["punch", "kick2"], "back": 9, "back_from": 11},
     {"id": "kick2", "name": "尾巴掃", "command": "K", "startup": 7, "active": 4, "recovery": 18, "damage": 8, "hitstun": 20, "blockstun": 13, "push": 28, "hitbox": [20, -80, 155, 70], "cancel_into": [], "chain": true, "knockdown": true},
     {"id": "j_punch", "name": "空中爪", "command": "j.P", "startup": 4, "active": 12, "recovery": 4, "damage": 4, "hitstun": 20, "blockstun": 10, "push": 6, "hitbox": [0, -125, 115, 100], "cancel_into": []},
     {"id": "j_kick", "name": "俯衝踢", "command": "j.K", "startup": 5, "active": 12, "recovery": 6, "damage": 6, "hitstun": 20, "blockstun": 11, "push": 10, "hitbox": [0, -95, 115, 100], "cancel_into": []},
-    {"id": "shot", "name": "起司鏢", "command": "S", "startup": 8, "active": 1, "recovery": 17, "damage": 5, "hitstun": 20, "blockstun": 11, "push": 10, "hitbox": [20, -135, 60, 30], "cancel_into": [], "speed": 18, "life": 40, "cooldown": 60},
-    {"id": "sk1", "name": "突刺", "command": "SK1", "startup": 7, "active": 7, "recovery": 20, "damage": 11, "hitstun": 23, "blockstun": 15, "push": 34, "hitbox": [0, -140, 110, 60], "cancel_into": [], "dash": 18},
-    {"id": "sk2", "name": "竄天", "command": "SK2", "startup": 5, "active": 10, "recovery": 26, "damage": 13, "hitstun": 24, "blockstun": 16, "push": 26, "hitbox": [-10, -270, 135, 210], "cancel_into": [], "knockdown": true},
-    {"id": "ult", "name": "百裂亂打", "command": "ULT", "startup": 6, "active": 18, "recovery": 32, "damage": 30, "hitstun": 30, "blockstun": 22, "push": 50, "hitbox": [10, -180, 290, 140], "cancel_into": [], "dash": 6, "cost": 100, "chip": 8, "guard": 350, "knockdown": true}
+    {"id": "shot", "name": "起司鏢", "command": "S", "startup": 8, "active": 1, "recovery": 17, "damage": 5, "hitstun": 20, "blockstun": 11, "push": 10, "hitbox": [20, -135, 60, 30], "cancel_into": [], "speed": 18, "life": 48, "cooldown": 60, "boomerang": true},
+    {"id": "sk1", "name": "突刺", "command": "SK1", "startup": 7, "active": 7, "recovery": 20, "damage": 11, "hitstun": 23, "blockstun": 15, "push": 34, "hitbox": [0, -140, 110, 60], "cancel_into": [], "dash": 18, "pass": true},
+    {"id": "sk2", "name": "竄天", "command": "SK2", "startup": 5, "active": 10, "recovery": 26, "damage": 13, "hitstun": 24, "blockstun": 16, "push": 26, "hitbox": [-10, -270, 135, 210], "cancel_into": [], "knockdown": true, "hop": [-2000, 150], "airjump": true},
+    {"id": "ult", "name": "百裂亂打", "command": "ULT", "startup": 6, "active": 18, "recovery": 32, "damage": 6, "hitstun": 30, "blockstun": 22, "push": 4, "hitbox": [10, -180, 290, 140], "cancel_into": [], "dash": 6, "cost": 100, "chip": 1, "guard": 60, "knockdown": true, "hits": 6, "every": 3, "last_push": 50}
   ]
 }

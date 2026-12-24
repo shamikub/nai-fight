@@ -1,15 +1,15 @@
 {
   "walk": 5,
   "moves": [
-    {"id": "punch", "name": "長掌", "command": "P", "startup": 7, "active": 3, "recovery": 11, "damage": 5, "hitstun": 17, "blockstun": 11, "push": 8, "hitbox": [30, -165, 135, 40], "cancel_into": ["punch2"]},
-    {"id": "punch2", "name": "回馬掌", "command": "P", "startup": 7, "active": 4, "recovery": 14, "damage": 7, "hitstun": 23, "blockstun": 13, "push": 14, "hitbox": [30, -170, 160, 50], "cancel_into": ["sk2", "ult", "shot"], "chain": true},
-    {"id": "kick", "name": "長腿", "command": "K", "startup": 9, "active": 4, "recovery": 15, "damage": 8, "hitstun": 23, "blockstun": 13, "push": 12, "hitbox": [30, -115, 170, 45], "cancel_into": ["kick2", "shot", "sk1", "ult"]},
+    {"id": "punch", "name": "長掌", "command": "P", "startup": 7, "active": 3, "recovery": 11, "damage": 5, "hitstun": 17, "blockstun": 11, "push": 60, "hitbox": [30, -165, 135, 40], "cancel_into": ["punch2"]},
+    {"id": "punch2", "name": "回馬掌", "command": "P", "startup": 7, "active": 4, "recovery": 14, "damage": 7, "hitstun": 23, "blockstun": 13, "push": 14, "hitbox": [30, -170, 160, 50], "cancel_into": ["sk2", "ult", "shot"], "chain": true, "dash": 9},
+    {"id": "kick", "name": "長腿", "command": "K", "startup": 9, "active": 4, "recovery": 15, "damage": 8, "hitstun": 23, "blockstun": 13, "push": 12, "hitbox": [30, -115, 215, 45], "cancel_into": ["kick2", "shot", "sk1", "ult"]},
     {"id": "kick2", "name": "掃長腿", "command": "K", "startup": 11, "active": 5, "recovery": 21, "damage": 11, "hitstun": 22, "blockstun": 15, "push": 34, "hitbox": [30, -80, 205, 70], "cancel_into": [], "chain": true, "knockdown": true},
     {"id": "j_punch", "name": "空中長掌", "command": "j.P", "startup": 6, "active": 14, "recovery": 4, "damage": 6, "hitstun": 22, "blockstun": 11, "push": 10, "hitbox": [10, -130, 120, 100], "cancel_into": []},
     {"id": "j_kick", "name": "空中長踢", "command": "j.K", "startup": 8, "active": 16, "recovery": 6, "damage": 9, "hitstun": 23, "blockstun": 13, "push": 12, "hitbox": [0, -100, 160, 100], "cancel_into": []},
-    {"id": "shot", "name": "水彈", "command": "S", "startup": 13, "active": 1, "recovery": 21, "damage": 8, "hitstun": 24, "blockstun": 14, "push": 18, "hitbox": [30, -150, 70, 45], "cancel_into": [], "speed": 14, "life": 70, "cooldown": 110},
+    {"id": "shot", "name": "水彈", "command": "S", "startup": 13, "active": 1, "recovery": 21, "damage": 8, "hitstun": 24, "blockstun": 14, "push": 80, "hitbox": [30, -150, 70, 45], "cancel_into": [], "speed": 20, "life": 50, "cooldown": 110},
     {"id": "sk1", "name": "鋼索舌", "command": "SK1", "startup": 9, "active": 5, "recovery": 20, "damage": 8, "hitstun": 30, "blockstun": 18, "push": -110, "hitbox": [40, -150, 240, 40], "cancel_into": ["punch"]},
-    {"id": "sk2", "name": "蛙跳頂", "command": "SK2", "startup": 7, "active": 10, "recovery": 29, "damage": 15, "hitstun": 26, "blockstun": 18, "push": 28, "hitbox": [0, -280, 115, 230], "cancel_into": [], "knockdown": true},
+    {"id": "sk2", "name": "蛙跳頂", "command": "SK2", "startup": 7, "active": 10, "recovery": 29, "damage": 15, "hitstun": 26, "blockstun": 18, "push": 28, "hitbox": [0, -280, 115, 230], "cancel_into": [], "knockdown": true, "hop": [-1700, 700]},
     {"id": "ult", "name": "巨舌橫掃", "command": "ULT", "startup": 10, "active": 12, "recovery": 34, "damage": 30, "hitstun": 30, "blockstun": 22, "push": -120, "hitbox": [30, -185, 440, 130], "cancel_into": [], "cost": 100, "chip": 8, "guard": 400, "knockdown": true}
   ]
 }

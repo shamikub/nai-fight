@@ -32,7 +32,9 @@ func _source(path: String) -> Image:
 func _paths() -> Array:
 	var list := []
 	for code in Sim.CHARS:
-		list.append("res://assets/chars/%s.webp" % code)
+		# 沒有圖集的角色，對戰中畫的是側面圖
+		var atlas := "res://assets/chars/%s.json" % code
+		list.append("res://assets/chars/%s%s" % [code, ".webp" if FileAccess.file_exists(atlas) else "_side.png"])
 		list.append("res://assets/chars/%s_front.png" % code)
 	for key in Data.SHEETS:
 		list.append("res://assets/result/%s.webp" % key)

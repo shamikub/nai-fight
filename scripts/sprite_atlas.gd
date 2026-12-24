@@ -5,6 +5,10 @@ extends RefCounted
 const DIR := "res://assets/chars/"
 const SCALE := 2.0 / 3.0  # 素材是遊戲內的 1.5 倍
 
+# 還沒有圖集時，單張圖要當成哪些動作（招式沒有自己的圖，畫面會改用傾斜代替）
+const STILL := {"idle": 4, "walk": 8, "jump": 3, "fall": 1, "flip": 4, "crouch": 1, "turn": 2, "guard": 1, "block": 1,
+	"broken": 4, "hurt": 2, "knockdown": 2, "lie": 1, "rise": 1, "win": 3}
+
 static var _cache := {}
 
 var texture: Texture2D:
@@ -15,6 +19,7 @@ var texture: Texture2D:
 var _path: String
 var frames := {}  # 格名 -> [圖集範圍, 相對腳底的範圍, 嘴巴相對腳底的位置]
 var counts := {}  # 動作 -> 格數
+var still := false  # 只有單張圖
 
 static func of(code: String) -> RefCounted:
 	if not _cache.has(code):
@@ -29,6 +34,16 @@ static func keep(codes: Array) -> void:
 			_cache.erase(code)
 
 func _init(code: String) -> void:
+	if not FileAccess.file_exists(DIR + code + ".json"):
+		still = true
+		_path = DIR + code + "_side.png"
+		ResourceLoader.load_threaded_request(_path)
+		var part := [Rect2(0, 0, 768, 768), Rect2(Vector2(-384, -720) * SCALE, Vector2(768, 768) * SCALE), Vector2(0, -100)]
+		for act in STILL:
+			counts[act] = STILL[act]
+			for k in STILL[act]:
+				frames["%s_%d" % [act, k]] = part
+		return
 	_path = DIR + code + ".webp"
 	ResourceLoader.load_threaded_request(_path)
 	var table: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(DIR + code + ".json"))
