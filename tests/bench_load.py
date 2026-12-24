@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """伺服器負載量測。用法：GODOT=路徑 tests/bench_load.py [場數] [秒數]
-分別量「不推送觀戰」和「推送到網頁（沒有觀眾）」。會用到 27861-27863 埠。
+分別量「不推送觀戰」和「推送到網頁（沒有觀眾）」。會用到 27861-27864 埠。
+環境變數 WS=1：伺服器同時開 WebSocket（量的仍是走 UDP 的手機）。
 客戶端也在同一台機器上跑，延遲數字包含客戶端自己的排程時間。"""
 import os
 import subprocess
@@ -28,7 +29,8 @@ def rss(pid):
 def run(label, feed):
     env = dict(os.environ, NAIJIA_SPECTATE="127.0.0.1:27863" if feed else "off", NAIJIA_DATA=str(ROOT / "build/bench_players.json"))
     quiet = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL, "cwd": ROOT}
-    server = subprocess.Popen([GODOT, "--headless", "--path", ".", "--", "--server", "--port", "27861"], env=env, **quiet)
+    server = subprocess.Popen([GODOT, "--headless", "--path", ".", "--", "--server", "--port", "27861"]
+                              + (["--ws-port", "27864", "--ws-bind", "127.0.0.1"] if os.environ.get("WS") else []), env=env, **quiet)
     web = subprocess.Popen([sys.executable, "web/spectate.py"], env=dict(
         os.environ, SPECTATE_PORT="27862", SPECTATE_BIND="127.0.0.1", SPECTATE_FEED="127.0.0.1:27863"), **quiet)
     try:
