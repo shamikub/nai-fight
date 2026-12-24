@@ -173,6 +173,14 @@ def unit():
         check(value(sim, name) == value(js, name), f"常數 {name} 和 sim.gd 一致")
     check("innerHTML" not in js, "頁面不用 innerHTML")
 
+    # .dockerignore 先排除全部再放行：兩個映像要 COPY 的東西都要放得進建置內容
+    allowed = [line[1:] for line in (ROOT / ".dockerignore").read_text(encoding="utf-8").split() if line.startswith("!")]
+    for dockerfile in ["server/Dockerfile", "web/Dockerfile"]:
+        lines = (ROOT / dockerfile).read_text(encoding="utf-8").splitlines()
+        sources = [s for line in lines if line.startswith("COPY ") for s in line.split()[1:-1]]
+        missing = [s for s in sources if not (ROOT / s).exists() or not any(s == a or s.startswith(a + "/") for a in allowed)]
+        check(not missing, f"{dockerfile} 要複製的檔案都在建置內容裡 {missing}")
+
 
 if __name__ == "__main__":
     if sys.argv[1:2] == ["watch"]:
