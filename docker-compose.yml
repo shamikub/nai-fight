@@ -17,5 +17,18 @@ services:
     ports:
       - "7778:7778/tcp"
     restart: unless-stopped
+  play:   # 網頁版可玩（HTTPS）。憑證的三種設定方式見 README
+    build:
+      context: .
+      dockerfile: play/Dockerfile
+    ports:
+      - "${NAIJIA_PLAY_PORT:-7443}:443/tcp"
+    environment:
+      NAIJIA_DOMAIN: ${NAIJIA_DOMAIN:-}
+    volumes:
+      - ./certs:/certs:ro
+      - play:/data
+    restart: unless-stopped
 volumes:
   players:
+  play:

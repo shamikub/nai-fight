@@ -1,0 +1,91 @@
+# 連線訊息（協定版本 8）
+
+手機和瀏覽器連同一台遊戲伺服器、進同一個大廳。**兩種傳輸走同一套訊息、同一套身分驗證**，差別只在最底層。
+程式：`scripts/net.gd`（訊息）、`scripts/auth/gate.gd`（驗證）、`scripts/server_peer.gd`（伺服器同時收兩種傳輸）。
+改訊息的名稱、參數或意義時，要把 `net.gd` 的 `PROTOCOL` 加一，並更新這份文件；手機、網頁、伺服器要一起換版。
+
+## 傳輸
+
+| | 手機（原生） | 瀏覽器 |
+|---|---|---|
+| 傳輸 | ENet / UDP，預設埠 7777 | WebSocket，`wss://<網頁的主機>/ws` |
+| 路徑 | 直接連遊戲伺服器 | `play` 服務解開 HTTPS，再以 `ws://` 轉給遊戲伺服器的 7780（不對外開） |
+| `unreliable` 訊息 | 掉了就算了 | TCP 一定會送達、照順序；對方收太慢（積超過 4 KB）時伺服器直接丟掉 |
+| 斷線偵測 | ENet 逾時，3～8 秒 | 伺服器每 3 秒 ping；瀏覽器端 8 秒沒收到 `pong` 就算斷線 |
+| 加密 | 無 | 有（到 `play` 為止） |
+| 人數上限 | 64 | 64 |
+
+瀏覽器只能用 TCP：網路掉包時後面的訊息要等重送，畫面會比手機容易停頓。手機不受影響，它仍然走 UDP。
+
+封包格式是 Godot 4.8 `SceneMultiplayer` 的 RPC（節點路徑 `Main/Net`、`Main/Net/Gate`，參數用 Godot 的 Variant 二進位編碼），
+不是 JSON。要寫別的客戶端，請用同版本的 Godot 引擎，直接沿用 `net.gd` 和 `gate.gd`。
+
+每條連線有一個 peer id（正整數，伺服器是 1）。它只代表這條連線，重連就換；認人要用玩家 ID。
+兩種傳輸的 id 撞號時，伺服器拒絕後來的那條連線。
+
+## 1. 驗證（通過之前，其他訊息一律不處理）
+
+用 `SceneMultiplayer` 的 auth 封包，10 秒內要完成：
+
+1. 伺服器 → 客戶端：`"C"` + 32 bytes 隨機挑戰
+2. 客戶端 → 伺服器：UTF-8 JSON（最多 4096 bytes）
+   - `key`：RSA-2048 公鑰（PEM）
+   - `name`：暱稱（1～12 字，規則在 `scripts/auth/nickname.gd`）
+   - `sig`：base64 的 RSA 簽章，簽的是 `SHA256("naijia-auth-v1" + 挑戰 + 暱稱)`
+3. 伺服器：通過就放行；失敗回 `"NO"` + 原因，由客戶端斷線
+
+玩家 ID = 公鑰 PEM 的 SHA-256。私鑰只留在裝置上：手機在 App 私有空間，瀏覽器在該網址的 IndexedDB。
+
+放行後伺服器送 `Gate._admit()`。客戶端收到它之後才能送 `unreliable` 訊息。
+
+## 2. 客戶端 → 伺服器
+
+送出者一律由連線判定，訊息裡不帶、也不能指定「我是誰」。不合規則的訊息直接忽略，或以 `notify_text` 回覆原因。
+
+| 訊息 | 送法 | 說明 |
+|---|---|---|
+| `enter_lobby(version: int, choice: String)` | reliable | 進大廳。版本不同會收到 `refuse`。同一把金鑰再次連線會取代舊連線 |
+| `set_character(code)` | reliable | 先發角色。對戰中不理 |
+| `set_partner(code)` | reliable | 雙人換角的接替，不能和先發相同 |
+| `set_avatar(code)` | reliable | 頭貼（角色代號） |
+| `invite_player(peer_id: int, mode: String)` | reliable | 邀請；`mode` 是 `solo` 或 `duo`。30 秒逾時，每人同時只能牽涉一個邀請 |
+| `answer_invite(serial: int, yes: bool)` | reliable | 回覆指定編號的邀請；接受就立刻開打 |
+| `cancel_invite(serial: int)` | reliable | 取消自己送出的邀請 |
+| `find_match(on: bool, mode: String)` | reliable | 快速配對排隊／取消，只配同一模式 |
+| `send_input(first, bits, ack, advantage)` | unreliable | 對戰輸入，每 tick 一次，見下 |
+| `report_checksum(frame: int, sum: int)` | reliable | 某個 frame 算完的 checksum |
+| `ping(sent: int)` | unreliable | 每 0.5 秒一次；`sent` 是自己的時間，伺服器原樣送回 |
+
+## 3. 伺服器 → 客戶端
+
+| 訊息 | 送法 | 說明 |
+|---|---|---|
+| `lobby_state(players, me)` | reliable | 大廳有變動就送，最多每 50 ms 一次。內容見下 |
+| `notify_text(text)` | reliable | 要顯示給玩家看的一句話 |
+| `refuse(text)` | reliable | 不讓上線（版本不符、同一身分在別處上線）；客戶端不要自動重連 |
+| `Gate._receive_names(names)` | reliable | 開打前送雙方暱稱，依 side 順序 |
+| `started(side: int, chars: Array, stage: int)` | reliable | 開打。邀請者是 side 0。單挑 `["xiao","wa"]`；雙人換角 `[["xiao","wa"],["dan","shu"]]` |
+| `relay(first, bits, has, advantage)` | unreliable | 對手的輸入，伺服器收到就轉 |
+| `corrected(frame: int, state: Dictionary)` | reliable | checksum 不一致時，下發該 frame 的完整狀態 |
+| `ended(winner: int, reason: String, state: Dictionary)` | reliable | 結束。`winner` 是 0、1 或 -1（平手）；`reason` 空字串代表正常打完 |
+| `pong(sent: int)` | unreliable | 回應 `ping` |
+
+`players`：`[[peer id, 暱稱, 玩家 ID 前 6 碼, 對戰中, 頭貼], …]`，包含自己。
+
+`me`：`{"id", "char", "partner", "avatar", "waiting", "invite"}`。`invite` 沒有時是 `{}`，有時是
+`{"serial", "incoming"（別人邀我）, "name", "tag", "mode", "avatar", "left_ms"}`。
+
+## 4. 對戰輸入
+
+固定 60 tick。每 tick 一個 byte：LEFT=1、RIGHT=2、UP=4、DOWN=8、PUNCH=16、KICK=32、SHOT=64、SPECIAL=128。
+技1 = SPECIAL+PUNCH、技2 = SPECIAL+KICK、必殺 = SPECIAL+SHOT、換人 = 只有 SPECIAL。
+
+`send_input` 和 `relay` 的欄位：
+
+- `first`：`bits` 第一個 byte 是第幾個 frame
+- `bits`：連續幾個 frame 的輸入。會重複帶對方還沒確認的 frame，所以掉包不用重傳
+- `ack` / `has`：`send_input` 是「已收到對手幾個 frame」；`relay` 是「伺服器已收到你幾個 frame」
+- `advantage`：自己領先對手幾個 frame，用來讓跑太快的一方等一下
+
+自己的輸入延遲 2 frame 生效，對手的輸入先預測、收到後回滾重算，最多 8 frame。伺服器收過的 frame 不能再改。
+伺服器同時跑一份權威模擬，勝負以它為準。對戰中 10 秒沒收到某一方的輸入，判該方離線。

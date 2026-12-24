@@ -43,6 +43,26 @@ static func stick(c: CanvasItem, at: Vector2, r: float, dirs: int, offset := 0.0
 	Kit.text(c, "格擋", at + Vector2(-40, r - 50), 17, Color.WHITE if dir.y > 0 else Color(Kit.CYAN, 0.9), 80, HORIZONTAL_ALIGNMENT_CENTER, 900, false, 5)
 	_base(c, "stick_knob", at + dir.normalized() * r * 0.42, 54, offset, {"kind": 2, "tint": Kit.CYAN, "pressed": 0.6 if dir != Vector2.ZERO else 0.0})
 
+# 鍵帽：電腦上標出每顆鍵對應的鍵盤按鍵
+static func keycap(c: CanvasItem, key: String, at: Vector2, pressed := false) -> void:
+	var r := Rect2(at - Vector2(17, 17), Vector2(34, 34))
+	if pressed:
+		r.position.y += 2
+	else:
+		c.draw_style_box(_cap(Color(0.05, 0.08, 0.14)), Rect2(r.position + Vector2(0, 4), r.size))
+	c.draw_style_box(_cap(Kit.CYAN if pressed else Color(0.9, 0.95, 1.0)), r)
+	Kit.text(c, key, r.position + Vector2(0, 25), 22, Color(0.03, 0.07, 0.14), r.size.x, HORIZONTAL_ALIGNMENT_CENTER, 900)
+
+static var _caps := {}
+
+static func _cap(col: Color) -> StyleBoxFlat:
+	if not _caps.has(col):
+		var box := StyleBoxFlat.new()
+		box.bg_color = col
+		box.set_corner_radius_all(8)
+		_caps[col] = box
+	return _caps[col]
+
 # ready_part：0 = 不能用，1 = 可用，中間 = 冷卻進度。stocks >= 0 時畫怒氣格
 static func button(c: CanvasItem, at: Vector2, r: float, label: String, icon: String, col: Color, pressed: bool, ready_part: float, stocks := -1, offset := 0.0) -> void:
 	var usable := ready_part >= 1.0
