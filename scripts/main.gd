@@ -14,6 +14,7 @@ const Controls := preload("res://scripts/ui/controls.gd")
 const Haptics := preload("res://scripts/haptics.gd")
 const Dojo := preload("res://scripts/ui/dojo.gd")
 const Lobby := preload("res://scripts/ui/lobby.gd")
+const Password := preload("res://scripts/ui/password.gd")
 const Invite := preload("res://scripts/ui/invite.gd")
 const Hud := preload("res://scripts/ui/hud.gd")
 const Warmup := preload("res://scripts/ui/warmup.gd")
@@ -25,6 +26,7 @@ const Audio := preload("res://scripts/audio.gd")
 const Music := preload("res://scripts/music.gd")
 const Recorder := preload("res://scripts/replay/recorder.gd")
 const ReplayScreen := preload("res://scripts/replay/replay_screen.gd")
+const LocalPlay := preload("res://scripts/local/local_play.gd")
 const Emote := preload("res://scripts/ui/emote.gd")
 const Rematch := preload("res://scripts/ui/rematch.gd")
 const SETTINGS := "user://settings.cfg"
@@ -35,7 +37,7 @@ var arena: Node2D
 var hud: Control
 var pad: Control
 var emote: Control
-var pages := {}       # home、settings、controls、dojo、lobby
+var pages := {}       # home、settings、controls、dojo、lobby、password
 var popup: Control
 var result: Control   # 勝負演出
 var hold: Control     # 斷線暫停畫面
@@ -44,6 +46,7 @@ var replay: Control   # 精彩重播畫面
 var recorder: RefCounted   # 這一場的重播紀錄；開下一場就換掉
 var _after_replay := ""    # 看完重播要顯示的訊息
 var _panel: Array = []     # 再戰面板的 [winner, side, chars, names]，看完重播要開回來
+var local: Node       # 單機對戰（練習、電腦對手），見 local/local_play.gd
 var show_fps := false
 var rematch_panel: Control  # 再戰一場
 var _rematch := {}    # 這場打完後伺服器給的再戰狀態
@@ -63,6 +66,7 @@ var _round := 0           # 第幾場：結算畫面的計時器用來確認自�
 var _want_lobby := false  # 按了「戰鬥」，連上後進大廳
 var _server := ""         # 已儲存的伺服器位址
 var _linked := ""         # 目前這條連線用的「位址＋暱稱」；空字串 = 沒有連線
+var _password_for_lobby := false  # 輸完密碼要不要直接進大廳
 var _refused := false     # 被伺服器拒絕：按「戰鬥」或改設定前不再自動連
 var _retry_at := 0
 var bot := false          # 只給自動化連線測試用，不是遊戲模式
@@ -103,6 +107,7 @@ func _ready() -> void:
 	net.emote_received.connect(_on_emote)
 	net.connection_lost.connect(_on_lost)
 	net.refused.connect(_on_refused)
+	net.password_needed.connect(_on_password_needed)
 	net.lobby_changed.connect(_on_lobby)
 	net.notice.connect(pages.lobby.show_notice)
 	net.rematch_changed.connect(_on_rematch)
@@ -112,6 +117,7 @@ func _ready() -> void:
 		net.identity.set_nickname(_arg(args, "--name", "測試員"))
 		net.gate.players_announced.connect(func(n): print("test: names=%s" % ",".join(PackedStringArray(n))))
 		_server = _arg(args, "--test-client", "127.0.0.1")
+		net.identity.password = _arg(args, "--password", "")
 		character = _arg(args, "--char", "xiao")
 		_keep_apart()
 		_bot_invite = _arg(args, "--invite", "")
@@ -192,6 +198,9 @@ func _save_settings(nickname: String, face: String, address: String) -> void:
 		page.note("請填伺服器位址", false)
 		return
 	avatar = face
+	if address != _server:  # 密碼是上一台伺服器的，不要送給別台
+		net.identity.password = ""
+		pages.password.clear()
 	_server = address
 	_refused = false
 	_store()
@@ -229,7 +238,10 @@ func _build_ui() -> void:
 	add_child(emote)
 	hold = Hold.new()
 	add_child(hold)
-	pages = {"home": Home.new(), "settings": Settings.new(), "controls": Controls.new(), "dojo": Dojo.new(), "lobby": Lobby.new()}
+	local = LocalPlay.new(self)
+	add_child(local)
+	add_child(local.overlay)
+	pages = {"home": Home.new(), "settings": Settings.new(), "controls": Controls.new(), "dojo": Dojo.new(), "lobby": Lobby.new(), "password": Password.new(), "local_setup": local.page}
 	for key in pages:
 		pages[key].visible = false
 		add_child(pages[key])
@@ -246,7 +258,7 @@ func _build_ui() -> void:
 	rematch_panel.leave.connect(_leave_result)
 	rematch_panel.watch.connect(func(): _open_replay(recorder.clips(), ""))
 	popup = Invite.new()
-	popup.z_index = 4
+	popup.z_index = 10  # 蓋過對戰畫面和單機對戰的按鈕
 	add_child(popup)
 	meter = PerfMeter.new()
 	meter.z_index = 4
@@ -259,6 +271,7 @@ func _build_ui() -> void:
 		pages.dojo.show_character(character)
 		_open("dojo"))
 	home.picked.connect(_pick)
+	home.open_local.connect(local.open)
 	pages.settings.saved.connect(_save_settings)
 	pages.settings.volume_changed.connect(func(bus, v):
 		_set_volume(bus, v)
@@ -277,6 +290,7 @@ func _build_ui() -> void:
 		vibration = level
 		_store())
 	arena.struck.connect(func(target, kind): Haptics.play(vibration, kind, target == side))
+	pages.password.submitted.connect(_send_password)
 	var lobby: Control = pages.lobby
 	lobby.open_modes = Net.OPEN_MODES
 	lobby.character_picked.connect(_pick)
@@ -312,11 +326,13 @@ func _parent(page: String) -> String:
 func _open(page: String) -> void:
 	if screen == "lobby" and page != "lobby" and net.online:
 		net.find_match.rpc_id(1, false, "solo")  # 離開大廳就取消排隊，但保持上線
+	if page != "local":
+		local.stop()
 	screen = page
 	live = null
 	net.match_live = false
 	hold.reset()
-	if page != "match":  # 對戰的曲子等知道場景再放（_on_started）
+	if page != "match" and page != "local":  # 對戰的曲子等知道場景再放（_on_started）
 		music.play("lobby" if page == "lobby" else "home")
 	if page != "lobby":
 		_want_lobby = false
@@ -361,8 +377,9 @@ func _notification(what: int) -> void:
 			return
 		if screen == "replay":
 			_leave_replay()
-			return
-		if screen == "home":
+		elif screen == "local":
+			local.back()
+		elif screen == "home":
 			get_tree().quit()
 		else:
 			_open(_parent(screen))
@@ -460,6 +477,8 @@ func _on_lobby(players: Array, me: Dictionary) -> void:
 		net.set_avatar.rpc_id(1, avatar)
 	if screen == "home" and _want_lobby:
 		_open("lobby")
+	elif screen == "password":
+		_open("lobby" if _password_for_lobby else "home")
 	_refresh_home()
 	if bot and not _bot_played:
 		if screen == "home" and popup.visible:
@@ -485,12 +504,32 @@ func _on_refused(text: String) -> void:
 	popup.show_invite({})
 	_offline(text)
 
-# 設定、按鍵和招式示範離線也能用，不用趕人；其他頁面回首頁
+# 新玩家要輸入密碼。先停止自動連線，按「加入」再連
+func _on_password_needed(why: String, wait: int) -> void:
+	if bot or local.session != null or screen in ["settings", "controls", "dojo", "local_setup"]:  # 正在忙別的就不跳頁，按「戰鬥」時再問
+		_on_refused("這台伺服器要輸入密碼，請按「戰鬥」")
+		return
+	_refused = true
+	_linked = ""
+	net.identity.password = ""  # 不對的密碼不要留著，下次連線才不會自動再送、多算一次輸錯
+	popup.show_invite({})
+	if screen != "password":
+		_password_for_lobby = _want_lobby
+		_open("password")
+	pages.password.open(why, wait)
+
+func _send_password(text: String) -> void:
+	net.identity.password = text
+	pages.password.set_busy()
+	_refused = false
+	_join()
+
+# 設定、按鍵、招式示範和單機對戰離線也能用，不用趕人；其他頁面回首頁
 func _offline(text: String) -> void:
 	if bot:
 		printerr("test: " + text)
 		get_tree().quit(1)
-	if not screen in ["settings", "controls", "dojo"]:
+	if local.session == null and not screen in ["settings", "controls", "dojo", "local_setup"]:  # 單機對戰（含它的重播）不受斷線影響
 		_open("home")
 	_refresh_home(text)
 
@@ -683,7 +722,7 @@ func _physics_process(_delta: float) -> void:
 	if Time.get_ticks_msec() >= _retry_at:
 		_retry_at = Time.get_ticks_msec() + 500
 		_stay_online()
-	hud.ping_ms = net.ping_ms
+	hud.ping_ms = -1 if local.session != null else net.ping_ms
 	pages.lobby.ping_ms = net.ping_ms
 	if live == null:
 		return
@@ -760,6 +799,9 @@ func _open_replay(clips: Array, reason: String) -> void:
 
 # 還能再戰就回到再戰面板，否則回大廳
 func _leave_replay() -> void:
+	if local.session != null:  # 電腦對戰的重播看完回選角頁
+		_open("local_setup")
+		return
 	if _rematch.is_empty() or _rematch.has("closed"):
 		_leave_result(_rematch.get("closed", _after_replay))
 		return

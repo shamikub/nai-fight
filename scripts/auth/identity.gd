@@ -4,8 +4,10 @@ extends RefCounted
 const Nickname := preload("res://scripts/auth/nickname.gd")
 const KEY_BITS := 2048
 const DOMAIN := "naijia-auth-v1"
+const PASSWORD_DOMAIN := "naijia-password-v1"
 
 var nickname := ""
+var password := ""     # 這台伺服器的註冊密碼，只留在記憶體，不存檔
 var _dir := ""          # 空字串 = 不存檔（自動化測試用）
 var _key: CryptoKey
 
@@ -56,8 +58,20 @@ static func digest(challenge: PackedByteArray, name: String) -> PackedByteArray:
 	ctx.update(data)
 	return ctx.finish()
 
+# 玩家 ID。用重新輸出的 PEM 算，同一把公鑰換個排版不會變成別人
+static func player_id(public: CryptoKey) -> String:
+	return public.save_to_string(true).sha256_text()
+
+# 證明知道密碼，又不把密碼送出去。綁這次的挑戰（錄下來不能重放）和玩家 ID（不能拿去註冊別的金鑰）
+static func proof(secret: String, challenge: PackedByteArray, id: String) -> PackedByteArray:
+	var data := PASSWORD_DOMAIN.to_utf8_buffer()
+	data.append_array(challenge)
+	data.append_array(id.to_utf8_buffer())
+	return Crypto.new().hmac_digest(HashingContext.HASH_SHA256, secret.to_utf8_buffer(), data)
+
 func respond(challenge: PackedByteArray) -> PackedByteArray:
 	var k := key()
 	var signature := Crypto.new().sign(HashingContext.HASH_SHA256, digest(challenge, nickname), k)
 	return JSON.stringify({"key": k.save_to_string(true), "name": nickname,
-		"sig": Marshalls.raw_to_base64(signature)}).to_utf8_buffer()
+		"sig": Marshalls.raw_to_base64(signature),
+		"proof": "" if password.is_empty() else Marshalls.raw_to_base64(proof(password, challenge, player_id(k)))}).to_utf8_buffer()

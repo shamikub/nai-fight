@@ -5,14 +5,20 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 G=${GODOT:-godot}
 PORT=${PORT:-7788}
+unset NAIJIA_PASSWORD  # 主機上設過的不要影響測試
 export NAIJIA_SPECTATE=localhost:$((PORT + 2))  # 用主機名稱，和 docker compose 走同一段查詢
 "$G" --headless --path . --import >/dev/null 2>&1
 "$G" --headless --path . --script tests/test_sim.gd
 "$G" --headless --path . --script tests/test_rejoin.gd
 "$G" --headless --path . --script tests/test_replay.gd
+"$G" --headless --path . --script tests/test_password.gd
+ui_home=$(mktemp -d)  # 這個測試會改設定，不要動到自己的
+XDG_DATA_HOME=$ui_home "$G" --headless --path . --script tests/test_password_ui.gd
+rm -r "$ui_home"
 "$G" --headless --path . --script tests/test_pad.gd
 "$G" --headless --path . --script tests/test_net.gd
 "$G" --headless --path . --script tests/test_sprites.gd
+"$G" --headless --path . --script tests/test_local.gd
 "$G" --headless --path . --script tests/test_result.gd
 "$G" --headless --path . --script tests/test_images.gd
 "$G" --headless --path . --script tests/test_audio.gd
@@ -25,6 +31,15 @@ lobby_log=$(mktemp)
 
 if command -v python3 >/dev/null; then
 	python3 tests/test_spectate.py
+fi
+# 網頁觀戰選的動作圖和聲音要和 arena.gd 逐格相同
+if command -v node >/dev/null; then
+	view_log=$(mktemp)
+	"$G" --headless --path . --script tests/dump_view.gd -- "$view_log"
+	node tests/test_web_view.js "$view_log"
+	rm -f "$view_log"
+else
+	echo "沒有 node，略過網頁觀戰逐格比對"
 fi
 
 # 一台伺服器 + 兩個客戶端實際走網路打一場
@@ -142,6 +157,21 @@ for f in a b; do
 	grep -q 'test: back in lobby' "$log/$f"
 done
 ! grep -E 'SCRIPT ERROR|^ERROR' "$log/server" "$log/a" "$log/b"
+
+# 練習中收到真的邀請（拒絕、接受），斷線不影響單機對戰
+timeout 100 "$G" --headless --path . --script tests/test_local_online.gd -- "127.0.0.1:$PORT" >"$log/a" 2>&1 &
+a=$!
+for i in 1 2; do  # 邀請兩次：第一次被拒絕、第二次打完
+	timeout 60 "$G" --headless --path . -- --test-client "127.0.0.1:$PORT" --name 邀請 --invite 練習生 >"$log/b" 2>&1 &
+	b=$!
+	[ $i = 1 ] && { until grep -q '拒絕後繼續' "$log/a" || ! kill -0 $a 2>/dev/null; do sleep 0.2; done; kill $b 2>/dev/null || true; wait $b || true; }
+done
+wait $a || { cat "$log/a"; exit 1; }
+kill $b 2>/dev/null || true
+wait $b || true
+echo "== 單機對戰中收到邀請"
+grep -E '^(PASS|FAIL|failures)' "$log/a"
+! grep -E 'SCRIPT ERROR' "$log/a" "$log/b"
 
 grep -E '^(match|resync|server)' "$log/server"
 ! grep -q '^resync' "$log/server"

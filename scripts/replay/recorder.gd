@@ -45,6 +45,11 @@ func follow(session: RefCounted) -> void:
 		inputs[1 - session.side] = session.remote[f]
 		_step(inputs)
 
+# 單機對戰：沒有預測，每個 tick 的輸入都是確定的
+func add(inputs: Array) -> void:
+	if _sim.winner == -2:
+		_step(inputs)
+
 # 斷線接回：伺服器給的第 at 個 frame 的狀態。之前記下的都是確定過的，只丟掉超過 at 的
 func restart(at: int, state: Dictionary) -> void:
 	var cut: int = mini(at, _seg.end)
