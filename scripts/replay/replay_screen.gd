@@ -33,7 +33,7 @@ func _ready() -> void:
 	_again.pressed.connect(func(): _start(index if _play != null else 0))
 	_skip = _button("跳過", "ghost", Rect2(1040, 636, 200, 64))
 	_skip.pressed.connect(func(): _start(index + 1))
-	_exit = _button("回大廳", "solid", Rect2(520, 420, 240, 72))
+	_exit = _button("返回", "solid", Rect2(520, 420, 240, 72))
 	_exit.pressed.connect(func(): leave.emit())
 
 func _button(label: String, look: String, r: Rect2) -> Button:

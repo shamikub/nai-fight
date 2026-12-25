@@ -31,6 +31,7 @@ var _light: Node2D        # 加色：光束、光點
 var _front: Node2D        # 眼淚、彩帶、雨
 var _paper: Array = []
 var _replay: Button
+var _done := false        # 已經發過 finished
 
 class Layer extends Node2D:
 	var painter: Callable
@@ -78,13 +79,14 @@ static func _take(path: String) -> Texture2D:
 
 func play(result: String, me: Dictionary, foe: Dictionary, score: String, stage: int, seconds: float) -> void:
 	outcome = result
-	_drop_replay()
+	drop_replay()
 	_me = me
 	_foe = foe
 	_score = score
 	_stage = stage
 	_length = seconds
 	_t = 0.0
+	_done = false
 	_me.kind = "win" if result == "win" else "lose"
 	_foe.kind = "win" if result == "lose" else "lose"
 	for who in [_me, _foe]:
@@ -104,26 +106,27 @@ func play(result: String, me: Dictionary, foe: Dictionary, score: String, stage:
 	_refresh()
 
 # 顯示「精彩重播」按鈕（play() 之後呼叫）
-func offer_replay(pressed: Callable) -> void:
-	_drop_replay()
+func offer_replay(pressed: Callable, linger: bool) -> void:
+	drop_replay()
 	_replay = FancyButton.new("精彩重播", "solid", Kit.CYAN, "", 28)
 	_replay.position = Vector2(1060, 624)
 	_replay.size = Vector2(200, 68)
 	_replay.pressed.connect(pressed)
 	_replay.disabled = true  # 右下角是攻擊鍵的位置，剛打完還在連按時不要誤開
 	add_child(_replay)
-	_length = maxf(_length, REPLAY_SECONDS)
+	if linger:
+		_length = maxf(_length, REPLAY_SECONDS)
 
 func skip() -> void:
 	_finish()
 
-func _drop_replay() -> void:
+func drop_replay() -> void:
 	if _replay != null:
 		_replay.queue_free()
 		_replay = null
 
 func close() -> void:
-	_drop_replay()
+	drop_replay()
 	visible = false
 	_sheets.clear()
 	_paper.clear()
@@ -136,12 +139,12 @@ func _gui_input(event: InputEvent) -> void:
 		_finish()
 
 func _finish() -> void:
-	if visible and _t < 1000.0:
-		_t = 1000.0  # 只通知一次
+	if visible and not _done:
+		_done = true  # 只通知一次；時間不動，之後重畫還是同一格
 		finished.emit()
 
 func _process(delta: float) -> void:
-	if not visible or _t >= 1000.0:
+	if not visible or _done:
 		return
 	_t += delta
 	if _replay != null:

@@ -32,9 +32,14 @@ func _go() -> void:
 	main.set_physics_process(true)
 	await _frames(200)
 	await _save("result")
+	# 有再戰面板時的樣子（本機沒有伺服器，直接給一份狀態）
+	main._rematch = {"serial": 1, "mine": false, "theirs": true, "left_ms": 20000, "got": Time.get_ticks_msec(), "records": [[3, 1, 0], [1, 3, 0]]}
+	main.result.skip()
+	await _frames(10)
+	await _save("panel")
 	var clips: Array = main.recorder.clips()
 	print("片段：%s" % [clips.map(func(c): return "%s[%d-%d]" % [c.title, c.start, c.end])])
-	main.result._replay.pressed.emit()
+	main.rematch_panel.replay_button.pressed.emit()
 	var n := 0
 	var every := 4 if root.size.x <= 1280 else 45
 	while main.replay.playing():
@@ -47,8 +52,9 @@ func _go() -> void:
 	await _save("end")
 	print("播了 %.1f 秒，離開前畫面=%s" % [n / 60.0, main.screen])
 	main.replay._exit.pressed.emit()
-	await _frames(5)
-	print("離開後畫面=%s" % main.screen)
+	await _frames(10)
+	await _save("back")
+	print("離開後畫面=%s 再戰面板=%s" % [main.screen, main.rematch_panel.visible])
 	quit()
 
 # 近身亂打到分出勝負
