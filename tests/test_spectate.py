@@ -8,6 +8,7 @@ import re
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -70,6 +71,12 @@ class Stream:
 
 
 def watch(port, duo=False):
+    for _ in range(50):  # 機器忙的時候網頁伺服器會晚一點才開好
+        try:
+            socket.create_connection(("127.0.0.1", port), 1).close()
+            break
+        except OSError:
+            time.sleep(0.2)
     lobby = Stream(port)
     _, matches = lobby.until(lambda n, d: n == "list" and d)
     match = matches[0]
@@ -116,10 +123,18 @@ def unit():
         server.stdout.readline()
         for path, kind in [("/", "text/html"), ("/app.js", "javascript"), ("/style.css", "text/css"),
                            ("/moves.json", "json"), ("/assets/wa_side.png", "image/png"),
-                           ("/assets/bg_reactor.jpg", "image/jpeg"), ("/assets/font.ttf", "font/ttf")]:
+                           ("/assets/bg_reactor.jpg", "image/jpeg"), ("/assets/font.ttf", "font/ttf"),
+                           ("/sprites.js", "javascript"), ("/effects.js", "javascript"), ("/sound.js", "javascript"),
+                           *[(f"/assets/{c}.{e}", k) for c in ("xiao", "wa", "dan", "shu", "ba", "shi", "gema", "dou")
+                             for e, k in (("webp", "image/webp"), ("json", "json"))],
+                           ("/assets/sfx/dou_ult.wav", "audio/wav"), ("/assets/sfx/common_ko.wav", "audio/wav"),
+                           ("/assets/music/hangar.ogg", "audio/ogg")]:
             status, head, body = get(port, path)
             check(status == 200 and kind in head and body, f"GET {path}")
         check("default-src 'self'" in get(port, "/")[1], "有 CSP")
+        etag = re.search(r"ETag: (\S+)", get(port, "/assets/wa.webp")[1]).group(1)
+        with request(port, f"GET /assets/wa.webp HTTP/1.1\r\nIf-None-Match: {etag}\r\n\r\n".encode()) as s:
+            check(s.makefile("rb").read().startswith(b"HTTP/1.1 304"), "沒換過的檔案只回 304")
         for path in ["/../project.godot", "/assets/../../project.godot", "/%2e%2e/README.md",
                      "/spectate.py", "/data/moves/wa.json"]:
             check(get(port, path)[0] == 404, f"404 {path}")
@@ -159,8 +174,19 @@ def unit():
         server.kill()
         server.wait()
 
+    with tempfile.TemporaryDirectory() as folder:  # 換掉檔案不用重開伺服器；沒有圖集的角色回 404
+        sys.path.insert(0, str(ROOT / "web"))
+        import spectate
+        art = Path(folder) / "new.webp"
+        file = spectate.File(art, "image/webp")
+        check(file.read() is None, "還沒有圖集檔案")
+        art.write_bytes(b"old")
+        old = file.read(), file.etag
+        art.write_bytes(b"newer")
+        check(old[0] == b"old" and file.read() == b"newer" and file.etag != old[1], "換掉圖集後送出新的檔案")
+
     sim = (ROOT / "scripts/sim.gd").read_text(encoding="utf-8")
-    js = (ROOT / "web/app.js").read_text(encoding="utf-8")
+    js = "".join((ROOT / "web" / f"{name}.js").read_text(encoding="utf-8") for name in ("app", "sprites", "effects", "sound"))
 
     def value(text, name):
         found = re.search(rf"\b{name}(?: :=| =) ([0-9* A-Z_]+?)(?=[,;\n#])", text)

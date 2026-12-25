@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """量測觀戰對對戰 UDP 的影響。用法：GODOT=路徑 tests/bench_spectate.py [秒數]
-比較：不推送、有網頁沒觀眾、20 個觀眾、20 個完全不收資料的觀眾。會用到 27851-27853 埠。"""
+比較：不推送、有網頁沒觀眾、20 個觀眾、20 個完全不收資料的觀眾、20 個觀眾同時一直下載圖集和聲音。會用到 27851-27853 埠。"""
 import os
 import selectors
 import socket
@@ -41,7 +41,20 @@ def viewers(count, read, stop, stats):
         s.close()
 
 
-def run(label, feed, count=0, read=True):
+def downloads(count, stop, stats):  # 比實際嚴苛：每個人一份接一份抓，瀏覽器只會抓一次
+    def fetch():
+        while not stop.is_set():
+            for path in ("wa.webp", "ba.webp", "sfx/ba_ult.wav", "music/hangar.ogg"):
+                with socket.create_connection(("127.0.0.1", 27852)) as s:
+                    s.sendall(f"GET /assets/{path} HTTP/1.1\r\n\r\n".encode())
+                    while chunk := s.recv(65536):
+                        stats[0] += len(chunk)
+            stop.wait(1)
+    for _ in range(count):
+        threading.Thread(target=fetch, daemon=True).start()
+
+
+def run(label, feed, count=0, read=True, load=0):
     env = dict(os.environ, NAIJIA_SPECTATE="127.0.0.1:27853" if feed else "off")
     quiet = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL, "cwd": ROOT}
     server = subprocess.Popen([GODOT, "--headless", "--path", ".", "--", "--server", "--port", "27851"], env=env, **quiet)
@@ -57,6 +70,7 @@ def run(label, feed, count=0, read=True):
         if count:
             thread = threading.Thread(target=viewers, args=(count, read, stop, stats))
             thread.start()
+        downloads(load, stop, stats)
         start = cpu(server.pid), cpu(web.pid), time.monotonic()
         time.sleep(SECONDS - 5)
         span = time.monotonic() - start[2]
@@ -78,3 +92,4 @@ run("不推送        ", False)
 run("推送、0 觀眾  ", True)
 run("20 觀眾       ", True, 20)
 run("20 觀眾不收   ", True, 20, False)
+run("20 觀眾＋下載  ", True, 20, load=20)
