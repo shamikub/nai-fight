@@ -25,9 +25,7 @@ func sparks(pos: Vector2, color: Color, count: int, speed: float) -> void:
 
 func impact(pos: Vector2, color: Color, heavy: bool) -> void:
 	sparks(pos, color, 14 if heavy else 7, 520.0 if heavy else 360.0)
-	add("flash", pos, color, 34.0 if heavy else 20.0, 0.1)
 	add("ring", pos, color, 66.0 if heavy else 38.0, 0.2)
-	add("star", pos, Color.WHITE, 50.0 if heavy else 30.0, 0.13, Vector2.ZERO, randf() * TAU)
 
 func clear() -> void:
 	parts.clear()
@@ -54,19 +52,7 @@ func _draw() -> void:
 				if tail.length() < 4.0:
 					tail = Vector2(4, 0)
 				draw_line(p.pos, p.pos - tail, c, p.size * k + 1.0)
-			"flash":
-				for j in 4:
-					var g := c
-					g.a = k * 0.22
-					draw_circle(p.pos, p.size * (1.0 - j * 0.22), g)
 			"ring":
 				draw_arc(p.pos, p.size * (1.15 - k), 0, TAU, 40, c, 5.0 * k + 1.0)
-			"star":
-				for j in 4:
-					var dir := Vector2.from_angle(p.angle + j * PI / 4.0)
-					draw_line(p.pos - dir * p.size * k, p.pos + dir * p.size * k, c, 3.0 * k + 1.0)
-			"dust":
-				c.a = k * 0.35
-				draw_circle(p.pos, p.size * (1.6 - k), c)
 			"text":
 				draw_string(Kit.font(900, true), p.pos, str(p.angle as int), HORIZONTAL_ALIGNMENT_CENTER, -1, text_size(p.size), c)

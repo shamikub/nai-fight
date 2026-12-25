@@ -70,7 +70,7 @@ class Stream:
         self.sock.close()
 
 
-def watch(port, duo=False):
+def watch(port, duo=False, melee=False):
     for _ in range(50):  # 機器忙的時候網頁伺服器會晚一點才開好
         try:
             socket.create_connection(("127.0.0.1", port), 1).close()
@@ -78,9 +78,11 @@ def watch(port, duo=False):
         except OSError:
             time.sleep(0.2)
     lobby = Stream(port)
-    _, matches = lobby.until(lambda n, d: n == "list" and d)
-    match = matches[0]
-    check(all(match["names"]) and len(match["chars"]) == 2, f"清單看得到對戰 {match['names']} {match['chars']}")
+    # 同時有別場在打時，大亂鬥看有電腦的那一場
+    wanted = lambda d: [m for m in d if not melee or any("電腦" in n for n in m["names"])]
+    _, matches = lobby.until(lambda n, d: n == "list" and wanted(d))
+    match = wanted(matches)[0]
+    check(all(match["names"]) and len(match["chars"]) == (3 if melee else 2), f"清單看得到對戰 {match['names']} {match['chars']}")
     viewer = Stream(port, match["id"])
     states, last, slots = 0, None, set()
     while True:
@@ -95,9 +97,12 @@ def watch(port, duo=False):
     if duo:
         check(matches[0]["duo"] and len(slots) > 1, f"雙人換角看得到換人 {sorted(slots)}")
         check({"bench_hp", "swap_cd", "down", "shot_by"} <= set(last[1]["s"]["f"][0]), "快照帶著隊友欄位")
-    check(last[0] == "end" and last[1]["s"]["winner"] == 0, "收到結束與勝方")
+    if melee:
+        check(match["melee"] and len(match["names"]) == 3 and len(match["wins"]) == 3, "清單標出三人大亂鬥")
+        check(any("電腦" in n for n in match["names"]) and {"foe", "by", "out", "gone"} <= set(last[1]["s"]["f"][2]), "看得到電腦和倒下的狀態")
+    check(last[0] == "end" and (last[1]["s"]["winner"] == 0 or melee and last[1]["s"]["winner"] != -2), "收到結束與勝方")
     check(not set(last[1]["s"]["f"][0]) & {"prev", "buf", "age"}, "快照不含按鍵暫存")
-    lobby.until(lambda n, d: n == "list" and not d)
+    lobby.until(lambda n, d: n == "list" and all(m["id"] != match["id"] for m in d))
     check(True, "打完從清單移除")
 
 
@@ -219,7 +224,7 @@ def unit():
 
 if __name__ == "__main__":
     if sys.argv[1:2] == ["watch"]:
-        watch(int(sys.argv[2]), sys.argv[3:] == ["duo"])
+        watch(int(sys.argv[2]), sys.argv[3:] == ["duo"], sys.argv[3:] == ["melee"])
     else:
         unit()
     print("spectate test " + ("FAILED" if failures else "OK"))

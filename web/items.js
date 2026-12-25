@@ -19,7 +19,7 @@ function itemImage(name) {  // 還沒有圖就回傳 null
 
 function capsule(kind, x, y, r) {
   const tex = itemImage(kind), col = ITEM_COLORS[kind];
-  if (tex) { c.drawImage(tex, x - r, y - r, r * 2, r * 2); return; }
+  if (tex) { c.drawImage(tex, x - r * 1.3, y - r * 1.3, r * 2.6, r * 2.6); return; }  // 圖四周有留白
   gradient(hex(x, y, r, Math.PI / 6), "#d9ebff", "#4d6185");
   gradient(hex(x, y, r * 0.84, Math.PI / 6), rgb(darker(col, 0.35)), rgb(darker(col, 0.8)));
   poly(hex(x, y, r * 0.84, Math.PI / 6), null, rgb(col), Math.max(r * 0.07, 1.5));
@@ -123,7 +123,7 @@ function drawItemTop(snap, clock) {
     text(`${ITEM_NAMES[it.kind]} ${Math.ceil(it.t / TICKS)}`, it.x, FLOOR - 242, 24, rgb(mixColor(col, WHITE, 0.5)), { align: "center", outline: 7 });
     return;
   }
-  if (snap.f.every((f) => f.y === 0 && f.down === 0 && Math.abs(f.x - it.x) <= ITEM_R)) {  // 兩人都在圈內：誰都撿不到
+  if (snap.f.filter((f) => f.y === 0 && f.down === 0 && f.out === 0 && Math.abs(f.x - it.x) <= ITEM_R).length > 1) {  // 兩人以上在圈內：誰都撿不到
     text("搶奪中！", it.x, FLOOR - 290 + Math.sin(clock * 14) * 3, 32, rgb(mixColor(HOT, WHITE, 0.4)), { align: "center", italic: true, outline: 8 });
   }
   for (const f of snap.f) {

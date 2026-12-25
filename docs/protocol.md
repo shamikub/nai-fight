@@ -1,4 +1,4 @@
-# 連線訊息（協定版本 14）
+# 連線訊息（協定版本 16）
 
 手機和瀏覽器連同一台遊戲伺服器、進同一個大廳。**兩種傳輸走同一套訊息、同一套身分驗證**，差別只在最底層。
 程式：`scripts/net.gd`（訊息）、`scripts/auth/gate.gd`（驗證）、`scripts/server_peer.gd`（伺服器同時收兩種傳輸）。
@@ -79,8 +79,15 @@ Godot 用「方法名稱排序後的位置」當 RPC 編號。**`net.gd` 新增�
 | `ring_open(items: bool)` | reliable | 開擂台（自己是第一位），`items` 是這個擂台要不要道具，之後不變。邀請、配對排隊、再戰會一併取消 |
 | `ring_join(ring: int)` | reliable | 加入擂台，排到隊尾；滿了（12 人）或不存在回 `notify_text` |
 | `ring_leave()` | reliable | 離開擂台。正在上場的人忽略 |
+| `room_open(mode: String, items: bool)` | reliable | 開對戰房間當房主；`mode` 是 `solo` 或 `melee`（三人大亂鬥）。房間訊息見第 8 節 |
+| `room_join(room: int)` | reliable | 加入房間；滿了、已開打或不存在回 `notify_text`。補了電腦的位子算空位，電腦讓位 |
+| `room_leave()` | reliable | 離開房間。對戰中忽略 |
+| `room_ready(on: bool)` | reliable | 準備／取消準備（房主不用） |
+| `room_items(on: bool)` | reliable | 房主改道具開關，所有人的準備取消 |
+| `room_cpu(level: String, code: String)` | reliable | 房主補電腦：`level` 是 `easy`、`hard`，空字串 = 不要；`code` 空字串 = 隨機角色 |
+| `room_start()` | reliable | 房主開始；還不能開時回 `notify_text` |
 | `send_emote(emote: int)` | reliable | 對戰中嗆聲，送台詞編號。每人 2.5 秒最多一次，太快或編號不存在就忽略 |
-| `send_input(epoch, first, bits, ack, advantage)` | unreliable | 對戰輸入，每 tick 一次（暫停中也要送，代表人還在），見下 |
+| `send_input(epoch, first, bits, acks, advantages)` | unreliable | 對戰輸入，每 tick 一次（暫停中也要送，代表人還在），見下 |
 | `report_checksum(frame: int, sum: int)` | reliable | 某個 frame 算完的 checksum |
 | `ping(sent: int)` | unreliable | 每 0.5 秒一次；`sent` 是自己的時間，伺服器原樣送回 |
 
@@ -91,23 +98,23 @@ Godot 用「方法名稱排序後的位置」當 RPC 編號。**`net.gd` 新增�
 | `lobby_state(players, me)` | reliable | 大廳有變動就送，最多每 50 ms 一次；對戰中只在剛開打時送一次，打完再送最新的。內容見下 |
 | `notify_text(text)` | reliable | 要顯示給玩家看的一句話 |
 | `refuse(text)` | reliable | 不讓上線（版本不符、伺服器已滿、同一身分在別處上線）；客戶端不要自動重連 |
-| `Gate._receive_names(names)` | reliable | 開打前送雙方暱稱，依 side 順序 |
-| `started(side: int, chars: Array, stage: int, items: int)` | reliable | 開打。邀請者是 side 0。`items` 是道具順序的種子，0 = 這場沒有道具。單挑 `["xiao","wa"]`；雙人換角 `[["xiao","wa"],["dan","shu"]]` |
-| `relay(epoch, first, bits, has, advantage)` | unreliable | 對手的輸入，伺服器收到就轉 |
+| `Gate._receive_names(names)` | reliable | 開打前送每個人的暱稱，依 side 順序；電腦是「角色名（電腦）」 |
+| `started(side: int, chars: Array, stage: int, items: int, cpu: Array)` | reliable | 開打。邀請者是 side 0。`items` 是道具順序的種子，0 = 這場沒有道具。單挑 `["xiao","wa"]`；雙人換角 `[["xiao","wa"],["dan","shu"]]`；大亂鬥是三個代號。`cpu` 是電腦坐的位子 |
+| `relay(epoch, seat: int, first, bits, has, advantage)` | unreliable | `seat` 那個人的輸入，伺服器收到就轉（電腦的由伺服器產生） |
 | `corrected(frame: int, state: Dictionary)` | reliable | checksum 不一致時，下發該 frame 的完整狀態 |
-| `ended(winner: int, reason: String, state: Dictionary)` | reliable | 結束。`winner` 是 0、1 或 -1（平手）；`reason` 空字串代表正常打完 |
+| `ended(winner: int, reason: String, state: Dictionary)` | reliable | 結束。`winner` 是贏的 side 或 -1（平手）；-3（`OUT`）= 你被淘汰了，其他人還在打；`reason` 空字串代表正常打完 |
 | `rematch_state(info: Dictionary)` | reliable | 再戰狀態，見第 6 節 |
 | `ring_watch(info: Dictionary)` | reliable | 給排隊的人：目前這場的完整狀態，`{"id", "chars", "stage", "names", "frame", "state"}` |
 | `ring_watch_feed(id, first: int, a: PackedByteArray, b: PackedByteArray, hold: Array)` | reliable | 之後伺服器確定的雙方按鍵（從 `first` 起），每 3 tick 一次；`hold` 同觀戰快照 |
 | `ring_watch_end(id, winner: int, reason: String, state: Dictionary)` | reliable | 這場打完 |
-| `show_emote(side: int, emote: int)` | reliable | 某一方嗆聲，雙方都會收到（含自己） |
+| `show_emote(side: int, emote: int)` | reliable | 某個人嗆聲，場上每個人都會收到（含自己） |
 | `pong(sent: int)` | unreliable | 回應 `ping` |
-| `suspend_match(away: int, left_ms: int, chances: Array)` | reliable | 暫停。`away` 的 bit 0/1 是哪一方不在；`chances` 是雙方各還能斷線幾次 |
-| `resume_match(info: Dictionary)` | reliable | 接回。`info`：`side, chars, stage, names, epoch, frame, state, countdown_ms` |
+| `suspend_match(away: int, left_ms: int, chances: Array)` | reliable | 暫停。`away` 每個 side 一個 bit，1 = 不在；`chances` 是每個 side 還能斷線幾次 |
+| `resume_match(info: Dictionary)` | reliable | 接回。`info`：`side, chars, stage, names, epoch, frame, state, countdown_ms, cpu` |
 
-`players`：`[[peer id, 暱稱, 玩家 ID 前 6 碼, 忙線, 頭貼, [勝, 敗, 平], 在擂台裡], …]`，包含自己。忙線＝對戰中或在等再戰。
+`players`：`[[peer id, 暱稱, 玩家 ID 前 6 碼, 忙線, 頭貼, [勝, 敗, 平], 在擂台裡, 在房間裡], …]`，包含自己。忙線＝對戰中或在等再戰。
 
-`me`：`{"id", "char", "partner", "avatar", "waiting", "invite", "rings", "ring"}`（擂台欄位見第 7 節）。`invite` 沒有時是 `{}`，有時是
+`me`：`{"id", "char", "partner", "avatar", "waiting", "invite", "rings", "ring", "rooms", "room"}`（擂台見第 7 節、房間見第 8 節）。`invite` 沒有時是 `{}`，有時是
 `{"serial", "incoming"（別人邀我）, "name", "tag", "mode", "items"（有沒有道具）, "avatar", "left_ms"}`。
 
 ## 4. 對戰輸入
@@ -120,8 +127,8 @@ Godot 用「方法名稱排序後的位置」當 RPC 編號。**`net.gd` 新增�
 - `epoch`：這一場第幾次接回（開打是 0）。和目前不同的封包一律丟掉
 - `first`：`bits` 第一個 byte 是第幾個 frame
 - `bits`：連續幾個 frame 的輸入。會重複帶對方還沒確認的 frame，所以掉包不用重傳
-- `ack` / `has`：`send_input` 是「已收到對手幾個 frame」；`relay` 是「伺服器已收到你幾個 frame」
-- `advantage`：自己領先對手幾個 frame，用來讓跑太快的一方等一下
+- `acks` / `has`：`send_input` 帶「已收到每個 side 幾個 frame」（自己那格不看）；`relay` 是「伺服器已收到你幾個 frame」
+- `advantages` / `advantage`：自己領先每個對手幾個 frame，用來讓跑太快的一方等一下；大亂鬥照領先最多的那個等
 
 自己的輸入延遲 2 frame 生效，對手的輸入先預測、收到後回滾重算，最多 8 frame。伺服器收過的 frame 不能再改。
 伺服器同時跑一份權威模擬，勝負以它為準。
@@ -136,6 +143,7 @@ Godot 用「方法名稱排序後的位置」當 RPC 編號。**`net.gd` 新增�
 - **上限**：一次最多等 10 秒；每人每場 3 次、合計 20 秒。超過就判輸（`ended` 的 `reason` 說明原因）；雙方同時超時是平手。
   判決時不在線上的人，60 秒內連回來會收到 `notify_text`。
 - **客戶端**：對戰中 3 秒沒收到 `pong` 或 `relay` 就放棄這條連線重連（換網路時舊連線不會自己好）；15 秒連不回來回首頁。
+- **大亂鬥**：判決只淘汰超時的人（`sim.eliminate`），他收到 `ended(-3, …)`；剩下的人收到 `resume_match` 接著打。只剩一人就由他獲勝，真人都走了就直接結束。
 - 道具的狀態（含種子）在 `state` 裡，接回時不用另外送。
 - 觀戰快照暫停中多一欄 `hold: [away, 剩餘毫秒]`，恢復倒數是 `[0, 剩餘毫秒]`。
 
@@ -157,3 +165,15 @@ Godot 用「方法名稱排序後的位置」當 RPC 編號。**`net.gd` 新增�
 - 排隊中離線立刻移出；上場的人照第 5 節的斷線重連，超時判輸並移出。
 - 觀看：手機拿 `ring_watch` 的狀態建 `Sim`，再用 `ring_watch_feed` 的按鍵重算。暫停接回後伺服器會重送一次 `ring_watch`。
 - 擂台只在記憶體裡，伺服器重開就沒了。
+
+## 8. 對戰房間與三人大亂鬥
+
+- `me.rooms`：`[{"id", "host"（房主暱稱）, "size"（真人數）, "seats", "cpu"（有沒有補電腦）, "mode", "items", "full", "fighting"}, …]`。
+- `me.room`：不在房間是 `{}`，否則是上面那些欄位，其中 `cpu` 換成 `{}` 或 `{"level", "char"}`（`char` 空字串 = 隨機），再加
+  `"members": [{"name", "tag", "me", "host", "char", "avatar", "ready", "records"}]` 和 `"problem"`（還不能開始的原因，空字串 = 可以開）。
+- 房主離開由下一位接手，沒人就關房。開打走一般的 `started`，大亂鬥的 side 每場隨機排；打完回到同一間房、準備全部取消，沒有 `rematch_state`。
+- 離線的人立刻移出；上場的人照第 5 節的斷線重連，超時才移出。人在房間裡不能開擂台、邀請或排隊。
+- 大亂鬥：`Sim.new([a, b, c], 種子)`，每人把輸入送給伺服器，伺服器各轉一份給另外兩人。電腦（`scripts/local/bot.gd`）在伺服器上跑，
+  每算一個 frame 決定一次按鍵，同樣晚 2 frame 生效，用 `relay` 送給大家；手機端分不出和真人的差別。
+- 戰績：單挑房記 `records.json`，大亂鬥另外記 `records_melee.json`（第一名勝、其他人敗，四回合沒人兩勝是平）。有電腦的場次都不記。
+- 房間只在記憶體裡，伺服器重開就沒了。

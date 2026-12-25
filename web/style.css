@@ -14,6 +14,8 @@ h1 small { font-size: 18px; color: var(--gold); }
 button { font: inherit; font-weight: 700; color: var(--text); background: var(--panel); border: 2px solid rgba(69, 230, 255, .4); clip-path: var(--cut); cursor: pointer; }
 button:hover, button:focus-visible { border-color: var(--cyan); background: linear-gradient(#17406a, #07152c); outline: none; box-shadow: inset 0 0 18px rgba(69, 230, 255, .45); }
 .match { width: 100%; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 8px; padding: 10px; }
+.match.three { grid-template-columns: repeat(3, 1fr); }
+.match.three .mid { grid-column: 1 / -1; grid-row: 1; }
 .side { min-width: 0; display: flex; flex-direction: column; align-items: center; }
 /* 角色圖四周大多是空白（768 見方、腳底在 720），放大後裁掉 */
 .pic { width: 112px; height: 112px; overflow: hidden; }
@@ -30,6 +32,7 @@ button:hover, button:focus-visible { border-color: var(--cyan); background: line
 #sound.off { color: #2a1a00; background: linear-gradient(#ffe07a, #ffb02e); border-color: var(--gold); }
 canvas { display: block; width: min(100%, (100vh - 190px) * 16 / 9); margin: 0 auto; aspect-ratio: 16 / 9; background: #000; border: 2px solid rgba(69, 230, 255, .4); }
 #cards { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 8px 0 16px; }
+#cards.three { grid-template-columns: repeat(3, 1fr); }
 #cards div { padding: 8px 10px; background: var(--panel); border: 2px solid; clip-path: var(--cut); min-width: 0; overflow-wrap: anywhere; }
 #cards div:last-child { text-align: right; }
 #cards span { display: block; font-size: 14px; color: var(--dim); }

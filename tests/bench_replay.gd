@@ -24,7 +24,7 @@ func _run(chars: Array) -> void:
 			for i in 2:
 				held[i] = [0, Sim.LEFT, Sim.RIGHT, Sim.PUNCH, Sim.KICK, Sim.SHOT, Sim.DOWN, Sim.SK1][rng.randi() % 8]
 		session.tick(held[0])
-		session.receive(session.remote.size(), PackedByteArray([held[1]]), session.local.size(), 0)
+		session.receive(1, session.remotes[1].size(), PackedByteArray([held[1]]), session.local.size(), 0)
 		for f in session.sim.fighters:
 			f.hp = maxi(f.hp, 60)
 		for f in rec._sim.fighters:

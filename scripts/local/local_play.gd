@@ -54,7 +54,7 @@ func open(mode: String) -> void:
 func start(mode: String, chars: Array) -> void:
 	app._open("local")
 	app.arena.sfx.play("go")
-	_stage = (_stage + 1) % 3
+	_stage = (_stage + 1) % app.arena.STAGE_FILES.size()
 	_mode = mode
 	session = Session.new(chars, mode == "training", 0 if mode == "training" or not app.items_on else (_seed if _seed > 0 else randi_range(1, 0x7fffffff)))
 	_new_bot()
@@ -142,10 +142,9 @@ func _physics_process(_delta: float) -> void:
 	if app.popup.visible:  # 線上有人邀請：停住，接受就換成線上對戰，拒絕或逾時就繼續
 		app.pad.clear()
 		return
-	session.tick(app.pad.bits())
+	session.tick(app.pad.take())
 	if recorder != null:
 		recorder.add(session.inputs)
-	app.pad.queue_redraw()
 	_show()
 	if session.sim.winner != -2:
 		if _end == 0:
@@ -163,8 +162,8 @@ func _show() -> void:
 	app.arena.show_state(shot)
 	app.hud.show_state(shot)
 	app.pad.stocks = Sim.stocks(shot.f[0].meter)
-	var cd: int = Sim.character(shot.chars[0]).moves.shot.cooldown
-	app.pad.cooldown = float(shot.f[0].cd) / cd
+	app.pad.show_cooldowns(shot.chars[0], shot.f[0])
+	app.pad.refresh()
 
 func _finish() -> void:
 	_done = true

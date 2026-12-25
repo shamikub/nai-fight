@@ -5,6 +5,7 @@ COPY data/moves data/moves
 COPY assets/chars assets/chars
 COPY assets/audio assets/audio
 COPY assets/stages assets/stages
+COPY assets/fx assets/fx
 COPY assets/fonts assets/fonts
 COPY assets/items assets/items
 COPY assets/icons assets/icons

@@ -10,7 +10,7 @@ const Data := preload("res://scripts/ui/result_data.gd")
 
 # 壓縮後和原圖的差距上限（看得到的像素，預乘透明度後 0～255）
 const MIN_PSNR := 38.0
-const MAX_BAD := 0.001  # 任一色差超過 24 的像素比例
+const MAX_BAD := 0.006  # 任一色差超過 24 的像素比例。2026-12 的生圖有彩色輪光，差異集中在輪廓邊，目視看不出
 
 var bad := 0
 

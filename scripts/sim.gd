@@ -27,9 +27,19 @@ const SWAP_CD := 5 * TICKS      # 換人後多久才能再換
 const SWAP_TICKS := 30          # 主動換人的進場動作：不能動，但打得到
 const ENTER_TICKS := 40         # 隊友倒下後自動進場：不能動，也打不到
 const KO_TICKS := 60            # 倒下到下一隻進場
+# 三人大亂鬥：各自為戰，活到最後的人贏那一回合
+const MELEE_ROUNDS := 4         # 最多打幾回合；沒人拿到 ROUNDS_TO_WIN 勝就平手
+const MELEE_X := [300, 640, 980]  # 開場位置；每回合輪流站，中間會被夾
+const TURN_GAP := 60 * SUB      # 別人比目前的目標近這麼多才轉過去，避免左右狂轉
+const TAKEOVER_PERCENT := 60    # 同一串連段換人接手打，傷害剩幾成
+const SAFE_TICKS := 45          # 倒地、破防起身後多久打不到；自己一出招就結束
+const LOCK_TICKS := 100         # 連續不能動這麼久就打不到了，到恢復後 SAFE_TICKS 為止
+const LOCK_GAP := 12            # 能動的時間不到這麼多 tick，人來不及反應，算同一次
+const OUT_TICKS := 60           # 倒下多久後退到場邊
 const SUB := 100
 const MIN_X := 80 * SUB
 const MAX_X := 1200 * SUB
+const CENTRE := (MIN_X + MAX_X) / 2
 const BODY_W := 110 * SUB
 const JUMP_V := -1700
 const GRAVITY := 90
@@ -81,20 +91,21 @@ const BODY := {"xiao": [120, 170], "wa": [96, 228], "dan": [140, 190], "shu": [1
 	"ba": [140, 215], "shi": [160, 160], "gema": [140, 190], "dou": [130, 155]}
 const FIGHTER_KEYS := ["x", "y", "vx", "vy", "push", "recoil", "hp", "face", "act", "t", "stun", "hit",
 	"air_used", "prev", "buf", "age", "combo", "meter", "wins", "guard", "cd", "shot", "shot_by", "shot_x", "shot_t", "shot_dir",
-	"slot", "bench_hp", "bench_guard", "bench_cd", "swap_cd", "down",
+	"sk_cd", "slot", "bench_hp", "bench_guard", "bench_cd", "bench_sk_cd", "swap_cd", "down",
 	"shot_y", "shot_vy", "shot_phase", "shot_mask",
 	"slow", "frozen", "shield", "armor", "aim", "airjump", "bounce", "rep",
 	"pick", "buff", "buff_t", "bonus", "shot_buff"]
+const MELEE_KEYS := ["foe", "by", "led", "struck", "out", "gone", "fell", "safe", "lock", "loose"]  # 只影響大亂鬥，也只在大亂鬥算進 checksum
 const NEUTRAL := ["idle", "walk", "guard"]
 const GUARDABLE := ["idle", "walk", "guard", "block"]
 
 static var _data := {}  # 角色代號 -> {"walk": int, "moves": {id: move}}
 
-var chars: Array = []   # 雙方場上的角色
+var chars: Array = []   # 每個座位場上的角色；三個就是大亂鬥
 var teams: Array = []   # 雙人換角：[[代號, 代號], [代號, 代號]]；單挑是空陣列
 var fighters: Array = []
 var time_left := ROUND_TICKS
-var winner := -2  # 整場比賽：-2 進行中，-1 平手，0/1 勝方
+var winner := -2  # 整場比賽：-2 進行中，-1 平手，否則是贏的座位
 var rounds_to_win := ROUNDS_TO_WIN
 var round_no := 1
 var freeze := 0    # 倒數中，雙方不能動
@@ -103,7 +114,7 @@ var pause := 0     # 回合結束後的停頓
 # phase 0 沒有、1 光柱預告、2 在地上；t 這個階段還剩幾 tick。誰帶著什麼在 fighters 的 buff、buff_t
 var item := _no_item(0)
 
-# 單挑給兩個代號；雙人換角給兩隊，例如 [["xiao", "wa"], ["dan", "shu"]]（前面那隻先上場）
+# 單挑給兩個代號，大亂鬥給三個；雙人換角給兩隊，例如 [["xiao", "wa"], ["dan", "shu"]]（前面那隻先上場）
 # item_seed：道具順序的種子，伺服器開打時給；0 = 不出現道具
 func _init(characters: Array = ["xiao", "wa"], item_seed := 0) -> void:
 	item = _no_item(item_seed)
@@ -116,37 +127,98 @@ func _init(characters: Array = ["xiao", "wa"], item_seed := 0) -> void:
 		chars = characters.duplicate()
 	for c in (teams[0] + teams[1] if duo() else chars):
 		character(c)
-	for i in 2:
+	for i in chars.size():
 		fighters.append(_fresh(i))
 
 func duo() -> bool:
 	return not teams.is_empty()
 
+func melee() -> bool:
+	return chars.size() > 2
+
 func _fresh(i: int) -> Dictionary:
-	return {"x": (360 if i == 0 else 920) * SUB, "y": 0, "vx": 0, "vy": 0, "push": 0,
-		"hp": MAX_HP, "face": 1 if i == 0 else -1, "act": "idle", "t": 0, "stun": 0, "hit": false,
+	var spot := (i + round_no - 1) % 3
+	var x: int = MELEE_X[spot] if melee() else (360 if i == 0 else 920)
+	var right: bool = x < CENTRE / SUB or x == CENTRE / SUB and round_no % 2 == 1  # 站中間的人輪流先看右邊、左邊
+	return {"x": x * SUB, "y": 0, "vx": 0, "vy": 0, "push": 0,
+		"hp": MAX_HP, "face": 1 if right else -1, "act": "idle", "t": 0, "stun": 0, "hit": false,
 		"air_used": false, "recoil": false, "prev": 0, "buf": 0, "age": 0, "combo": 0, "meter": 0, "wins": 0,
-		"guard": GUARD_MAX, "cd": 0, "shot": "", "shot_by": "", "shot_x": 0, "shot_t": 0, "shot_dir": 1,
-		"slot": 0, "bench_hp": MAX_HP if duo() else 0, "bench_guard": GUARD_MAX, "bench_cd": 0, "swap_cd": 0, "down": 0,
+		"guard": GUARD_MAX, "cd": 0, "sk_cd": 0, "shot": "", "shot_by": "", "shot_x": 0, "shot_t": 0, "shot_dir": 1,
+		"slot": 0, "bench_hp": MAX_HP if duo() else 0, "bench_guard": GUARD_MAX, "bench_cd": 0, "bench_sk_cd": 0, "swap_cd": 0, "down": 0,
 		"shot_y": 0, "shot_vy": 0, "shot_phase": 0, "shot_mask": 0,
 		"slow": 0, "frozen": 0, "shield": 0, "armor": 0, "aim": 0, "airjump": 0, "bounce": 0, "rep": 0,
-		"pick": 0, "buff": "", "buff_t": 0, "bonus": 0, "shot_buff": ""}
+		"pick": 0, "buff": "", "buff_t": 0, "bonus": 0, "shot_buff": "",
+		# foe 面對、瞄準的座位；by 最後打中我的人；led 這串連段是誰開始的；struck 這一下已經打中誰（每個座位一個 bit）；
+		# out 這回合倒下多久（0 = 還活著）；gone 整場不會回來了；fell 倒下時還剩多少時間；safe 起身保護還剩幾 tick；lock 連續不能動多久、loose 之後能動多久
+		"foe": 1 - i if not melee() else (i + (1 if right else 2)) % 3, "by": -1, "led": -1, "struck": 0, "out": 0, "gone": 0, "fell": 0, "safe": 0, "lock": 0, "loose": 0}
 
 static func _no_item(item_seed: int) -> Dictionary:
 	return {"seed": item_seed, "n": 0, "wait": ITEM_FIRST - ITEM_BEAM, "kind": "", "phase": 0, "x": 0, "t": 0}
 
+# i 現在面對、瞄準的人
+func target(i: int) -> int:
+	return fighters[i].foe
+
+# 這回合還在場上
+func alive(i: int) -> bool:
+	return fighters[i].out == 0
+
+# 大亂鬥：面對最近、還活著的對手。出招、受擊、格擋中不換；距離差不多時維持原本的
+func _aim_all() -> void:
+	var next := []
+	for i in fighters.size():
+		var f: Dictionary = fighters[i]
+		var best: int = f.foe
+		var lost: bool = not alive(best)
+		if alive(i) and (lost or f.act in ["idle", "walk", "jump"]):
+			var near := -1
+			for j in fighters.size():
+				if j != i and alive(j) and (near < 0 or _nearer(i, j, near)):
+					near = j
+			if near >= 0 and (lost or absi(fighters[best].x - f.x) - absi(fighters[near].x - f.x) >= TURN_GAP):
+				best = near
+		next.append(best)
+	for i in next.size():
+		fighters[i].foe = next[i]
+
+# 對 i 來說 a 是不是比 b 近。一樣近就選面前的；再一樣才比 _before，不看誰的座位在前面
+func _nearer(i: int, a: int, b: int) -> bool:
+	var f: Dictionary = fighters[i]
+	var da: int = fighters[a].x - f.x
+	var db: int = fighters[b].x - f.x
+	if absi(da) != absi(db):
+		return absi(da) < absi(db)
+	if signi(da) != signi(db):
+		return signi(da) == f.face
+	return _before(a, b)
+
+# 同一 tick 的先後要有固定順序，但不能照座位（那會讓前面的座位佔便宜）：照場上的樣子排，全部一樣才看座位
+func _before(a: int, b: int) -> bool:
+	var fa: Dictionary = fighters[a]
+	var fb: Dictionary = fighters[b]
+	if fa.face != fb.face and fa.x == fb.x:
+		return fa.face > fb.face
+	for key in ["x", "y", "hp", "meter", "t", "guard", "stun", "prev"]:
+		if fa[key] != fb[key]:
+			return fa[key] < fb[key]
+	return a < b
+
 func _next_round() -> void:
-	for i in 2:
+	round_no += 1
+	for i in fighters.size():
 		var old: Dictionary = fighters[i]
 		var f := _fresh(i)
 		f.meter = old.meter  # 氣條和勝場帶到下一回合
 		f.wins = old.wins
 		f.prev = old.prev
 		fighters[i] = f
+		if old.gone:
+			_eliminate(i)
 	time_left = ROUND_TICKS
 	item = _no_item(item.seed)
-	round_no += 1
 	freeze = INTRO_TICKS
+	if melee():
+		_aim_all()
 
 # ---- 招式資料 ----
 
@@ -235,57 +307,146 @@ func step(inputs: Array) -> void:
 		return
 	if freeze > 0:
 		freeze -= 1
-		for i in 2:
+		for i in fighters.size():
 			fighters[i].prev = int(inputs[i]) & INPUT_MASK
 		return
 	if pause > 0:
 		# 回合已分勝負：只讓擊飛、倒地的動作演完
 		pause -= 1
-		for i in 2:
+		for i in fighters.size():
 			fighters[i].t += 1
 			fighters[i].frozen = 0
 			_physics(i)
+		if melee():
+			_push_back()
 		if pause == 0:
 			_next_round()
 		return
-	var xs := [fighters[0].x, fighters[1].x]  # 雙方都依移動前的位置決定面向
-	for i in 2:
-		_control(i, int(inputs[i]) & INPUT_MASK, xs[1 - i])
-	for i in 2:
+	var count := fighters.size()
+	if melee():
+		_aim_all()
+	var xs := []  # 大家都依移動前的位置決定面向
+	for i in count:
+		xs.append(fighters[target(i)].x)
+	_xs = fighters.map(func(f): return f.x)
+	for i in count:
+		_control(i, int(inputs[i]) & INPUT_MASK, xs[i])
+	for i in count:
 		if fighters[i].frozen == 0:  # 被定住的人停在原地
 			_physics(i)
+	if melee():
+		_push_back()
 	_separate()
-	for i in 2:
+	for i in count:
 		_fly(i)
 	_clash()
-	# 先記下雙方打中的招式再一起套用，同一 tick 對打才公平
-	var hits := [_contact(0), _contact(1)]
-	var shots := [_shot_contact(0), _shot_contact(1)]
-	# 是不是多段的最後一下，要在套用前記下來（套用後招式可能已被打斷）
-	var last := [_last_hit(0, hits[0]), _last_hit(1, hits[1])]
-	for i in 2:
-		if not hits[i].is_empty():
-			fighters[i].hit = true
-			_apply_hit(i, hits[i], signi(fighters[1 - i].x - fighters[i].x), not hits[i].ranged, last[i], fighters[i].buff)
-	for i in 2:
-		if shots[i] >= 0:
-			var f: Dictionary = fighters[i]
-			var mv := _shot_move(f)
-			if mv.is_empty():  # 同一 tick 已被清掉
-				continue
-			var dir: int = f.shot_dir
-			var buff: String = f.shot_buff
-			_spend_shot(f, mv, shots[i])
-			_apply_hit(i, mv, dir, false, true, buff)
+	# 先記下所有打中的招式再一起套用，同一 tick 對打才公平
+	var hits := _contacts()
+	var shots := _shot_contacts()
+	for h in hits:
+		var f: Dictionary = fighters[h.by]
+		f.hit = true
+		f.struck |= 1 << h.to
+		_apply_hit(h.by, h.to, h.mv, signi(fighters[h.to].x - f.x), not h.mv.ranged, h.last, f.buff)
+	for h in shots:
+		_spend_shot(fighters[h.by], h.mv, h.k)
+	for h in shots:
+		_apply_hit(h.by, h.to, h.mv, h.dir, false, true, h.buff)
+	if melee():
+		for f in fighters:
+			_count_lock(f)
 	time_left -= 1
 	_items()
 	for f in fighters:
 		if f.hp <= 0 and f.bench_hp > 0 and f.down == 0:
 			_knock_out(f)
-	var a: int = fighters[0].hp + fighters[0].bench_hp  # 全隊剩下的血
-	var b: int = fighters[1].hp + fighters[1].bench_hp
-	if a <= 0 or b <= 0 or time_left <= 0:
-		_end_round(-1 if a == b else (0 if a > b else 1))
+	var left := 0
+	for i in count:
+		left += int(_total(i) > 0)
+	if left <= 1 or time_left <= 0:
+		_end_round(_leader())
+	elif left < count and melee():
+		for i in count:
+			_fall(i)
+
+# 大亂鬥兩個人輪流打一個人，連段會斷斷續續重算，所以另外記總共多久不能動，太久就不再挨打
+func _count_lock(f: Dictionary) -> void:
+	if f.hp > 0 and (f.act in ["hurt", "knockdown", "broken", "block"] or f.frozen > 0):
+		f.lock += 1 + f.loose
+		f.loose = 0
+		if f.lock >= LOCK_TICKS:
+			f.safe = SAFE_TICKS
+	elif f.lock > 0:
+		f.loose += 1
+		if f.loose >= LOCK_GAP:
+			f.lock = 0
+			f.loose = 0
+
+# 大亂鬥有人倒下、其他人還在打：躺一下再退到場邊看，不擋路、打不到
+func _fall(i: int) -> void:
+	var f: Dictionary = fighters[i]
+	if f.hp > 0:
+		return
+	if f.out == 0:
+		_clear_shot(f)
+		_drop_buff(f)
+		_clear_buffer(f)
+		f.pick = 0
+		f.frozen = 0
+		f.fell = time_left
+		f.stun = ROUND_PAUSE * 2
+		if f.act != "knockdown":
+			_set_act(f, "knockdown")
+	f.out += 1
+	if f.out == OUT_TICKS:
+		_step_aside(f)
+
+func _step_aside(f: Dictionary) -> void:
+	_set_act(f, "out")
+	f.x = MIN_X if f.x < (MIN_X + MAX_X) / 2 else MAX_X
+	f.face = 1 if f.x == MIN_X else -1
+	f.y = 0
+	for key in ["vx", "vy", "push", "combo", "slow", "shield", "airjump", "bounce"]:
+		f[key] = 0
+
+# 斷線超時（伺服器用）：i 整場不會再上場，剩下的人繼續打
+func eliminate(i: int) -> void:
+	_eliminate(i)
+	var here := range(fighters.size()).filter(func(k): return not fighters[k].gone)
+	if here.size() == 1:
+		winner = here[0]
+	elif pause == 0 and here.filter(func(k): return fighters[k].hp > 0).size() <= 1:
+		_end_round(_leader())
+	_aim_all()
+
+func _eliminate(i: int) -> void:
+	var f: Dictionary = fighters[i]
+	f.gone = 1
+	f.hp = 0
+	f.fell = maxi(f.fell, time_left)
+	f.out = OUT_TICKS
+	f.pick = 0
+	f.frozen = 0
+	_clear_shot(f)
+	_drop_buff(f)
+	_clear_buffer(f)
+	_step_aside(f)
+
+# 全隊剩下的血
+func _total(i: int) -> int:
+	return fighters[i].hp + fighters[i].bench_hp
+
+# 剩最多血的人；有人同血就是 -1
+func _leader() -> int:
+	var best := 0
+	var tied := false
+	for i in range(1, fighters.size()):
+		if _total(i) > _total(best):
+			best = i
+			tied = false
+		elif _total(i) == _total(best):
+			tied = true
+	return -1 if tied else best
 
 func _end_round(who: int) -> void:
 	_clear_item()
@@ -295,23 +456,40 @@ func _end_round(who: int) -> void:
 	if who >= 0:
 		fighters[who].wins += 1
 		_set_act(fighters[who], "win")
-	for i in 2:
-		if fighters[i].hp <= 0:
+	for i in fighters.size():
+		if fighters[i].hp <= 0 and fighters[i].act != "out":
 			fighters[i].stun = ROUND_PAUSE * 2
 			_set_act(fighters[i], "knockdown")
-	var w0: int = fighters[0].wins
-	var w1: int = fighters[1].wins
-	if w0 >= rounds_to_win or w1 >= rounds_to_win:
-		winner = 0 if w0 > w1 else 1
+	var most := _most_wins()
+	if who >= 0 and fighters[who].wins >= rounds_to_win:
+		winner = who
+	elif melee() and round_no >= MELEE_ROUNDS:
+		winner = -1
 	elif round_no >= rounds_to_win * 2 + 1:  # 一直平手時不能無限打下去
-		winner = -1 if w0 == w1 else (0 if w0 > w1 else 1)
+		winner = most
 	elif rounds_to_win == 1:
 		winner = who
 	else:
 		pause = ROUND_PAUSE
 
+# 勝場最多的人；有人一樣多就是 -1
+func _most_wins() -> int:
+	var best := 0
+	var tied := false
+	for i in range(1, fighters.size()):
+		if fighters[i].wins > fighters[best].wins:
+			best = i
+			tied = false
+		elif fighters[i].wins == fighters[best].wins:
+			tied = true
+	return -1 if tied else best
+
 func _control(i: int, input: int, other_x: int) -> void:
 	var f: Dictionary = fighters[i]
+	if f.out > 0:  # 大亂鬥倒下了：只看，不能動
+		f.prev = input
+		f.t += 1
+		return
 	if f.down > 0:  # 已倒下，等隊友進場
 		f.prev = input
 		f.t += 1
@@ -333,13 +511,15 @@ func _control(i: int, input: int, other_x: int) -> void:
 		pressed = input & BUTTON_MASK
 	f.prev = input
 	f.cd = maxi(f.cd - 1, 0)
+	f.sk_cd = maxi(f.sk_cd - 1, 0)
 	f.swap_cd = maxi(f.swap_cd - 1, 0)
 	f.bench_cd = maxi(f.bench_cd - 1, 0)
+	f.bench_sk_cd = maxi(f.bench_sk_cd - 1, 0)
 	f.bench_guard = mini(f.bench_guard + GUARD_REGEN, GUARD_MAX)
 	f.slow = maxi(f.slow - 1, 0)
 	f.shield = maxi(f.shield - 1, 0)
 	_advance(i, other_x)
-	if f.act in NEUTRAL and f.y == 0:
+	if f.act in NEUTRAL and f.y == 0 and not (melee() and f.act == "guard"):  # 大亂鬥格擋中不轉身
 		f.face = 1 if other_x >= f.x else -1
 
 	if pressed:
@@ -364,7 +544,7 @@ func _control(i: int, input: int, other_x: int) -> void:
 			var mv := move(i, id)
 			f.meter -= mv.cost
 			if mv.cooldown > 0:
-				f.cd = mv.cooldown
+				f[cooldown_key(mv)] = mv.cooldown
 			if f.y == 0:
 				f.face = 1 if other_x >= f.x else -1
 			f.aim = other_x  # 出招當下對手的位置
@@ -411,7 +591,7 @@ func _change_fighter(i: int) -> void:
 	var f: Dictionary = fighters[i]
 	f.slot = 1 - f.slot
 	chars[i] = teams[i][f.slot]
-	for key in ["hp", "guard", "cd"]:
+	for key in ["hp", "guard", "cd", "sk_cd"]:
 		var keep: int = f[key]
 		f[key] = f["bench_" + key]
 		f["bench_" + key] = keep
@@ -449,6 +629,10 @@ func _advance(i: int, other_x: int) -> void:
 	var f: Dictionary = fighters[i]
 	f.t += 1
 	var mv := move(i, f.act)
+	if mv.is_empty():
+		f.safe = maxi(f.safe - 1, 0)
+	elif f.lock < LOCK_TICKS:  # 剛被打很久的人，恢復後頭幾 tick 出招也還有保護
+		f.safe = 0
 	if not mv.is_empty():
 		_run_move(i, mv, other_x)
 	elif f.act in ["hurt", "block", "broken", "swap", "enter"] or (f.act == "knockdown" and f.y == 0):
@@ -456,6 +640,8 @@ func _advance(i: int, other_x: int) -> void:
 		if f.stun <= 0:
 			if f.act == "broken":
 				f.guard = GUARD_MAX
+			if melee() and f.act in ["knockdown", "broken"]:
+				f.safe = SAFE_TICKS
 			f.combo = 0
 			f.bounce = 0
 			_set_act(f, "idle")
@@ -487,10 +673,12 @@ func _run_move(i: int, mv: Dictionary, other_x: int) -> void:
 		_gain(f, mv.charge)
 	if mv.hits > 1 and f.t > mv.startup and f.t < end and (f.t - mv.startup) % mv.every == 0:
 		f.hit = false  # 下一段重新判定
+		f.struck = 0
 	if mv.hold > 0 and f.t == end and f.rep < mv.hold and f.prev & mv.button == mv.button:
 		f.rep += 1  # 按住按鍵：再打一下
 		f.t = mv.startup - 2
 		f.hit = false
+		f.struck = 0
 	if f.t >= mv.total:
 		var airjump: int = f.airjump
 		if not mv.hopping.is_empty():
@@ -502,10 +690,22 @@ func _run_move(i: int, mv: Dictionary, other_x: int) -> void:
 	if mv.back > 0 and f.t >= mv.back_from and (mv.back_from > 0 or f.t < end):
 		f.x = clampi(f.x - f.face * mv.back * SUB, MIN_X, MAX_X)
 	if mv.dash != 0 and f.t < end:
-		var o: Dictionary = fighters[1 - i]
 		# 衝到對手面前就停；pass 的招穿過去
-		if mv.pass or not f.hit and ((o.x - f.x) * f.face > BODY_W or o.y < -100 * SUB):
+		if mv.pass or not f.hit and _clear_ahead(i):
 			f.x = clampi(f.x + f.face * mv.dash * SUB, MIN_X, MAX_X)
+
+var _xs := []  # 這一 tick 移動前大家的位置；只在 step() 裡用，不是狀態
+
+func _clear_ahead(i: int) -> bool:
+	var f: Dictionary = fighters[i]
+	for j in fighters.size():
+		if j == i or not alive(j):
+			continue
+		var o: Dictionary = fighters[j]
+		var ahead: int = ((_xs[j] if melee() else o.x) - f.x) * f.face  # 大亂鬥看移動前的位置，不受座位先後影響
+		if ahead <= BODY_W and o.y >= -100 * SUB and (j == f.foe or ahead >= 0):  # 不是目標、又在背後的人不擋
+			return false
+	return true
 
 # 放出飛行道具
 func _fire(i: int, mv: Dictionary) -> void:
@@ -541,9 +741,18 @@ func _pick(i: int) -> String:
 				return mv.id
 	return ""
 
+# 遠程和技能的冷卻分開算，放技能不會鎖住遠程。目前有技能冷卻的只有奶蛋的震地
+static func cooldown_key(mv: Dictionary) -> String:
+	return "cd" if mv.button == SHOT else "sk_cd"
+
+# 這顆鍵剩下的冷卻比例（0 = 可用），畫按鍵用
+static func cooldown_left(code: String, f: Dictionary, id: String) -> float:
+	var mv: Dictionary = character(code).moves[id]
+	return float(f[cooldown_key(mv)]) / mv.cooldown if mv.cooldown > 0 else 0.0
+
 # 怒氣、冷卻、飛行道具（同時只能有一顆）
 func _ready_to_use(f: Dictionary, mv: Dictionary) -> bool:
-	if f.meter < mv.cost or (mv.cooldown > 0 and f.cd > 0):
+	if f.meter < mv.cost or (mv.cooldown > 0 and f[cooldown_key(mv)] > 0):
 		return false
 	return mv.speed == 0 or f.shot_t == 0
 
@@ -558,6 +767,15 @@ func _can_start(i: int, id: String) -> bool:
 	if cur.is_empty() or not id in cur.cancel_into:
 		return false
 	return f.hit or cur.free_cancel and f.t >= cur.startup + cur.active
+
+# 大亂鬥：被推到牆邊、推不動的距離由打人的那位後退。全部算完再一起套用，才不受座位先後影響
+var _owed := {}  # 座位 -> 要後退多少；只在 step() 裡用，不是狀態
+
+func _push_back() -> void:
+	for j in _owed:
+		var o: Dictionary = fighters[j]
+		o.x = clampi(o.x - _owed[j], MIN_X, MAX_X)
+	_owed.clear()
 
 func _physics(i: int) -> void:
 	var f: Dictionary = fighters[i]
@@ -592,8 +810,12 @@ func _physics(i: int) -> void:
 			f.push = -signi(over) * BOUNCE_PUSH
 			f.vy = BOUNCE_VY
 		elif over != 0 and f.recoil:  # 被推到牆邊時，推不動的距離改由對手後退
-			var o: Dictionary = fighters[1 - i]
-			o.x = clampi(o.x - over, MIN_X, MAX_X)
+			if melee():
+				if f.by >= 0 and alive(f.by):
+					_owed[f.by] = _owed.get(f.by, 0) + over
+			else:
+				var o: Dictionary = fighters[1 - i]
+				o.x = clampi(o.x - over, MIN_X, MAX_X)
 	f.x = clampi(f.x, MIN_X, MAX_X)
 
 # 衝刺穿身、彈跳中的招式不擋路
@@ -603,10 +825,35 @@ func _passing(i: int) -> bool:
 	return not mv.is_empty() and (mv.pass or not mv.hopping.is_empty()) and f.t < mv.startup + mv.active
 
 func _separate() -> void:
-	var a: Dictionary = fighters[0]
-	var b: Dictionary = fighters[1]
+	if not melee():
+		_push_apart(0, 1)
+		return
+	# 從左到右排好再推開；中間的人兩邊都被推，所以多推幾次
+	var order := range(fighters.size()).filter(alive)
+	order.sort_custom(_before)
+	for turn in 3:
+		var shift := {}
+		for k in range(1, order.size()):
+			for n in k:
+				var a: Dictionary = fighters[order[n]]
+				var b: Dictionary = fighters[order[k]]
+				var overlap: int = BODY_W - (b.x - a.x)
+				if overlap <= 0 or absi(a.y - b.y) > 100 * SUB or _passing(order[n]) or _passing(order[k]):
+					continue
+				# 靠牆的人推不動，全部由另一位讓開
+				var left: int = 0 if a.x <= MIN_X else (overlap if b.x >= MAX_X else (overlap + 1) / 2)
+				shift[order[n]] = shift.get(order[n], 0) - left
+				shift[order[k]] = shift.get(order[k], 0) + (overlap - left if a.x <= MIN_X or b.x >= MAX_X else (overlap + 1) / 2)
+		if shift.is_empty():
+			return
+		for i in shift:
+			fighters[i].x = clampi(fighters[i].x + shift[i], MIN_X, MAX_X)
+
+func _push_apart(i: int, j: int) -> void:
+	var a: Dictionary = fighters[i]
+	var b: Dictionary = fighters[j]
 	var overlap: int = BODY_W - absi(a.x - b.x)
-	if overlap <= 0 or absi(a.y - b.y) > 100 * SUB or _passing(0) or _passing(1):
+	if overlap <= 0 or absi(a.y - b.y) > 100 * SUB or _passing(i) or _passing(j):
 		return
 	var s := 1 if a.x <= b.x else -1
 	a.x = clampi(a.x - s * (overlap / 2), MIN_X, MAX_X)
@@ -625,7 +872,7 @@ static func _rect(f: Dictionary, box: Array) -> Rect2i:
 # 目前的受擊框；倒地和招式的無敵時間沒有
 func hurtbox(i: int) -> Rect2i:
 	var f: Dictionary = fighters[i]
-	if f.act in ["knockdown", "enter"]:
+	if f.act in ["knockdown", "enter", "out"] or f.safe > 0:
 		return Rect2i()
 	var mv := move(i, f.act)
 	if not mv.is_empty() and not mv.invuln.is_empty() and f.t >= mv.invuln[0] and f.t < mv.invuln[1]:
@@ -639,11 +886,12 @@ func hurtbox(i: int) -> Rect2i:
 		h = DUCK_H
 	return _rect(f, [-w / 2, -h, w, h])
 
-# 目前的打擊框；不在判定時間、已經打中過、沒有傷害、架式或飛行道具招則為空
+# 目前的打擊框；不在判定時間、已經打中過、沒有傷害、架式或飛行道具招則為空。
+# 大亂鬥打中一個人之後框還在，同一下還能打到另一個人（_contacts 用 struck 記住打過誰）
 func hitbox(i: int) -> Rect2i:
 	var f: Dictionary = fighters[i]
 	var mv := move(i, f.act)
-	if mv.is_empty() or mv.speed > 0 or mv.damage == 0 or mv.counter or f.hit or f.t < mv.startup or f.t >= mv.startup + mv.active:
+	if mv.is_empty() or mv.speed > 0 or mv.damage == 0 or mv.counter or f.hit and (not melee() or mv.grab) or f.t < mv.startup or f.t >= mv.startup + mv.active:
 		return Rect2i()
 	if mv.at_foe:
 		return _rect({"x": f.aim, "y": 0, "face": f.face}, reach_box(mv.hitbox, f.buff))
@@ -745,74 +993,125 @@ func _fly(i: int) -> void:
 
 # 兩顆飛行中的道具相撞就一起消失（落地的不算）；聲波可以把對手的消掉
 func _clash() -> void:
-	if fighters[0].shot_t <= 0 and fighters[1].shot_t <= 0:
+	var flying := []
+	for i in fighters.size():
+		if fighters[i].shot_t > 0:
+			flying.append(i)
+	if flying.is_empty():
 		return
-	var a := shotbox(0)
-	var b := shotbox(1)
-	if a.has_area() and b.has_area() and a.intersects(b) and not _landed(fighters[0]) and not _landed(fighters[1]):
-		_clear_shot(fighters[0])
-		_clear_shot(fighters[1])
-	for i in 2:
+	var gone := {}
+	for n in flying.size():
+		for m in range(n + 1, flying.size()):
+			var i: int = flying[n]
+			var j: int = flying[m]
+			var a := shotbox(i)
+			var b := shotbox(j)
+			if a.has_area() and b.has_area() and a.intersects(b) and not _landed(fighters[i]) and not _landed(fighters[j]):
+				gone[i] = true
+				gone[j] = true
+	for i in fighters.size():
 		var f: Dictionary = fighters[i]
 		var mv := move(i, f.act)
 		if mv.is_empty() or not mv.erase or f.t < mv.startup or f.t >= mv.startup + mv.active:
 			continue
 		var cone := _rect(f, reach_box(mv.hitbox, f.buff))
-		for box: Rect2i in shot_boxes(1 - i):
-			if box.has_area() and cone.intersects(box):
-				_clear_shot(fighters[1 - i])
-				break
+		for j in flying:
+			if j == i or gone.has(j):
+				continue
+			for box: Rect2i in shot_boxes(j):
+				if box.has_area() and cone.intersects(box):
+					gone[j] = true
+					break
+	for i in gone:
+		_clear_shot(fighters[i])
 
-func _contact(i: int) -> Dictionary:
-	var box := hitbox(i)
-	if not box.has_area():
-		return {}
-	var mv := move(i, fighters[i].act)
-	var o: Dictionary = fighters[1 - i]
-	var target := hurtbox(1 - i)
+# 這一 tick 所有近身打中的：{by, to, mv, last}。
+# last：是不是多段的最後一下，要在套用前記下來（套用後招式可能已被打斷）
+func _contacts() -> Array:
+	var out := []
+	for i in fighters.size():
+		var box := hitbox(i)
+		if not box.has_area():
+			continue
+		var mv := move(i, fighters[i].act)
+		var nearest := -1  # 投技只抓最近的一個
+		for j in fighters.size():
+			if j == i or fighters[i].struck & 1 << j or not _touches(mv, box, j):
+				continue
+			if mv.grab:
+				if nearest < 0 or _nearer(i, j, nearest):
+					nearest = j
+				continue
+			out.append({"by": i, "to": j, "mv": mv, "last": _last_hit(i, mv)})
+		if nearest >= 0:
+			out.append({"by": i, "to": nearest, "mv": mv, "last": _last_hit(i, mv)})
+	if melee():
+		out.sort_custom(_hits_first)
+	return out
+
+# 大亂鬥同一 tick 兩個人打中同一個人：重的先算，一樣重就照場上的樣子排
+func _hits_first(a: Dictionary, b: Dictionary) -> bool:
+	if a.mv.damage != b.mv.damage:
+		return a.mv.damage > b.mv.damage
+	if a.by != b.by:
+		return _before(a.by, b.by)
+	return _before(a.to, b.to)
+
+func _touches(mv: Dictionary, box: Rect2i, j: int) -> bool:
+	var o: Dictionary = fighters[j]
+	var body := hurtbox(j)
 	# 追擊倒地：只有 otg 的招打得到躺著的人
-	if mv.otg and o.act == "knockdown" and o.y == 0 and o.hp > 0 and o.combo < MAX_COMBO:
-		var w: int = BODY[chars[1 - i]][0]
-		target = _rect(o, [-w / 2, -DUCK_H, w, DUCK_H])
-	if not target.has_area() or not box.intersects(target):
-		return {}
+	if mv.otg and o.act == "knockdown" and o.y == 0 and o.hp > 0 and o.safe == 0 and o.combo < MAX_COMBO:
+		var w: int = BODY[chars[j]][0]
+		body = _rect(o, [-w / 2, -DUCK_H, w, DUCK_H])
+	if not body.has_area() or not box.intersects(body):
+		return false
 	if mv.low and o.y < 0:
-		return {}
-	if mv.grab and (o.y < 0 or o.act in ["hurt", "block"]):
-		return {}
-	return mv
+		return false
+	return not (mv.grab and (o.y < 0 or o.act in ["hurt", "block"]))
 
-# 打中的是第幾顆；沒有打中回 -1
-func _shot_contact(i: int) -> int:
-	if fighters[i].shot_t <= 0:
-		return -1
-	var target := hurtbox(1 - i)
-	if not target.has_area():
-		return -1
-	var boxes := shot_boxes(i)
-	for k in boxes.size():
-		if boxes[k].has_area() and boxes[k].intersects(target):
-			return k
-	return -1
+# 這一 tick 所有飛行道具打中的：{by, to, k（第幾顆）, mv, dir, buff}
+func _shot_contacts() -> Array:
+	var out := []
+	for i in fighters.size():
+		var f: Dictionary = fighters[i]
+		if f.shot_t <= 0:
+			continue
+		var boxes := shot_boxes(i)
+		for j in fighters.size():
+			if j == i:
+				continue
+			var body := hurtbox(j)
+			if not body.has_area():
+				continue
+			for k in boxes.size():
+				if boxes[k].has_area() and boxes[k].intersects(body):
+					out.append({"by": i, "to": j, "k": k, "mv": _shot_move(f), "dir": f.shot_dir, "buff": f.shot_buff})
+					break
+	if melee():
+		out.sort_custom(_hits_first)
+	return out
 
 func _last_hit(i: int, mv: Dictionary) -> bool:
 	return mv.is_empty() or mv.hits <= 1 or fighters[i].t >= mv.startup + (mv.hits - 1) * mv.every
 
-func _guards(f: Dictionary) -> bool:
-	return f.y == 0 and f.act in GUARDABLE and f.prev & DOWN != 0
+# dir：攻擊的方向。大亂鬥背後挨打擋不住
+func _guards(f: Dictionary, dir: int) -> bool:
+	return f.y == 0 and f.act in GUARDABLE and f.prev & DOWN != 0 and (not melee() or dir != f.face)
 
-# i 打中對手。dir：攻擊的方向；melee：對手在牆邊時攻擊方要後退；last：多段攻擊的最後一下；buff：這一下帶著的道具
-func _apply_hit(i: int, mv: Dictionary, dir: int, melee: bool, last: bool, buff: String) -> void:
+# i 打中 j。dir：攻擊的方向；melee：對手在牆邊時攻擊方要後退；last：多段攻擊的最後一下；buff：這一下帶著的道具
+func _apply_hit(i: int, j: int, mv: Dictionary, dir: int, melee: bool, last: bool, buff: String) -> void:
 	var f: Dictionary = fighters[i]
-	var o: Dictionary = fighters[1 - i]
+	var o: Dictionary = fighters[j]
 	if dir == 0:
 		dir = f.face
-	var theirs := move(1 - i, o.act)  # 對手正在出的招
+	var theirs := move(j, o.act)  # 對手正在出的招
+	o.by = i
 	if not mv.grab:
 		# 架式：近身打過來的人被反擊，遠距攻擊只是擋掉
 		if not theirs.is_empty() and theirs.counter and o.t >= theirs.startup and o.t < theirs.startup + theirs.active:
 			if melee:
-				_countered(1 - i, theirs)
+				_countered(j, i, theirs)
 			return
 		if o.shield > 0:
 			return
@@ -821,7 +1120,7 @@ func _apply_hit(i: int, mv: Dictionary, dir: int, melee: bool, last: bool, buff:
 		o.push = dir * push * SUB
 		o.recoil = melee
 		return
-	if not mv.grab and _guards(o):
+	if not mv.grab and _guards(o, dir):
 		o.push = dir * push * SUB
 		o.recoil = melee
 		o.hp = maxi(o.hp - mv.chip, 0)
@@ -844,7 +1143,12 @@ func _apply_hit(i: int, mv: Dictionary, dir: int, melee: bool, last: bool, buff:
 			_gain(f, mv.damage)
 		return
 	o.combo = o.combo + 1 if o.act in ["hurt", "knockdown"] else 1
-	o.hp = maxi(o.hp - _powered(f, scaled(mv.damage, o.combo), mv, buff), 0)
+	if o.combo == 1:
+		o.led = i
+	var damage := scaled(mv.damage, o.combo)
+	if melee() and o.led != i and damage > 0:
+		damage = maxi(damage * TAKEOVER_PERCENT / 100, 1)
+	o.hp = maxi(o.hp - _powered(f, damage, mv, buff), 0)
 	if mv.cost == 0:
 		_gain(f, mv.damage)
 	_gain(o, mv.damage * 3 / 4)
@@ -888,16 +1192,18 @@ func _apply_hit(i: int, mv: Dictionary, dir: int, melee: bool, last: bool, buff:
 	if mv.wall_bounce:
 		o.bounce = 1
 
-# 第 i 位在架式中被近身攻擊：立刻反擊
-func _countered(i: int, stance: Dictionary) -> void:
+# 第 i 位在架式中被 j 近身攻擊：立刻反擊
+func _countered(i: int, j: int, stance: Dictionary) -> void:
 	var f: Dictionary = fighters[i]
-	var o: Dictionary = fighters[1 - i]
+	var o: Dictionary = fighters[j]
 	f.hit = true
 	if o.buff == "invincible":
 		o.push = f.face * stance.push * SUB
 		o.recoil = false
 		return
 	o.combo = 1
+	o.by = i
+	o.led = i
 	o.hp = maxi(o.hp - _powered(f, stance.damage, stance, f.buff), 0)
 	_gain(f, stance.damage)
 	o.push = f.face * stance.push * SUB
@@ -942,9 +1248,26 @@ func _announce(kind: String, beam: int) -> void:
 	item.kind = kind
 	item.phase = 1
 	item.t = beam
-	item.x = clampi((fighters[0].x + fighters[1].x) / 2, ITEM_MIN_X, ITEM_MAX_X)
+	item.x = clampi(_middle(), ITEM_MIN_X, ITEM_MAX_X)
 	for f in fighters:
 		f.pick = 0
+
+# 道具落在哪裡：相鄰兩個還活著的人之間最寬的空隙正中間（單挑就是兩人正中間）。一樣寬選靠場中央的
+func _middle() -> int:
+	var xs := []
+	for i in fighters.size():
+		if alive(i):
+			xs.append(fighters[i].x)
+	xs.sort()
+	var best := 0
+	var widest := -1
+	for k in range(1, xs.size()):
+		var gap: int = xs[k] - xs[k - 1]
+		var at: int = (xs[k] + xs[k - 1]) / 2
+		if gap > widest or gap == widest and absi(at - CENTRE) < absi(best - CENTRE):
+			widest = gap
+			best = at
+	return best
 
 func _items() -> void:
 	for f in fighters:
@@ -975,16 +1298,17 @@ func _items() -> void:
 			_clear_item()
 
 func in_item(f: Dictionary) -> bool:
-	return f.y == 0 and f.down == 0 and absi(f.x - item.x) <= ITEM_R
+	return f.y == 0 and f.down == 0 and f.out == 0 and absi(f.x - item.x) <= ITEM_R
 
-# 站在圈內不動就累積；被打中或離開歸零；兩人都在圈內誰都不累積。回傳有沒有人撿到
+# 站在圈內不動就累積；被打中或離開歸零；兩人以上在圈內誰都不累積。回傳有沒有人撿到
 func _picking() -> bool:
-	var inside := [in_item(fighters[0]), in_item(fighters[1])]
-	for i in 2:
-		var f: Dictionary = fighters[i]
-		if not inside[i] or f.act in ["hurt", "knockdown", "broken"]:
+	var inside := 0
+	for f in fighters:
+		inside += int(in_item(f))
+	for f in fighters:
+		if not in_item(f) or f.act in ["hurt", "knockdown", "broken"]:
 			f.pick = 0
-		elif not inside[1 - i] and f.act == "idle":
+		elif inside == 1 and f.act == "idle":
 			f.pick += 1
 			if f.pick >= ITEM_PICK:
 				f.buff = item.kind
@@ -1018,6 +1342,7 @@ func _set_act(f: Dictionary, act: String) -> void:
 	f.act = act
 	f.t = 0
 	f.hit = false
+	f.struck = 0
 
 func _change_act(f: Dictionary, act: String) -> void:
 	if f.act != act:
@@ -1051,12 +1376,22 @@ func checksum() -> int:
 	for f in fighters:
 		for key in FIGHTER_KEYS:
 			values.append(f[key])
+	if melee():
+		for f in fighters:
+			for key in MELEE_KEYS:
+				values.append(f[key])
 	for key in ITEM_KEYS:
 		values.append(item[key])
 	var h := 2166136261
 	for byte in var_to_bytes(values):
 		h = ((h ^ byte) * 16777619) & 0xffffffff
 	return h
+
+# 名次：依座位回傳第幾名（1 起算），同分同名次。先比勝場，再比最後一回合：剩血多的、晚倒下的在前；中途離開的墊底
+static func ranking(f: Array, winner_seat: int) -> Array:
+	var score := func(i: int) -> Array:
+		return [int(i == winner_seat), int(not f[i].gone), f[i].wins, f[i].hp, -f[i].fell if f[i].hp <= 0 else 1]
+	return range(f.size()).map(func(i): return 1 + range(f.size()).filter(func(k): return score.call(k) > score.call(i)).size())
 
 # 怒氣值換成可用的格數
 static func stocks(meter: int) -> int:
@@ -1065,7 +1400,7 @@ static func stocks(meter: int) -> int:
 # 畫面用：座標換成像素。出招中的角色 move = 招式 id、move_t = 招式進行到第幾 tick
 func snapshot() -> Dictionary:
 	var out := save_state()
-	for i in 2:
+	for i in fighters.size():
 		var f: Dictionary = out.f[i]
 		f.x /= SUB
 		f.shot_x /= SUB

@@ -194,6 +194,7 @@ func _tick(bits: int, foe := 0, keep := true, force := false) -> void:
 	arena.show_state(s)
 	hud.show_state(s)
 	pad.stocks = Sim.stocks(s.f[0].meter)
+	pad.show_cooldowns(code, s.f[0])
 	arena._process(1.0 / 60.0)
 	var name: String = arena._frame(0, SpriteAtlas.of(code))
 	if not keep or name == last and not force:

@@ -3,20 +3,22 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://bwx0yooioc5p2"
-path="res://.godot/imported/bg_hangar.jpg-2c70302044f1fe16ea29a9013981a677.ctex"
+path.bptc="res://.godot/imported/bg_hangar.jpg-2c70302044f1fe16ea29a9013981a677.bptc.ctex"
+path.astc="res://.godot/imported/bg_hangar.jpg-2c70302044f1fe16ea29a9013981a677.astc.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
+"vram_texture": true
 }
 
 [deps]
 
 source_file="res://assets/stages/bg_hangar.jpg"
-dest_files=["res://.godot/imported/bg_hangar.jpg-2c70302044f1fe16ea29a9013981a677.ctex"]
+dest_files=["res://.godot/imported/bg_hangar.jpg-2c70302044f1fe16ea29a9013981a677.bptc.ctex", "res://.godot/imported/bg_hangar.jpg-2c70302044f1fe16ea29a9013981a677.astc.ctex"]
 
 [params]
 
-compress/mode=0
-compress/high_quality=false
+compress/mode=2
+compress/high_quality=true
 compress/high_quality_mode=0
 compress/lossy_quality=0.7
 compress/uastc_level=0

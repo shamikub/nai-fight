@@ -330,5 +330,5 @@ func _test_item_state() -> void:
 		else:
 			b.item[key] += 1
 		check(b.checksum() != sum, "checksum 看得出道具的 %s 不同" % key)
-	check(a.item.keys() == Sim.ITEM_KEYS and Sim.new().fighters[0].keys().all(func(k): return k in Sim.FIGHTER_KEYS), "狀態欄位都有進 checksum")
+	check(a.item.keys() == Sim.ITEM_KEYS and Sim.new().fighters[0].keys().all(func(k): return k in Sim.FIGHTER_KEYS + Sim.MELEE_KEYS), "狀態欄位都有進 checksum")
 	check(a.snapshot().item.x == 500, "snapshot 的道具位置是像素")

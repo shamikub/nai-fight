@@ -8,7 +8,7 @@ const MetalText := preload("res://scripts/ui/metal_text.gd")
 const Data := preload("res://scripts/ui/result_data.gd")
 const FancyButton := preload("res://scripts/ui/fancy_button.gd")
 const REPLAY_SECONDS := 12.0  # 有精彩重播可看時，結算畫面停久一點
-const STAGE_FILES := ["bg_hangar", "bg_reactor", "bg_rooftop"]
+const STAGE_FILES := ["bg_hangar", "bg_reactor", "bg_rooftop", "bg_datacenter", "bg_orbital", "bg_milkplant"]
 const PAPER := [Color(1, 0.83, 0.25), Color(1, 0.36, 0.62), Color(0.3, 0.9, 1), Color(0.55, 1, 0.5), Color(1, 1, 1)]
 const TEAR := Color(0.45, 0.82, 1.0)
 const FLOOR := 628.0
@@ -22,6 +22,7 @@ var outcome := "win"      # win、lose、draw
 var _me := {}             # {"code", "name", "kind"}
 var _foe := {}
 var _score := ""
+var ranks: Array = []     # 大亂鬥的名次：[{"place", "name", "wins", "color", "me"}]，照名次排好；單挑是空的
 var _stage := 0
 var _t := 0.0
 var _length := 6.0
@@ -128,6 +129,7 @@ func drop_replay() -> void:
 func close() -> void:
 	drop_replay()
 	visible = false
+	ranks = []
 	_sheets.clear()
 	_paper.clear()
 	for path in _pending.keys():  # 讀了但沒演到（中途離開）
@@ -190,7 +192,7 @@ func _draw_back(c: CanvasItem) -> void:
 	var wide := s.y - s.x
 	var h := maxf(wide * 512.0 / 896.0, 720.0)
 	var tint := Color(0.42, 0.34, 0.5, a) if outcome == "win" else Color(0.16, 0.22, 0.36, a)
-	c.draw_texture_rect(Kit.image("res://assets/stages/%s.jpg" % STAGE_FILES[_stage % 3]), Rect2(s.x, 360 - h * 0.56 - _t * 3.0, wide, h * 1.08), false, tint)
+	c.draw_texture_rect(Kit.image("res://assets/stages/%s.jpg" % STAGE_FILES[_stage % STAGE_FILES.size()]), Rect2(s.x, 360 - h * 0.56 - _t * 3.0, wide, h * 1.08), false, tint)
 	var full := PackedVector2Array([Vector2(s.x, 0), Vector2(s.y, 0), Vector2(s.y, 720), Vector2(s.x, 720)])
 	if outcome == "win":
 		Kit.gradient(c, full, Color(0.2, 0.05, 0.32, 0.72 * a), Color(0.55, 0.16, 0.1, 0.45 * a))
@@ -251,9 +253,9 @@ func _cone(c: CanvasItem, foot: Vector2, half: float, col: Color) -> void:
 
 # ---- 角色 ----
 
-func _frame(who: Dictionary) -> int:
-	var fps := 15.0 if who.kind == "win" else 12.0
-	return int(_t * fps)
+func _frame(d: Dictionary) -> int:
+	var i := int(_t * d.fps)
+	return i % int(d.n) if d.loop else mini(i, int(d.n) - 1)
 
 # 回傳：腳底位置和「拼圖像素 -> 畫面」的比例
 func _place(who: Dictionary, big: bool) -> Array:
@@ -287,7 +289,9 @@ func _draw_one(c: CanvasItem, who: Dictionary, big: bool) -> void:
 		c.draw_set_transform(Vector2.ZERO)
 		return
 	var d: Dictionary = Data.SHEETS[key]
-	var i: int = _frame(who) % int(d.n)
+	var i := _frame(d)
+	if who.kind == "win":  # 圖只有兩張，用小跳補出節奏
+		at.y -= absf(sin(_t * PI * d.fps)) * 34.0 * pl[1]
 	var src := Rect2(Vector2(i % int(d.cols), i / int(d.cols)) * d.cell, d.cell)
 	var s: float = pl[1] / d.unit
 	# 地板倒影
@@ -311,7 +315,7 @@ func _draw_tears(c: CanvasItem, who: Dictionary, big: bool) -> void:
 		return
 	var d: Dictionary = Data.SHEETS[key]
 	var pl := _place(who, big)
-	var eyes: Array = d.eyes[_frame(who) % int(d.n)]
+	var eyes: Array = d.eyes[_frame(d)]
 	var s: float = pl[1] / d.unit
 	var u: float = pl[1]
 	var mid: Vector2 = (eyes[0] + eyes[1]) / 2.0
@@ -378,7 +382,16 @@ func _draw_front(c: CanvasItem) -> void:
 	c.draw_set_transform(Vector2.ZERO)
 	# 比數和名字
 	var a := clampf((_t - 0.6) / 0.3, 0.0, 1.0)
-	if a > 0.0:
+	if a > 0.0 and not ranks.is_empty():
+		for k in ranks.size():
+			var row: Dictionary = ranks[k]
+			var box := Rect2(750, 262 + k * 44, 440, 38)
+			c.draw_colored_polygon(Kit.slant(box, 12), Color(row.color.darkened(0.75), 0.88 * a))
+			Kit.outline(c, Kit.slant(box, 12), Color(row.color, a), 3.0 if row.me else 1.5)
+			Kit.text(c, "第 %d 名" % row.place, Vector2(772, 289 + k * 44), 22, Color(Kit.GOLD if row.place == 1 else Kit.DIM, a), 80, HORIZONTAL_ALIGNMENT_LEFT, 900)
+			Kit.text(c, row.name + ("（你）" if row.me else ""), Vector2(862, 289 + k * 44), 22, Color(1, 1, 1, a), 240, HORIZONTAL_ALIGNMENT_LEFT, 900)
+			Kit.text(c, "%d 勝" % row.wins, Vector2(1100, 289 + k * 44), 20, Color(Kit.TEXT, a), 74, HORIZONTAL_ALIGNMENT_RIGHT, 700)
+	elif a > 0.0:
 		var line := "%s　%s　%s" % [_me.get("name", ""), _score, _foe.get("name", "")]
 		var w := Kit.text_width(line, 26, 900)
 		var r := Rect2(970 - w / 2 - 30, 272, w + 60, 46)

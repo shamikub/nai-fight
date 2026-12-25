@@ -64,7 +64,9 @@ func _draw() -> void:
 	var col := Kit.CYAN if _kind == "lost" or mine_only else Kit.HOT
 	Kit.glow(self, Vector2(640, 340), Vector2(620, 340), Color(col, 0.28 * pop))
 	Kit.panel(self, Rect2(340, 126 + (1.0 - pop) * 30.0, 600, 468), col, true)
-	var title := "對手斷線了"
+	var many: bool = chars.size() > 2
+	var gone := range(chars.size()).filter(func(i): return _live.away & 1 << i)
+	var title := "對手斷線了" if not many else "有人斷線了"
 	var note := "座位保留中，回來就接著打"
 	if _kind == "lost":
 		title = "連線中斷"
@@ -72,8 +74,8 @@ func _draw() -> void:
 	elif mine_only:
 		title = "連線不穩"
 		note = "正在和伺服器重新同步"
-	elif _live.away == 3:
-		title = "雙方斷線"
+	elif gone.size() > 1:
+		title = "%d 個人斷線了" % gone.size() if many else "雙方斷線"
 	Kit.text(self, title, Vector2(340, 196), 44, Color.WHITE, 600, HORIZONTAL_ALIGNMENT_CENTER, 900, true, 10)
 	Kit.text(self, note, Vector2(340, 234), 20, Kit.DIM, 600, HORIZONTAL_ALIGNMENT_CENTER, 700)
 	# 中間：倒數圓環，外圈有一段轉動的弧表示還在等
@@ -85,7 +87,8 @@ func _draw() -> void:
 	draw_arc(at, 94, _t * 2.6 + PI, _t * 2.6 + PI + 1.1, 24, Color(col, 0.8), 4, true)
 	Kit.text(self, str(ceili(left)) if left > 0.0 else "…", at + Vector2(-80, 24), 68, Color.WHITE, 160, HORIZONTAL_ALIGNMENT_CENTER, 900, true, 8)
 	# 下方：誰斷線
-	var who := me if _kind == "lost" or mine_only else 1 - me
+	var others := gone.filter(func(i): return i != me)
+	var who: int = me if _kind == "lost" or mine_only or others.is_empty() else others[0]
 	var label := "你" if who == me else _name(who)
 	var w := Kit.text_width(label, 26, 900)
 	var x := 640.0 - (w + 76.0) / 2.0
@@ -94,7 +97,7 @@ func _draw() -> void:
 	Kit.text(self, label, Vector2(x + 76, 517), 26, Kit.TEXT, -1, HORIZONTAL_ALIGNMENT_LEFT, 900)
 	if _kind == "wait":
 		var rest: int = _live.chances[who]
-		var tag := "本場還能斷線 %d 次" % rest if rest > 0 else "再斷線一次就判輸"
+		var tag := "本場還能斷線 %d 次" % rest if rest > 0 else ("再斷線一次就淘汰" if many else "再斷線一次就判輸")
 		var tw := Kit.text_width(tag, 17, 700) + 24
 		Kit.chip(self, tag, Vector2(640 - tw / 2, 546), Kit.GOLD if rest > 0 else Kit.PINK, 17)
 
@@ -111,6 +114,6 @@ func _draw_count(left: float, pop: float) -> void:
 	Kit.text(self, "準備繼續", Vector2(340, 566), 30, Kit.GOLD, 600, HORIZONTAL_ALIGNMENT_CENTER, 900, true, 8)
 
 func _name(i: int) -> String:
-	if str(names[i]) != "":
+	if i < names.size() and str(names[i]) != "":
 		return str(names[i])
 	return Kit.NAMES.get(chars[i], "對手")

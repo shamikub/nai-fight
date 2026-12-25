@@ -7,12 +7,13 @@ const Fx := preload("res://scripts/fx.gd")
 const Sfx := preload("res://scripts/sfx.gd")
 const SpriteAtlas := preload("res://scripts/sprite_atlas.gd")
 const MoveFx := preload("res://scripts/move_fx.gd")
+const FxArt := preload("res://scripts/fx_art.gd")
 const ItemFx := preload("res://scripts/item_fx.gd")
 const ItemArt := preload("res://scripts/ui/item_art.gd")
 const FLOOR := 600.0
 const CHAR_NAMES := Kit.NAMES
 const COLORS := Kit.COLORS
-const STAGE_FILES := ["bg_hangar", "bg_reactor", "bg_rooftop"]
+const STAGE_FILES := ["bg_hangar", "bg_reactor", "bg_rooftop", "bg_datacenter", "bg_orbital", "bg_milkplant"]
 const CYAN := Color(0.25, 0.9, 1.0)
 const LAND_TIME := 0.1
 const TURN_TIME := 0.12
@@ -25,8 +26,11 @@ var snap: Dictionary = {}
 var side := 0
 var stage := 0
 var show_marker := true
+var names: Array = []  # 大亂鬥每個人頭上都標名字，順序和座位相同
 var sfx: Node
-var stages: Array = []
+var _backdrop: Texture2D   # 只留目前這一張場景
+var _backdrop_at := -1
+var _bursts: Array = []    # 一次性的特效圖：{name, at, width, life, max, flip}
 
 var _prev: Dictionary = {}
 var _fighters: Array[Node2D] = []
@@ -36,14 +40,14 @@ var _over: Node2D     # 招式光效
 var _marker: Node2D
 var _item: Node2D     # 地上的道具，在角色後面
 var _edges: Array[Node2D] = []
-var _aura: Node2D     # 道具生效時身上的光環，在兩隻角色後面
+var _aura: Node2D     # 道具生效時身上的光環，在所有角色後面
 var _item_top: Node2D # 道具的預告和撿取進度，在最上面
 var _tongue: Node2D   # 奶蛙的舌頭、泥漿和藤蔓：不發光、要蓋在兩隻角色上面
 var _shake := 0.0
 var _clock := 0.0
-var _hurt_flash := [0.0, 0.0]
-var _land := [0.0, 0.0]   # 剛落地：蹲一下
-var _turn := [0.0, 0.0]   # 剛轉向：播轉身
+var _hurt_flash := [0.0, 0.0, 0.0]  # 照座位，最多三人
+var _land := [0.0, 0.0, 0.0]   # 剛落地：蹲一下
+var _turn := [0.0, 0.0, 0.0]   # 剛轉向：播轉身
 var _zoom := 1.0      # 鏡頭：兩人靠近時拉近
 var _cam_x := 640.0
 var _end_t := 0.0     # 整場結束後經過的時間（此時對戰狀態已停格）
@@ -60,8 +64,6 @@ class Layer extends Node2D:
 		painter.call(self)
 
 func _ready() -> void:
-	for s in STAGE_FILES:
-		stages.append(load("res://assets/stages/%s.jpg" % s))
 	sfx = Sfx.new()
 	add_child(sfx)
 	_under = Layer.new(_draw_under, true)
@@ -72,7 +74,7 @@ func _ready() -> void:
 	add_child(_item)
 	_aura = Layer.new(_draw_auras)
 	add_child(_aura)
-	for i in 2:
+	for i in 3:
 		var n := Layer.new(_draw_fighter.bind(i))
 		_fighters.append(n)
 		var edge := Layer.new(_draw_fighter.bind(i, true))  # 道具的輪廓光，畫在這隻的下面
@@ -105,9 +107,10 @@ func reset() -> void:
 	_zoom = 1.0
 	_end_t = 0.0
 	_cam_x = 640.0
-	_land = [0.0, 0.0]
-	_turn = [0.0, 0.0]
+	_land = [0.0, 0.0, 0.0]
+	_turn = [0.0, 0.0, 0.0]
 	_fx.clear()
+	_bursts.clear()
 	for n in _fighters + _edges + [_tongue, _aura]:  # 丟掉舊的繪圖指令，裡面的角色貼圖可能已經釋放
 		n.queue_redraw()
 
@@ -116,22 +119,23 @@ func reset() -> void:
 func show_state(new_snap: Dictionary) -> void:
 	_prev = snap
 	snap = new_snap
-	for i in 2:  # 出招的人畫在前面，拳腳才不會被對手擋住
-		if snap.f[i].move != "" and snap.f[1 - i].move == "":
-			_fighters[i].z_index = 1
-			_fighters[1 - i].z_index = 0
+	var busy: int = snap.f.filter(func(f): return f.move != "").size()
+	if busy > 0 and busy < snap.f.size():  # 出招的人畫在前面，拳腳才不會被對手擋住
+		for i in snap.f.size():
+			_fighters[i].z_index = int(snap.f[i].move != "")
 	if _prev.is_empty():
 		var cast: Array = snap.chars if snap.teams.is_empty() else snap.teams[0] + snap.teams[1]
 		SpriteAtlas.keep(cast)
 		for code in cast:  # 開打前的倒數期間先載好，換人時才不會頓
 			SpriteAtlas.of(code)
+		FxArt.warm(cast)
 		queue_redraw()
 		return
 	if snap.item.phase == 1 and _prev.item.phase != 1:  # 道具預告
 		sfx.play("item")
 		if ItemArt.has_image("aura_" + snap.item.kind):  # 先讀好，撿到時才不會頓
 			Kit.image(ItemArt.FOLDER % ("aura_" + snap.item.kind))
-	for i in 2:
+	for i in snap.f.size():
 		var f: Dictionary = snap.f[i]
 		var p: Dictionary = _prev.f[i]
 		if f.buff_t > p.buff_t:  # 撿到道具
@@ -139,7 +143,7 @@ func show_state(new_snap: Dictionary) -> void:
 			for r in [120.0, 220.0]:
 				_fx.add("ring", Vector2(f.x, FLOOR + f.y - 110), ItemArt.COLORS[f.buff], r, 0.45)
 		var at := Vector2(f.x, FLOOR + f.y - 110)
-		var foe: String = snap.chars[1 - i]
+		var foe := foe_code(i)
 		if f.slot != p.slot:  # 換人上場：血量和招式是另一隻的，不和上一格比
 			sfx.play("jump")
 			_fx.add("ring", Vector2(f.x, FLOOR - 110), COLORS[snap.chars[i]], 220.0, 0.45)
@@ -152,22 +156,30 @@ func show_state(new_snap: Dictionary) -> void:
 			var lost: int = p.hp - f.hp
 			if f.act == "block":
 				_fx.impact(at + Vector2(f.face * 55, 0), CYAN, false)
+				_burst("block_spark", at + Vector2(f.face * 55, 0), 120.0, 0.18)
 				struck.emit(i, "block")
 				_shake = maxf(_shake, 3.0)
 			else:
 				var heavy := lost >= 10
-				_fx.impact(at + Vector2(f.face * 48, randf_range(-14, 14)), COLORS[foe], heavy)
+				var hit := at + Vector2(f.face * 48, randf_range(-14, 14))
+				_fx.impact(hit, COLORS[foe], heavy)
+				_burst("hit_heavy" if heavy else "hit_light", hit, 130.0 if heavy else 84.0, 0.18 if heavy else 0.13)
 				_fx.add("text", at + Vector2(-20, -90), Color.WHITE, 30 + lost, 0.7, Vector2(randf_range(-40, 40), -260), lost)
 				struck.emit(i, "heavy" if heavy else "hit")
 				_shake = maxf(_shake, minf(lost * 0.5, 9.0))
 				_hurt_flash[i] = 0.16
+		if f.out > 0 and p.out == 0:  # 大亂鬥有人倒下，其他人還在打
+			sfx.play("ko")
+			_shake = maxf(_shake, 10.0)
 		if f.act == "broken" and p.act != "broken":  # 破防
 			_fx.impact(at + Vector2(f.face * 40, 0), Color.WHITE, true)
+			_burst("guard_break", at + Vector2(f.face * 40, 0), 200.0, 0.4)
 			sfx.voice(foe_code(i), "hit_h")
 			struck.emit(i, "broken")
 			_shake = maxf(_shake, 8.0)
 		if f.shot_t == 0 and p.shot_t > 0 and f.hp == p.hp:  # 飛行道具消散（打中時另有打擊特效）
 			_fx.impact(Vector2(p.shot_x + p.shot_dir * 60, FLOOR - 100), COLORS[snap.chars[i]], false)
+			_burst("hit_light", Vector2(p.shot_x + p.shot_dir * 60, FLOOR - 100), 90.0, 0.13)
 		if f.move != "" and (p.move != f.move or f.move_t < p.move_t):
 			if f.move == "ult":
 				sfx.play("charge")
@@ -188,10 +200,13 @@ func show_state(new_snap: Dictionary) -> void:
 		sfx.play("ko")
 		struck.emit(side, "ko")
 		_shake = 12.0
+		var down := 0 if snap.f[0].hp <= snap.f[1].hp else 1  # 時間到也一樣：閃在輸的那邊
+		_burst("ko_flash", Vector2(snap.f[down].x, FLOOR - 110), 720.0, 0.35)
 	if snap.freeze == 0 and _prev.freeze > 0:
 		sfx.play("go")
 	if snap.round != _prev.round:
 		_fx.clear()
+		_bursts.clear()
 
 # 打在格擋以外的那一下
 static func heavy_hit(mv: Dictionary, move_t: int) -> bool:
@@ -199,8 +214,21 @@ static func heavy_hit(mv: Dictionary, move_t: int) -> bool:
 		return move_t >= mv.startup + (mv.hits - 1) * mv.every
 	return mv.damage >= 9 or mv.knockdown
 
+func melee() -> bool:
+	return snap.f.size() > 2
+
+# 打中 i 的人
+func _attacker(i: int) -> int:
+	if not melee():
+		return 1 - i
+	return snap.f[i].by if snap.f[i].by >= 0 else snap.f[i].foe
+
 func foe_code(i: int) -> String:
-	return snap.chars[1 - i]
+	return snap.chars[_attacker(i)]
+
+# 大亂鬥用座位的顏色，單挑用角色的顏色
+func seat_color(i: int) -> Color:
+	return Kit.SEATS[i] if melee() else COLORS[snap.chars[i]]
 
 # 出招聲在第一個命中格（move_t 到達 startup）播；命中和受擊聲在扣血的那一格播
 func _sounds(i: int, f: Dictionary, p: Dictionary) -> void:
@@ -222,8 +250,8 @@ func _sounds(i: int, f: Dictionary, p: Dictionary) -> void:
 
 # 命中聲是打人那隻的：飛行道具算丟的人（換人後仍是原本那隻）
 func _hit_sound(i: int) -> void:
-	var a: Dictionary = snap.f[1 - i]
-	var pa: Dictionary = _prev.f[1 - i]
+	var a: Dictionary = snap.f[_attacker(i)]
+	var pa: Dictionary = _prev.f[_attacker(i)]
 	var code := foe_code(i)
 	var id: String = a.move if a.move != "" else pa.move
 	var move_t: int = a.move_t if a.move != "" else pa.move_t
@@ -235,22 +263,29 @@ func _hit_sound(i: int) -> void:
 	sfx.voice(code, "hit_h" if not mv.is_empty() and heavy_hit(mv, move_t) else "hit_l")
 
 func _dust(x: float) -> void:
-	for k in 7:
-		_fx.add("dust", Vector2(x + randf_range(-45, 45), FLOOR - 4), Color(0.6, 0.8, 1.0), randf_range(8, 18), 0.35, Vector2(randf_range(-90, 90), -30))
+	_burst("dust", Vector2(x, FLOOR - 22), 150.0, 0.3)
+
+func _burst(name: String, at: Vector2, width: float, life: float) -> void:
+	if _bursts.size() < 24:
+		_bursts.append({"name": name, "at": at, "width": width, "life": life, "max": life, "flip": randf() < 0.5})
 
 func _process(delta: float) -> void:
 	_clock += delta
 	_end_t = _end_t + delta if not snap.is_empty() and snap.winner != -2 else 0.0
-	for i in 2:
+	for i in 3:
 		_hurt_flash[i] = maxf(_hurt_flash[i] - delta, 0.0)
 		_land[i] = maxf(_land[i] - delta, 0.0)
 		_turn[i] = maxf(_turn[i] - delta, 0.0)
 	_shake = maxf(_shake - delta * 60.0, 0.0)
+	for b in _bursts:
+		b.life -= delta
+	_bursts = _bursts.filter(func(b): return b.life > 0.0)
 	if not snap.is_empty():
-		var gap := absf(snap.f[0].x - snap.f[1].x)
+		var ends := _ends()
+		var gap := ends.y - ends.x
 		var follow := minf(1.0, delta * 6.0)
 		_zoom = lerpf(_zoom, clampf(1.45 - (gap - 200.0) / 900.0, 1.0, 1.45), follow)
-		_cam_x = lerpf(_cam_x, (snap.f[0].x + snap.f[1].x) / 2.0, follow)
+		_cam_x = lerpf(_cam_x, (ends.x + ends.y) / 2.0, follow)
 	var half := 640.0 / _zoom
 	var cx := clampf(_cam_x, half, 1280.0 - half)
 	scale = Vector2.ONE * _zoom
@@ -263,15 +298,26 @@ func _process(delta: float) -> void:
 		for n in _fighters + _edges:
 			n.queue_redraw()
 
+# 還在場上的人最左和最右的位置
+func _ends() -> Vector2:
+	var out := Vector2(INF, -INF)
+	for f in snap.f:
+		if f.out == 0:
+			out = Vector2(minf(out.x, f.x), maxf(out.y, f.x))
+	return out if out.x < INF else Vector2(640, 640)
+
 # ---- 場地 ----
 
 func _draw() -> void:
-	if stages.is_empty():
-		return
-	var tex: Texture2D = stages[stage % stages.size()]
+	var n := stage % STAGE_FILES.size()
+	if n != _backdrop_at:
+		_backdrop_at = n
+		_backdrop = load("res://assets/stages/%s.jpg" % STAGE_FILES[n])
+	var tex := _backdrop
 	var drift := 0.0
 	if not snap.is_empty():
-		drift = clampf((snap.f[0].x + snap.f[1].x) / 2.0 - 640.0, -500, 500) * -0.06
+		var ends := _ends()
+		drift = clampf((ends.x + ends.y) / 2.0 - 640.0, -500, 500) * -0.06
 	draw_texture_rect(tex, Rect2(-190 + drift, -120, 1660, 949), false, Color(0.78, 0.8, 0.9))
 	# 科技地板：掃描線和透視格線
 	draw_rect(Rect2(-260, FLOOR, 1800, 160), Color(0.02, 0.05, 0.1, 0.55))
@@ -291,9 +337,11 @@ func _draw_under(c: CanvasItem) -> void:
 	if snap.is_empty():
 		return
 	ItemFx.under(c, snap, _clock)
-	for i in 2:
+	for i in snap.f.size():
 		var f: Dictionary = snap.f[i]
-		var col: Color = COLORS[snap.chars[i]]
+		if f.act == "out":
+			continue
+		var col := seat_color(i)
 		var foot := Vector2(f.x, FLOOR + 4)
 		var fade := clampf(1.0 + f.y / 400.0, 0.3, 1.0)
 		c.draw_set_transform(foot, 0, Vector2(1.0, 0.2))
@@ -438,7 +486,7 @@ func _draw_auras(c: CanvasItem) -> void:
 			ItemFx.aura(c, f, atlas.frames.idle_0[1].size, _pose(i, true).off, _clock)
 
 func _draw_fighter(c: CanvasItem, i: int, edge := false) -> void:
-	if snap.is_empty():
+	if snap.is_empty() or i >= snap.f.size():
 		return
 	var f: Dictionary = snap.f[i]
 	if edge and f.buff == "":
@@ -469,22 +517,32 @@ func _draw_fighter(c: CanvasItem, i: int, edge := false) -> void:
 		tint.a = 0.55 + 0.45 * float(int(_clock * 14.0) % 2)
 	if f.move != "":
 		tint.a *= MoveFx.alpha(code, f.move, _phase(f, Sim.character(code).moves[f.move]))
-	if edge:
-		ItemFx.edge(c, f, atlas.texture, part[0], rect, origin, o.rot, o.scale * flip, tint.a)
-		return
-	if f.move in ["sk1", "ult", "sk2"]:  # 殘影
+	if not edge and f.move in ["sk1", "ult", "sk2"]:  # 殘影
 		for k in [2, 1]:
 			c.draw_set_transform(origin + Vector2(-d * 30 * k, 0), o.rot, o.scale * flip)
 			c.draw_texture_rect_region(atlas.texture, rect, part[0], Color(COLORS[code], 0.1 * tint.a / k))
+	if f.get("safe", 0) > 0 and f.act != "knockdown":  # 起身保護中打不到：閃爍提示
+		tint.a *= 0.6 + 0.4 * float(int(_clock * 14.0) % 2)
+	if edge:
+		ItemFx.edge(c, f, atlas.texture, part[0], rect, origin, o.rot, o.scale * flip, tint.a)
+		return
+	if f.act == "out":  # 倒下的人縮小、變暗，站在畫面邊看；鏡頭拉近時也留在畫面裡
+		origin = _bench(f)
+		o.scale = Vector2.ONE * 0.6 / _zoom
+		tint = Color(0.5, 0.55, 0.7, 0.85)
 	c.draw_set_transform(origin, o.rot, o.scale * flip)
 	c.draw_texture_rect_region(atlas.texture, rect, part[0], tint)
 	c.draw_set_transform(Vector2.ZERO)
+
+# 倒下的人站的位置：畫面左右兩邊，操作鍵的上方
+func _bench(f: Dictionary) -> Vector2:
+	return (Vector2(70.0 if f.x < 640 else 1210.0, 400.0) - position) / _zoom
 
 # 奶蛙的舌頭：從嘴巴伸到判定框前端
 func _draw_tongues(c: CanvasItem) -> void:
 	if snap.is_empty():
 		return
-	for i in 2:
+	for i in snap.f.size():
 		var f: Dictionary = snap.f[i]
 		if snap.chars[i] == "wa" and f.move in ["sk1", "ult"]:
 			var atlas := SpriteAtlas.of("wa")
@@ -495,6 +553,36 @@ func _draw_tongues(c: CanvasItem) -> void:
 		if f.shot_t > 0 and MoveFx.has(f.shot_by):
 			var shot: Dictionary = Sim.character(f.shot_by).moves[f.shot]
 			MoveFx.projectile(c, f, shot, _shot_place(f), _clock)
+		elif f.shot_t > 0:
+			_draw_shot(c, f)
+		_draw_ult_art(c, i)
+	for b in _bursts:
+		var k: float = b.life / b.max
+		FxArt.around(c, b.name, b.at, b.width * (1.25 - 0.35 * k), minf(1.0, k * 1.8), b.flip)
+
+# 四隻第一批角色的必殺圖（其他四隻在 move_fx.gd）
+func _draw_ult_art(c: CanvasItem, i: int) -> void:
+	var f: Dictionary = snap.f[i]
+	var code: String = snap.chars[i]
+	if f.move != "ult" or MoveFx.has(code):
+		return
+	var mv: Dictionary = Sim.character(code).moves.ult
+	var ph := _phase(f, mv)
+	var a: float = 1.0 if ph[0] == 1 else maxf(0.0, 1.0 - ph[1] * 2.5)
+	if ph[0] == 0 or a <= 0.0:
+		return
+	var reach: float = minf(1.0, 0.7 + ph[1]) if ph[0] == 1 else 1.0
+	var area := _box(f, Sim.reach_box(mv.hitbox, f.buff))
+	match code:
+		"xiao":  # 貼地震波：寬度就是判定框
+			var size := Vector2(area.size.x, area.size.x * 0.34) * reach
+			FxArt.put(c, "xiao_fx2", Rect2(Vector2(area.get_center().x, area.end.y) - Vector2(size.x / 2.0, size.y * 0.75), size), a)
+		"dan":
+			FxArt.put(c, "dan_fx2", Rect2(area.get_center() - area.size * reach / 2.0, area.size * reach), 0.8 * a, f.face < 0)
+		"wa":
+			FxArt.put(c, "wa_fx2", area, 0.45 * a, f.face < 0)
+		"shu":
+			FxArt.put(c, "shu_fx2", area.grow(10.0 * sin(_clock * 30.0)), a, (int(_clock * 14.0) % 2 == 0) != (f.face < 0))
 
 func _shot_info(i: int) -> RefCounted:
 	var f: Dictionary = snap.f[i]
@@ -541,12 +629,11 @@ func _draw_tongue(c: CanvasItem, f: Dictionary, mouth: Vector2) -> void:
 func _draw_over(c: CanvasItem) -> void:
 	if snap.is_empty():
 		return
-	for i in 2:
+	for i in snap.f.size():
 		var f: Dictionary = snap.f[i]
 		var col: Color = COLORS[snap.chars[i]]
 		var d: float = f.face
 		var foot := Vector2(f.x, FLOOR + f.y)
-		_draw_shot(c, i, col)
 		if f.act in ["guard", "block"]:  # 六角能量盾，越接近破防越紅
 			var centre := foot + Vector2(d * 62, -100)
 			var shield := Color(1.0, 0.25, 0.2).lerp(CYAN, float(f.guard) / Sim.GUARD_MAX)
@@ -587,12 +674,9 @@ func _draw_over(c: CanvasItem) -> void:
 		var reach: float = minf(1.0, 0.45 + ph[1] * 2.0) if ph[0] == 1 else 1.0
 		var tip := near.lerp(far, reach)
 		match f.move:
-			"ult" when snap.chars[i] == "wa":
-				_impact_head(c, tip, d, 26, col, a * 0.7)
-			"ult" when mv.low:
-				_draw_shockwave(c, _box(f, box), foot.x, minf(1.0, reach + 0.25), col, a)
-			"ult":
-				_draw_blast(c, _box(f, box), foot + Vector2(0, -100), minf(1.0, reach + 0.25), col, a)
+			"ult":  # 圖在 _draw_ult_art()
+				if snap.chars[i] == "wa":
+					_impact_head(c, tip, d, 26, col, a * 0.7)
 			"sk1":
 				var h: float = box[3] / 2.0
 				if snap.chars[i] == "wa":  # 舌頭畫在角色上，這裡只留前端的光
@@ -679,98 +763,58 @@ func _draw_quake(c: CanvasItem, f: Dictionary, mv: Dictionary, ph: Array, col: C
 func _box(f: Dictionary, box: Array) -> Rect2:
 	return Rect2(f.x + (box[0] if f.face > 0 else -box[0] - box[2]), FLOOR + f.y + box[1], box[2], box[3])
 
-# 小奶蛙震波：氣浪貼地往左右兩側推，推到底就是判定框的邊，一路噴起的氣柱不高過判定框
-func _draw_shockwave(c: CanvasItem, area: Rect2, x: float, reach: float, col: Color, a: float) -> void:
-	var white := col.lerp(Color.WHITE, 0.6)
-	var floor_y := area.end.y
-	c.draw_set_transform(Vector2(x, floor_y), 0, Vector2(1, 0.13))
-	for k in 3:
-		c.draw_arc(Vector2.ZERO, area.size.x * 0.5 * reach * (1.0 - k * 0.24), 0, TAU, 64, Color(white if k == 0 else col, (0.7 - k * 0.2) * a), 12.0 - k * 3.0, true)
-	c.draw_set_transform(Vector2.ZERO)
-	for side in [-1.0, 1.0]:
-		var edge: float = area.end.x if side > 0 else area.position.x
-		var front := lerpf(x, edge, reach)
-		# 地面的光帶
-		var y := floor_y - 7.0
-		_beam(c, Vector2(x, y), Vector2(front, y), 5.0, 13.0, col, 0.7 * a)
-		for k in 8:  # 氣柱：越外側越高，浪頭剛到時最亮
-			var u := (k + 1) / 8.0 * 0.95
-			if u > reach:
-				break
-			var fresh := clampf(1.0 - (reach - u) * 1.3, 0.35, 1.0)
-			var h := area.size.y * (0.4 + 0.55 * u) * (0.82 + 0.18 * sin(_clock * 34.0 + k * 2.1))
-			var base := Vector2(lerpf(x, edge, u) - side * 10.0, floor_y)
-			var top := base + Vector2(side * 10.0, -h)
-			_beam(c, base, top, 20.0, 3.0, col, 0.85 * a * fresh)
-			_beam(c, base, base.lerp(top, 0.75), 8.0, 1.0, white, 0.8 * a * fresh)
-		Kit.glow(c, Vector2(front - side * 14.0, floor_y - 22), Vector2(34, 44), Color(white, 0.7 * a))
-		for k in 6:  # 震起來的碎屑
-			var u := 0.25 + 0.7 * MoveFx.noise(k + 11)
-			if u < reach:
-				var up := area.size.y * (0.35 + 0.55 * MoveFx.noise(k + 3))
-				c.draw_circle(Vector2(lerpf(x, edge, u), floor_y - up), 1.8 + 2.0 * MoveFx.noise(k), Color(white, 0.8 * a))
-
-# 奶蛋大爆發：從身體往外炸開，外緣貼著判定框（四角磨圓）
-func _draw_blast(c: CanvasItem, area: Rect2, heart: Vector2, reach: float, col: Color, a: float) -> void:
-	const FIRE := Color(1.0, 0.45, 0.12)
-	var white := col.lerp(Color.WHITE, 0.7)
-	var mid := area.get_center()
-	var half := area.size * 0.5
-	var rim := PackedVector2Array()
-	var seen := PackedFloat32Array()  # 判定框的後緣在身體裡面：貼著身體的那段不畫，免得像一層膜罩在角色上
-	for k in 73:
-		var v := Vector2.from_angle(k * TAU / 72.0)
-		var wave := 0.97 + 0.03 * sin(k * TAU / 72.0 * 9.0 + _clock * 20.0)
-		rim.append(heart.lerp(mid + half * wave * Vector2(signf(v.x) * pow(absf(v.x), 0.72), signf(v.y) * pow(absf(v.y), 0.72)), reach))
-		seen.append(smoothstep(0.95, 1.35, ((rim[k] - heart) / Vector2(92, 104)).length()))
-	# 火球：一圈圈由內往外 [離中心的比例, 顏色]，靠身體的地方透明，角色才看得清楚
-	var bands := [[0.35, Color(FIRE, 0.0)], [0.7, Color(FIRE, 0.6 * a)], [0.9, Color(col, 0.8 * a)], [0.96, Color(white, 0.8 * a)], [1.0, Color(col, 0.0)]]
-	for b in bands.size() - 1:
-		var i0: Array = bands[b]
-		var i1: Array = bands[b + 1]
-		for k in 72:
-			var s0 := Color(1, 1, 1, seen[k])
-			var s1 := Color(1, 1, 1, seen[k + 1])
-			c.draw_polygon(PackedVector2Array([heart.lerp(rim[k], i0[0]), heart.lerp(rim[k + 1], i0[0]), heart.lerp(rim[k + 1], i1[0]), heart.lerp(rim[k], i1[0])]),
-				PackedColorArray([i0[1] * s0, i0[1] * s1, i1[1] * s1, i1[1] * s0]))
-	for k in 20:  # 放射的光芒：細、長短不一
-		var n := int(k * 3.6 + 2.0 * MoveFx.noise(k)) % 72
-		var to := rim[n]
-		_beam(c, heart.lerp(to, 0.3), heart.lerp(to, 0.7 + 0.24 * MoveFx.noise(k + 7)), 0.5, 4.0 + 5.0 * MoveFx.noise(k + 15), white, 0.55 * a * seen[n])
-	for k in 12:  # 外緣翻滾的火團
-		var to := rim[(k * 6 + 3) % 72]
-		var size := 20.0 + 16.0 * MoveFx.noise(k + 40)
-		Kit.glow(c, heart.lerp(to, 0.82), Vector2.ONE * size * (0.6 + 0.4 * reach), Color(FIRE.lerp(col, MoveFx.noise(k + 2)), 0.75 * a * seen[(k * 6 + 3) % 72]))
-	if reach < 0.8:  # 炸開的那一瞬間
-		Kit.glow(c, heart, half * 1.1, Color(white, 0.8 * (1.0 - reach)))
-
-# 飛行道具：大小和位置就是判定框
-func _draw_shot(c: CanvasItem, i: int, col: Color) -> void:
-	var f: Dictionary = snap.f[i]
-	if f.shot_t <= 0:
-		return
-	if MoveFx.has(f.shot_by):  # 實體的，畫在 _draw_tongues
-		return
+# 飛行道具（奶屎、奶豆的在 move_fx.gd）：圖的大小和位置跟著判定框
+func _draw_shot(c: CanvasItem, f: Dictionary) -> void:
 	var d: float = f.shot_dir
 	var place := _shot_place(f)
-	var centre := place.get_center()
-	var r := place.size / 2.0
-	Kit.glow(c, centre, r * 2.4, Color(col, 0.8))
-	for k in 3:  # 拖尾
-		c.draw_circle(centre - Vector2(d * r.x * (k + 1) * 0.7, 0), r.y * (0.8 - k * 0.2), Color(col, 0.3 - k * 0.08))
-	c.draw_set_transform(centre, 0, Vector2(r.x / r.y, 1.0))
-	c.draw_circle(Vector2.ZERO, r.y, Color(col, 0.55))
-	c.draw_circle(Vector2.ZERO, r.y * 0.55, Color(1, 1, 1, 0.9))
-	c.draw_arc(Vector2.ZERO, r.y, _clock * 12.0, _clock * 12.0 + 4.0, 24, Color(col, 1.0), 4)
-	c.draw_set_transform(Vector2.ZERO)
+	if f.shot_by == "shu":  # 迴旋鏢：原地打轉。範圍道具加長的是前端，鏢身畫在最前面、大小不變
+		var box: Array = Sim.character(f.shot_by).moves[f.shot].hitbox
+		var at := place.get_center() + Vector2(d * (place.size.x - box[2]) / 2.0, 0)
+		FxArt.around(c, "shu_fx1", at, maxf(box[2], box[3]) * 1.5, 1.0, false, _clock * 16.0 * d)
+	else:
+		FxArt.flying(c, f.shot_by + "_fx1", place, d)
 
 # ---- 自己頭上的標記 ----
 
 func _draw_marker(c: CanvasItem) -> void:
-	if snap.is_empty() or not show_marker:
+	if snap.is_empty():
+		return
+	if melee():
+		_draw_names(c)
+	if not show_marker or snap.f[side].out > 0:
 		return
 	var f: Dictionary = snap.f[side]
 	var tip := Vector2(f.x, FLOOR + f.y - 262 + sin(_clock * 5.0) * 5.0)
+	if melee():
+		tip = _tag_at[side] + Vector2(0, -34 + sin(_clock * 5.0) * 4.0)
 	Kit.glow(c, tip + Vector2(0, -10), Vector2(34, 34), Color(CYAN, 0.7))
 	c.draw_colored_polygon(PackedVector2Array([tip + Vector2(-15, -20), tip + Vector2(15, -20), tip]), Color(0, 0.02, 0.06, 0.9))
 	c.draw_colored_polygon(PackedVector2Array([tip + Vector2(-10, -17), tip + Vector2(10, -17), tip + Vector2(0, -4)]), CYAN)
+
+# 大亂鬥：每個人頭上標名字，底色是座位的顏色。站得近時錯開高度，才不會疊在一起
+var _tag_at := [Vector2.ZERO, Vector2.ZERO, Vector2.ZERO]
+
+func _draw_names(c: CanvasItem) -> void:
+	var order := range(snap.f.size())
+	order.sort_custom(func(a, b): return snap.f[a].x < snap.f[b].x or snap.f[a].x == snap.f[b].x and a < b)
+	var placed := []
+	for i in order:
+		var f: Dictionary = snap.f[i]
+		var code: String = snap.chars[i]
+		var label: String = str(names[i]) if i < names.size() and str(names[i]) != "" else CHAR_NAMES[code]
+		var w := Kit.text_width(label, 19, 900) + 26.0
+		var top: float = SpriteAtlas.of(code).frames.idle_0[1].position.y  # 每隻高度不同
+		var at := Vector2(f.x, maxf(FLOOR + f.y + top - 36, (150 - position.y) / _zoom))  # 跳起來也不蓋到血條
+		if f.act == "out":
+			at = _bench(f) + Vector2(0, -150) / _zoom
+			at.x = clampf(at.x, (w / 2 + 8 - position.x) / _zoom, (1272 - w / 2 - position.x) / _zoom)
+		var r := Rect2(at.x - w / 2, at.y, w, 28)
+		while placed.any(func(other): return other.intersects(r)):
+			r.position.y -= 32
+		placed.append(r)
+		_tag_at[i] = Vector2(at.x, r.position.y + 30)
+		var col: Color = Kit.SEATS[i]
+		var a := 0.55 if f.act == "out" else 1.0
+		c.draw_colored_polygon(Kit.slant(r, 7), Color(col.darkened(0.72), 0.86 * a))
+		Kit.outline(c, Kit.slant(r, 7), Color(col, a), 2.0)
+		Kit.text(c, label, r.position + Vector2(0, 21), 19, Color(col.lerp(Color.WHITE, 0.65), a), w, HORIZONTAL_ALIGNMENT_CENTER, 900)

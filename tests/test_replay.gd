@@ -4,6 +4,7 @@ extends "res://tests/test_rejoin.gd"
 
 const Recorder := preload("res://scripts/replay/recorder.gd")
 const Playback := preload("res://scripts/replay/playback.gd")
+const Bot := preload("res://scripts/local/bot.gd")
 
 class Phone:
 	extends "res://tests/test_rejoin.gd".Client
@@ -124,6 +125,7 @@ func run() -> void:
 	check(server.start_server(port, port + 1, "*") == OK, "伺服器啟動")
 	server.resume_ms = 800
 	test_picking()
+	test_melee()
 	var a := await connect_phone("甲")
 	var b := await connect_phone("乙")
 
@@ -233,7 +235,7 @@ func test_missing_tail(_unused: RefCounted) -> void:
 			session.tick(Sim.PUNCH if f % 20 < 3 else 0)
 			server_sim.step(both)
 			if f < 2 or guess_right:
-				session.receive(f, PackedByteArray([0]), session.local.size(), 0)
+				session.receive(1, f, PackedByteArray([0]), session.local.size(), 0)
 			f += 1
 			rec.follow(session)
 		if not guess_right:
@@ -277,3 +279,38 @@ func test_picking() -> void:
 	clips = rec.clips()
 	check(clips.size() == Recorder.MAX_CLIPS and clips[0].start < clips[1].start and clips[1].start < clips[2].start,
 		"最多三段、照時間排：%s" % [clips.map(func(c): return c.title)])
+
+# 三人大亂鬥：三台電腦打完整場，每段重播逐格和當時相同，標的是真的打倒人的那一個
+func test_melee() -> void:
+	var rng := RandomNumberGenerator.new()
+	for g in 4:
+		rng.seed = g
+		var sim := Sim.new([Sim.CHARS[g], Sim.CHARS[(g + 3) % 8], Sim.CHARS[(g + 5) % 8]], g + 1 if g % 2 else 0)
+		var bots := range(3).map(func(i): return Bot.new("hard", g * 3 + i + 1, i))
+		var rec := Recorder.new(sim.save_state())
+		var sums := [sim.checksum()]
+		var downs := {}  # 倒下的 frame -> 打倒他的人
+		while sim.winner == -2 and sums.size() < 30000:
+			var keys: Array[int] = []
+			for b in bots:
+				keys.append(b.bits(sim))
+			var before: Array = sim.fighters.map(func(f): return f.hp)
+			sim.step(keys)
+			rec._step(keys)
+			sums.append(sim.checksum())
+			for i in 3:
+				if before[i] > 0 and sim.fighters[i].hp <= 0:
+					downs[sums.size() - 1] = [i, sim.fighters[i].by]
+		var clips: Array = rec.clips()
+		var wrong := 0
+		var frames := 0
+		for c in clips:
+			var play := Playback.new(rec.segments[c.seg], c)
+			while not play.done:
+				wrong += int(play.sim.checksum() != sums[play.frame])
+				frames += 1
+				play.tick()
+		var kos: Array = rec.segments[0].events.filter(func(e): return e.type == "ko")
+		var named: bool = kos.all(func(e): return downs.values().any(func(d): return d[1] == e.by) and (downs.has(e.at) or downs.has(e.at + 1)))
+		check(clips.size() >= 1 and wrong == 0 and named and not kos.is_empty(), "三人大亂鬥第 %d 場：%d 段重播 %d 格都和當時相同（不符 %d），%d 個 K.O. 都標對人 %s" % [
+			g + 1, clips.size(), frames, wrong, kos.size(), clips.map(func(c): return c.title)])

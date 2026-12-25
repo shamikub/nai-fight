@@ -10,7 +10,9 @@ const TICKS = 60, ROUND_TICKS = 5940, DUO_TICKS = 9000, SWAP_CD = 300, SWAP_TICK
 const FLOOR = 600, CYAN = [69, 230, 255], WHITE = [255, 255, 255], GOLD = [255, 204, 82], PINK = [255, 77, 148], HOT = [255, 92, 51];
 const CHAR_NAMES = { xiao: "小奶蛙", wa: "奶蛙", dan: "奶蛋", shu: "奶鼠", ba: "奶霸", shi: "奶屎", gema: "奶格瑪", dou: "奶豆" };
 const COLORS = { xiao: [255, 153, 41], wa: [61, 255, 148], dan: [255, 219, 64], shu: [255, 92, 194], ba: [178, 115, 255], shi: [237, 153, 61], gema: [82, 168, 255], dou: [184, 242, 51] };
-const STAGES = ["bg_hangar", "bg_reactor", "bg_rooftop"];
+// 大亂鬥各座位的顏色：三人選同一隻也分得出來
+const SEATS = [[77, 184, 255], [255, 92, 107], [255, 214, 64]];
+const STAGES = ["bg_hangar", "bg_reactor", "bg_rooftop", "bg_datacenter", "bg_orbital", "bg_milkplant"];
 const FONT = '"Game", "Noto Sans CJK TC", "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif';
 const TAU = Math.PI * 2;
 
@@ -106,9 +108,10 @@ function showList(list) {
       box.append(pic, el("span", "name", m.names[i] || "？"), who);
       return box;
     });
-    const mid = el("span", "mid", m.paused ? "斷線暫停中" : m.duo ? "雙人換角" : `回合 ${m.round}`);
-    mid.prepend(el("b", "", m.duo ? "VS" : `${m.wins[0]} : ${m.wins[1]}`));
-    button.append(sides[0], mid, sides[1]);
+    const mid = el("span", "mid", m.paused ? "斷線暫停中" : m.duo ? "雙人換角" : m.melee ? `三人大亂鬥・回合 ${m.round}` : `回合 ${m.round}`);
+    mid.prepend(el("b", "", m.duo ? "VS" : m.wins.join(" : ")));
+    if (m.melee) button.classList.add("three");
+    button.append(sides[0], mid, ...sides.slice(1));
     button.onclick = () => { location.hash = `m${m.id}`; };
     const li = el("li");
     li.append(button);
@@ -124,22 +127,26 @@ let view;
 function resetView() {
   view = {
     snap: null, prev: null, at: 0, gap: 33, names: ["", ""], stage: 0, note: "", cards: "",
-    hold: null, ghost: [1, 1], shown: [1, 1], hit: [0, 0], hurt: [0, 0], comboDamage: [0, 0], ult: null, palette: "gold", bannerMax: 1, banner: "", bannerT: 0, comboShow: [0, 0], comboT: [0, 0],
-    shake: 0, clock: 0, cut: true, catching: false, cast: "", front: 1, land: [0, 0], turn: [0, 0], zoom: 1, camX: 640, endT: 0, parts: [],
+    hold: null, ghost: [1, 1, 1], shown: [1, 1, 1], hit: [0, 0, 0], hurt: [0, 0, 0], comboDamage: [0, 0, 0], ult: null, palette: "gold", bannerMax: 1, banner: "", bannerT: 0, comboShow: [0, 0, 0], comboT: [0, 0, 0],
+    shake: 0, clock: 0, cut: true, catching: false, cast: "", front: [0, 0, 0], land: [0, 0, 0], turn: [0, 0, 0], camera: { zoom: 1, x: 0, y: 0 }, zoom: 1, camX: 640, endT: 0, parts: [], bursts: [],
   };
 }
 
+const melee = (s) => s.f.length > 2;
+const seatColor = (s, i) => (melee(s) ? SEATS[i] : COLORS[s.chars[i]]);  // 單挑用角色的顏色
+
 function cards(msg) {
   const s = msg.s;
-  const key = JSON.stringify([msg.names, s.chars, s.round, s.f[0].wins, s.f[1].wins]);
+  const key = JSON.stringify([msg.names, s.chars, s.round, s.f.map((f) => [f.wins, f.gone])]);
   if (key === view.cards) return;
   view.cards = key;
   const duo = s.teams.length > 0;
-  $("versus").textContent = duo ? "雙人換角" : `回合 ${s.round}　${s.f[0].wins} : ${s.f[1].wins}`;
-  $("cards").replaceChildren(...[0, 1].map((i) => {
+  $("versus").textContent = duo ? "雙人換角" : `${melee(s) ? "三人大亂鬥　" : ""}回合 ${s.round}　${s.f.map((f) => f.wins).join(" : ")}`;
+  $("cards").classList.toggle("three", melee(s));
+  $("cards").replaceChildren(...s.f.map((f, i) => {
     const box = el("div", "", msg.names[i] || "？");
-    box.style.borderColor = rgb(COLORS[s.chars[i]]);
-    const who = duo ? s.teams[i].map((code) => CHAR_NAMES[code]).join("＋") : `${CHAR_NAMES[s.chars[i]]}・勝 ${s.f[i].wins}`;
+    box.style.borderColor = rgb(seatColor(s, i));
+    const who = duo ? s.teams[i].map((code) => CHAR_NAMES[code]).join("＋") : `${CHAR_NAMES[s.chars[i]]}・勝 ${f.wins}${f.gone ? "・已離開" : ""}`;
     box.append(el("span", "", who));
     return box;
   }));
@@ -155,7 +162,7 @@ function skipped(now) {
 
 function showState(msg) {
   const s = msg.s;
-  if (!s.teams || !s.item || ![...s.chars, ...s.teams.flat()].every((code) => own(COLORS, code))) return false;
+  if (!s.teams || !s.item || s.f.length < 2 || s.f.length > 3 || ![...s.chars, ...s.teams.flat()].every((code) => own(COLORS, code))) return false;
   const now = performance.now(), cut = skipped(now), old = view.snap, held = view.hold;
   view.gap = clamp(now - view.at, 16, 100);
   view.at = now;
@@ -169,33 +176,38 @@ function showState(msg) {
   if (view.cast !== cast.join()) {
     view.cast = cast.join();
     keepAtlases(cast);
+    warmFx(cast);
+    ["range", "power", "invincible", "beam"].forEach(itemImage);  // 先載好，道具第一次出現才不會閃出替代圖
     castSounds(cast, msg.stage);
   }
-  for (let i = 0; i < 2; i++) {  // 出招的人畫在前面，拳腳才不會被對手擋住
-    if (s.f[i].move !== "" && s.f[1 - i].move === "") view.front = i;
-  }
+  const busy = s.f.map((f) => (f.move !== "" ? 1 : 0));
+  if (busy.includes(0) && busy.includes(1)) view.front = busy;  // 出招的人畫在前面，拳腳才不會被對手擋住
   if (!old || old.round !== s.round) {
     if (s.freeze > 0) banner(`ROUND ${s.round}`, 1.1, "ice");
-    view.comboDamage = [0, 0];
-    view.ghost = [1, 1];
+    view.comboDamage = [0, 0, 0];
+    view.ghost = [1, 1, 1];
     view.parts = [];
+    view.bursts = [];
   }
   const p = view.prev;
   if (!p) {
     view.parts = [];
+    view.bursts = [];
     view.ult = null;
-    view.land = [0, 0];
-    view.turn = [0, 0];
+    view.land = [0, 0, 0];
+    view.turn = [0, 0, 0];
     return true;
   }
-  for (let i = 0; i < 2; i++) events(i, s.f[i], p.f[i]);
+  for (let i = 0; i < s.f.length; i++) events(i, s.f[i], p.f[i]);
   for (const [key, gap] of soundsOf(s, p)) play(key, gap);
   if (held && !view.hold && s.winner === -2) play("go");  // 暫停結束
   if (roundOver(s, p)) {
-    const ko = Math.min(...s.f.map((f) => f.hp + f.bench_hp)) <= 0;  // 雙人換角：全隊都倒才算
+    const ko = s.f.filter((f) => f.hp + f.bench_hp > 0).length <= 1;  // 雙人換角：全隊都倒才算
     // 離線判勝時兩邊都還有血
     banner(ko ? "K.O." : s.time <= 0 ? "TIME UP" : "勝負已分", 2.2, "pink");
     view.shake = 12;
+    const down = s.f[0].hp <= s.f[1].hp ? 0 : 1;  // 時間到也一樣：閃在輸的那邊
+    burst("ko_flash", s.f[down].x, FLOOR - 110, 720, 0.35);
   }
   if (s.freeze > 0 && s.freeze <= 28 && p.freeze > 28) banner("READY", 0.5, "ice");
   if (s.freeze === 0 && p.freeze > 0) banner("FIGHT!", 0.8);
@@ -208,12 +220,14 @@ function banner(text, time, palette = "gold") {
   view.bannerT = view.bannerMax = time;
 }
 
+const nameOf = (s, i) => view.names[i] || CHAR_NAMES[s.chars[i]];
+
 function events(i, f, p) {
-  const s = view.snap, at = [f.x, FLOOR + f.y - 110], foe = s.chars[1 - i];
+  const s = view.snap, at = [f.x, FLOOR + f.y - 110], by = attacker(s, i), foe = s.chars[by];
   if (f.buff_t > p.buff_t) for (const r of [120, 220]) add("ring", at[0], at[1], ITEM_COLORS[f.buff], r, 0.45);  // 撿到道具
   if (f.slot !== p.slot) {  // 換人上場：血量和招式是另一隻的，不和上一格比
     view.shown[i] = view.ghost[i] = f.hp / MAX_HP;
-    view.comboDamage[1 - i] = 0;
+    view.comboDamage[by] = 0;
     add("ring", f.x, FLOOR - 110, COLORS[s.chars[i]], 220, 0.45);
     view.turn[i] = 0;
     return;
@@ -224,27 +238,38 @@ function events(i, f, p) {
     const lost = p.hp - f.hp;
     if (f.act === "block") {
       impact(at[0] + f.face * 55, at[1], CYAN, false);
+      burst("block_spark", at[0] + f.face * 55, at[1], 120, 0.18);
       view.shake = Math.max(view.shake, 3);
     } else {
-      impact(at[0] + f.face * 48, at[1] + rand(-14, 14), COLORS[foe], lost >= 10);
+      const heavy = lost >= 10, x = at[0] + f.face * 48, y = at[1] + rand(-14, 14);
+      impact(x, y, COLORS[foe], heavy);
+      burst(heavy ? "hit_heavy" : "hit_light", x, y, heavy ? 130 : 84, heavy ? 0.18 : 0.13);
       add("text", at[0] - 20, at[1] - 90, WHITE, 30 + lost, 0.7, rand(-40, 40), -260, lost);
       view.shake = Math.max(view.shake, Math.min(lost * 0.5, 9));
       view.hurt[i] = 0.16;
     }
     view.hit[i] = 1;
-    if (f.combo <= 1) view.comboDamage[1 - i] = 0;
-    view.comboDamage[1 - i] += p.hp - f.hp;
+    if (f.combo <= 1) view.comboDamage[by] = 0;
+    view.comboDamage[by] += p.hp - f.hp;
     if (f.combo >= 2) {
-      view.comboShow[1 - i] = f.combo;
-      view.comboT[1 - i] = 1.5;
+      view.comboShow[by] = f.combo;
+      view.comboT[by] = 1.5;
     }
+  }
+  if (f.out > 0 && p.out === 0) {  // 大亂鬥有人倒下，其他人還在打
+    banner(`${nameOf(s, i)} ${f.gone ? "離開" : "倒下"}`, 1.2, "pink");
+    view.shake = Math.max(view.shake, 10);
   }
   if (f.act === "broken" && p.act !== "broken") {
     impact(at[0] + f.face * 40, at[1], WHITE, true);
+    burst("guard_break", at[0] + f.face * 40, at[1], 200, 0.4);
     banner("破防！", 0.9, "ice");
     view.shake = Math.max(view.shake, 8);
   }
-  if (f.shot_t === 0 && p.shot_t > 0 && f.hp === p.hp) impact(p.shot_x + p.shot_dir * 60, FLOOR - 100, COLORS[s.chars[i]], false);
+  if (f.shot_t === 0 && p.shot_t > 0 && f.hp === p.hp) {
+    impact(p.shot_x + p.shot_dir * 60, FLOOR - 100, COLORS[s.chars[i]], false);
+    burst("hit_light", p.shot_x + p.shot_dir * 60, FLOOR - 100, 90, 0.13);
+  }
   if (started(f, p)) {
     if (f.move === "ult") {
       const mv = moveOf(s.chars[i], "ult");
@@ -256,9 +281,7 @@ function events(i, f, p) {
     }
   }
   if (p.y < 0 && f.y === 0) view.land[i] = LAND_TIME;
-  if ((p.y === 0 && f.y < 0) || (p.y < 0 && f.y === 0)) {
-    for (let k = 0; k < 7; k++) add("dust", f.x + rand(-45, 45), FLOOR - 4, [153, 204, 255], rand(8, 18), 0.35, rand(-90, 90), -30);
-  }
+  if ((p.y === 0 && f.y < 0) || (p.y < 0 && f.y === 0)) burst("dust", f.x, FLOOR - 22, 150, 0.3);
   if (Math.floor(f.meter / METER_STOCK) > Math.floor(p.meter / METER_STOCK)) add("ring", at[0], at[1], CYAN, 200, 0.5);
 }
 
@@ -273,9 +296,19 @@ function impact(x, y, color, heavy) {
     const dir = rand(0, TAU), speed = (heavy ? 520 : 360) * rand(0.3, 1.3), mix = Math.random() * 0.6;
     add("spark", x, y, color.map((v) => Math.round(lerp(v, 255, mix))), rand(2, 6), rand(0.18, 0.48), Math.cos(dir) * speed, Math.sin(dir) * speed);
   }
-  add("flash", x, y, color, heavy ? 34 : 20, 0.1);
   add("ring", x, y, color, heavy ? 66 : 38, 0.2);
-  add("star", x, y, WHITE, heavy ? 50 : 30, 0.13, 0, 0, rand(0, TAU));
+}
+
+// 一次性的特效圖（arena.gd 的 _bursts）
+function burst(name, x, y, width, life) {
+  if (view.bursts.length < 24) view.bursts.push({ name, x, y, width, life, max: life, flip: Math.random() < 0.5 });
+}
+
+function drawBursts() {
+  for (const b of view.bursts) {
+    const k = b.life / b.max;
+    around(b.name, b.x, b.y, b.width * (1.25 - 0.35 * k), Math.min(1, k * 1.8), b.flip);
+  }
 }
 
 // ---- 基本圖形 ----
@@ -356,9 +389,16 @@ const mixColor = (a, b, t) => a.map((v, k) => Math.round(lerp(v, b[k], t)));
 
 // ---- 場地 ----
 
+// 還在場上的人最左和最右的位置
+function ends(snap) {
+  const xs = snap.f.filter((f) => f.out === 0).map((f) => f.x);
+  return xs.length ? [Math.min(...xs), Math.max(...xs)] : [640, 640];
+}
+const middle = (snap) => (ends(snap)[0] + ends(snap)[1]) / 2;
+
 function drawStage(snap) {
   const tex = image(`${STAGES[view.stage % STAGES.length] || STAGES[0]}.jpg`);
-  const drift = clamp((snap.f[0].x + snap.f[1].x) / 2 - 640, -500, 500) * -0.06;
+  const drift = clamp(middle(snap) - 640, -500, 500) * -0.06;
   if (tex.complete && tex.naturalWidth) c.drawImage(tex, -190 + drift, -120, 1660, 949);
   c.globalCompositeOperation = "multiply";
   rect(-260, -200, 1800, 1100, "rgb(199,204,230)");
@@ -379,7 +419,8 @@ function drawUnder(snap) {
     circle(x, y, 1.5 + (k % 3), rgb(CYAN, 0.28));
   }
   snap.f.forEach((f, i) => {
-    const col = COLORS[snap.chars[i]], fade = clamp(1 + f.y / 400, 0.3, 1);
+    if (f.act === "out") return;
+    const col = seatColor(snap, i), fade = clamp(1 + f.y / 400, 0.3, 1);
     c.save();
     c.translate(f.x, FLOOR + 4);
     c.scale(1, 0.2);
@@ -403,17 +444,8 @@ function drawParts() {
       let tx = p.vx * 0.035, ty = p.vy * 0.035;
       if (Math.hypot(tx, ty) < 4) { tx = 4; ty = 0; }
       line(p.x, p.y, p.x - tx, p.y - ty, rgb(p.color, k), p.size * k + 1);
-    } else if (p.kind === "flash") {
-      for (let j = 0; j < 4; j++) circle(p.x, p.y, p.size * (1 - j * 0.22), rgb(p.color, k * 0.22));
     } else if (p.kind === "ring") {
       arc(p.x, p.y, p.size * (1.15 - k), 0, TAU, rgb(p.color, k), 5 * k + 1);
-    } else if (p.kind === "star") {
-      for (let j = 0; j < 4; j++) {
-        const a = p.angle + (j * Math.PI) / 4, dx = Math.cos(a) * p.size * k, dy = Math.sin(a) * p.size * k;
-        line(p.x - dx, p.y - dy, p.x + dx, p.y + dy, rgb(p.color, k), 3 * k + 1);
-      }
-    } else if (p.kind === "dust") {
-      circle(p.x, p.y, p.size * (1.6 - k), rgb(p.color, k * 0.35));
     } else {
       c.font = `italic 900 ${Math.round(p.size * 1.25)}px ${FONT}`;
       c.textAlign = "left";
@@ -560,6 +592,60 @@ function drawSide(snap, i) {
   }
 }
 
+// 大亂鬥：三個人並排，各一欄（頭像、名字、血條、怒氣、勝場、道具、連擊）
+function drawColumn(snap, i) {
+  const f = snap.f[i], col = SEATS[i], x = 18 + i * 422, down = f.hp <= 0, part = f.hp / MAX_HP, danger = part <= 0.25 && !down;
+  c.save();
+  c.translate(Math.sin(view.clock * 90) * 4 * view.hit[i], Math.cos(view.clock * 70) * 4 * view.hit[i]);
+  const bx = x + 82, w = 308;
+  poly(skew(bx - 5, 31, w + 10, 28, -9), "rgba(0,3,10,.85)");
+  fill(bx, 36, w, 18, view.ghost[i], "#ff2924", "#a60514", -9, true);
+  fill(bx, 36, w, 18, view.shown[i], rgb(danger ? [255, 128, 89] : mixColor(col, WHITE, 0.45)), rgb(danger ? [230, 20, 26] : darker(col, 0.1)), -9, true);
+  poly(skew(bx - 4, 32, w + 8, 26, -9), null, rgb(col, 0.9), 2);
+  const state = f.gone ? "　已離開" : down ? "　倒下" : "";
+  text(nameOf(snap, i) + state, bx, 23, 20, rgb(mixColor(col, WHITE, 0.6)), { outline: 6, width: 240 });
+  for (let k = 0; k < snap.need; k++) {
+    const px = bx + w - 12 - k * 24, won = k < f.wins;
+    poly(hex(px, 17, 9), won ? "#ff8c1a" : "rgba(0,3,10,.85)", won ? rgb(GOLD) : "rgba(140,166,204,.6)", 2);
+  }
+  avatar(snap.chars[i], x + 38, 46, 32, down ? [102, 115, 140] : col, false);
+  if (down) poly(hex(x + 38, 46, 32, Math.PI / 6), "rgba(0,0,5,.6)");
+  for (let k = 0; k < MAX_METER / METER_STOCK; k++) {
+    const size = 60 * clamp((f.meter - k * METER_STOCK) / METER_STOCK, 0, 1);
+    poly(slanted(bx + k * 68 - 2, 63, 64, 12, 4), "rgba(0,3,10,.85)");
+    if (size > 0) poly(slanted(bx + k * 68, 65, Math.max(size, 5), 8, 4), rgb(PINK));
+  }
+  if (f.buff !== "") {
+    capsule(f.buff, bx + 226, 72, 11);
+    text((f.buff_t / TICKS).toFixed(1), bx + 242, 79, 17, "#fff", { outline: 5 });
+  }
+  c.restore();
+  if (view.comboT[i] > 0) {
+    const a = Math.min(1, view.comboT[i] * 3);
+    text(`${view.comboShow[i]} 連擊`, x + 4, 116, 30, rgb(GOLD, a), { italic: true, outline: 8 });
+    text(`傷害 ${view.comboDamage[i]}`, x + 4, 140, 18, rgb([255, 217, 179], a), { weight: 700, outline: 5 });
+  }
+}
+
+// 大亂鬥：每個人頭上標名字，底色是座位的顏色；站得近時錯開高度（arena.gd 的 _draw_names）
+function drawNames(snap) {
+  const cam = view.camera, placed = [];
+  const order = snap.f.map((_, i) => i).sort((a, b) => snap.f[a].x - snap.f[b].x || a - b);
+  for (const i of order) {
+    const f = snap.f[i], col = SEATS[i], str = nameOf(snap, i), w = textWidth(str, 19) + 26, a = f.act === "out" ? 0.55 : 1;
+    let x = f.x, y = Math.max(FLOOR + f.y + atlasOf(snap.chars[i]).part("idle_0").box[1] - 36, (132 - cam.y) / cam.zoom);
+    if (f.act === "out") {
+      const at = benchAt(f, cam);
+      x = clamp(at[0], (w / 2 + 8 - cam.x) / cam.zoom, (1272 - w / 2 - cam.x) / cam.zoom);
+      y = at[1] - 178 / cam.zoom;
+    }
+    while (placed.some((p) => Math.abs(p[0] - x) < (p[2] + w) / 2 && Math.abs(p[1] - y) < 30)) y -= 32;
+    placed.push([x, y, w]);
+    poly(slanted(x - w / 2, y, w, 28, 7), rgb(darker(col, 0.72), 0.86 * a), rgb(col, a), 2);
+    text(str, x, y + 21, 19, rgb(mixColor(col, WHITE, 0.65), a), { align: "center" });
+  }
+}
+
 // 雙人換角：場下隊友的頭像、剩下的血和換人冷卻
 function drawBench(snap, i, f, left) {
   const code = snap.teams[i][1 - f.slot], gone = f.bench_hp <= 0, col = gone ? [102, 115, 140] : COLORS[code];
@@ -609,11 +695,30 @@ function drawClock(snap) {
   text(String(seconds), x, y + 17, Math.round(44 * pop), hurry ? "#ffbf99" : "#fff", { align: "center", italic: true, outline: 8 });
 }
 
+const CUTIN_W = 720;  // 必殺插圖在橫幅裡的寬度，原圖是 32:9
+
+// 右緣淡出的必殺插圖；載好才做，做一次就留著
+const cutins = {};
+function cutinFaded(code) {
+  const tex = cutinImage(code);
+  if (cutins[code] || !tex.complete || !tex.naturalWidth) return cutins[code];
+  const off = document.createElement("canvas");
+  off.width = tex.naturalWidth; off.height = tex.naturalHeight;
+  const g = off.getContext("2d"), fade = g.createLinearGradient(off.width * 0.82, 0, off.width, 0);
+  g.drawImage(tex, 0, 0);
+  fade.addColorStop(0, "#000");
+  fade.addColorStop(1, "rgba(0,0,0,0)");
+  g.globalCompositeOperation = "destination-in";
+  g.fillStyle = fade;
+  g.fillRect(0, 0, off.width, off.height);
+  return (cutins[code] = off);
+}
+
 // 必殺：斜向橫幅、角色特寫、招式名
 function drawUlt() {
   if (!view.ult) return;
   const k = view.ult.t / 0.9, open = Math.min(1, k * 7) * Math.min(1, (1 - k) * 6);
-  const col = COLORS[view.ult.code], d = view.ult.side === 0 ? 1 : -1, mid = 218, h = 62 * open;
+  const col = COLORS[view.ult.code], d = view.ult.side === 0 ? 1 : -1, mid = 218, h = 96 * open;
   poly([[0, mid - h + 18 * d], [1280, mid - h - 18 * d], [1280, mid + h - 18 * d], [0, mid + h + 18 * d]], "rgba(3,3,13,.86)");
   for (const s of [-1, 1]) line(0, mid + s * h + 18 * d, 1280, mid + s * h - 18 * d, rgb(col), 5);
   for (let j = 0; j < 16; j++) {
@@ -623,16 +728,21 @@ function drawUlt() {
     line(x, y, x - 190 * d, y + 5, rgb(col, 0.5 * open), 2);
   }
   if (open <= 0.1) return;
-  const slide = Math.pow(1 - Math.min(1, k * 5), 2) * 420, px = d > 0 ? 330 - slide : 950 + slide;
-  glow(px, mid, 190, 110, col, 0.5);
-  const box = head(view.ult.code);
-  if (box) {
-    const sh = box.size * 0.62, w = (h * 2 * box.size) / sh;
+  const slide = Math.pow(1 - Math.min(1, k * 5), 2) * 420;
+  // 插圖貼著出招方的畫面邊、照原比例鋪進橫幅（跟著斜邊），靠中間那一側淡出；出招方在右就左右翻
+  const tex = cutinFaded(view.ult.code);
+  if (tex) {
+    const part = Math.min(1, (h * 2) / (CUTIN_W * 0.28125)), sh = tex.height * part;
+    c.save();
+    c.translate(0, mid + 18 * d);
+    c.transform(1, (-36 * d) / 1280, 0, 1, 0, 0);
+    c.translate((d > 0 ? 0 : 1280) - slide * d, 0);
+    c.scale(d, 1);
     c.globalAlpha = open;
-    c.drawImage(image(`${view.ult.code}_front.png`), box.x, box.y + box.size * 0.06, box.size, sh, px - w / 2, mid - h, w, h * 2);
-    c.globalAlpha = 1;
+    c.drawImage(tex, 0, (tex.height - sh) / 2, tex.width, sh, 0, -h, CUTIN_W, h * 2);
+    c.restore();
   }
-  text(view.ult.name, d > 0 ? 470 + slide * 0.7 : 810 - slide * 0.7, mid + 23, 64, rgb(mixColor(col, WHITE, 0.7), open),
+  text(view.ult.name, d > 0 ? 720 + slide * 0.7 : 560 - slide * 0.7, mid + 23, 64, rgb(mixColor(col, WHITE, 0.7), open),
     { align: d > 0 ? "left" : "right", italic: true, outline: 16, width: 560 });
 }
 
@@ -671,9 +781,18 @@ function drawBanner() {
 function drawHud(snap) {
   gradient([[0, 0], [1280, 0], [1280, 170], [0, 170]], "rgba(0,3,10,.72)", "rgba(0,3,10,0)");
   drawUlt();
-  drawSide(snap, 0);
-  drawSide(snap, 1);
-  drawClock(snap);
+  if (melee(snap)) {
+    snap.f.forEach((f, i) => drawColumn(snap, i));
+    c.save();  // 三個人排滿上面一列，時鐘移到下面
+    c.translate(640 * 0.3, 78);
+    c.scale(0.7, 0.7);
+    drawClock(snap);
+    c.restore();
+  } else {
+    drawSide(snap, 0);
+    drawSide(snap, 1);
+    drawClock(snap);
+  }
   drawBanner();
 }
 
@@ -684,9 +803,10 @@ function drawHold(snap, now) {
   const left = Math.max(h.until - now, 0) / 1000, part = clamp(left * 1000 / Math.max(h.span, 1), 0, 1);
   const col = h.away ? "#ff5c33" : "#ffcc52";
   rect(0, 0, 1280, 720, "rgba(0,3,10,.66)");
-  const names = [0, 1].filter((i) => h.away & (1 << i)).map((i) => view.names[i] || CHAR_NAMES[snap.chars[i]]);
-  text(h.away === 3 ? "雙方斷線" : h.away ? "對戰暫停" : "即將繼續", 640, 214, 52, "#fff", { align: "center", italic: true, outline: 10 });
-  text(h.away ? `等待 ${names.join("、")} 重新連線` : "雙方都連回來了", 640, 258, 24, "#99b9db", { align: "center", weight: 700, width: 900 });
+  const all = (1 << snap.f.length) - 1, many = melee(snap);
+  const names = snap.f.map((_, i) => i).filter((i) => h.away & (1 << i)).map((i) => view.names[i] || CHAR_NAMES[snap.chars[i]]);
+  text(h.away === all ? (many ? "全部斷線" : "雙方斷線") : h.away ? "對戰暫停" : "即將繼續", 640, 214, 52, "#fff", { align: "center", italic: true, outline: 10 });
+  text(h.away ? `等待 ${names.join("、")} 重新連線` : many ? "都連回來了" : "雙方都連回來了", 640, 258, 24, "#99b9db", { align: "center", weight: 700, width: 900 });
   circle(640, 380, 82, "rgba(0,3,10,.6)");
   arc(640, 380, 82, 0, Math.PI * 2, "rgba(255,255,255,.14)", 11);
   if (part > 0) arc(640, 380, 82, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * part, col, 11);
@@ -730,7 +850,7 @@ function frame(now) {
   view.clock += delta;
   view.endT = snap.winner !== -2 ? view.endT + delta : 0;
   view.bannerT = Math.max(view.bannerT - delta, 0);
-  for (let i = 0; i < 2; i++) {
+  for (let i = 0; i < snap.f.length; i++) {
     view.hurt[i] = Math.max(view.hurt[i] - delta, 0);
     view.comboT[i] = Math.max(view.comboT[i] - delta, 0);
     const part = snap.f[i].hp / MAX_HP;
@@ -749,12 +869,14 @@ function frame(now) {
     p.life -= delta; p.x += p.vx * delta; p.y += p.vy * delta; p.vx *= 0.9; p.vy *= 0.9;
   }
   view.parts = view.parts.filter((p) => p.life > 0);
+  for (const b of view.bursts) b.life -= delta;
+  view.bursts = view.bursts.filter((b) => b.life > 0);
 
-  const follow = Math.min(1, delta * 6), gap = Math.abs(snap.f[0].x - snap.f[1].x);
+  const follow = Math.min(1, delta * 6), [from, to] = ends(snap), gap = to - from;
   view.zoom = lerp(view.zoom, clamp(1.45 - (gap - 200) / 900, 1, 1.45), follow);
-  view.camX = lerp(view.camX, (snap.f[0].x + snap.f[1].x) / 2, follow);
+  view.camX = lerp(view.camX, (from + to) / 2, follow);
   const half = 640 / view.zoom, cx = clamp(view.camX, half, 1280 - half);
-  const camera = { zoom: view.zoom, x: 640 - cx * view.zoom + rand(-1, 1) * view.shake * 0.6, y: FLOOR * (1 - view.zoom) + rand(-1, 1) * view.shake * 0.6 };
+  const camera = view.camera = { zoom: view.zoom, x: 640 - cx * view.zoom + rand(-1, 1) * view.shake * 0.6, y: FLOOR * (1 - view.zoom) + rand(-1, 1) * view.shake * 0.6 };
 
   c.setTransform(camera.zoom, 0, 0, camera.zoom, camera.x, camera.y);
   drawStage(snap);
@@ -764,13 +886,15 @@ function frame(now) {
   c.globalCompositeOperation = "source-over";
   drawItem(snap, view.clock);
   drawAuras(snap, view);
-  for (const i of [1 - view.front, view.front]) drawFighter(snap, i, view, view.hurt[i]);
+  for (const i of snap.f.map((_, k) => k).sort((a, b) => view.front[a] - view.front[b])) drawFighter(snap, i, view, view.hurt[i]);
   drawSolids(snap, view);
+  drawBursts();
   c.globalCompositeOperation = "lighter";
   drawGlows(snap, view);
   drawParts();
   c.globalCompositeOperation = "source-over";
   drawItemTop(snap, view.clock);
+  if (melee(snap)) drawNames(snap);
   c.setTransform(1, 0, 0, 1, 0, 0);
   drawHud(snap);
   drawHold(snap, now);
