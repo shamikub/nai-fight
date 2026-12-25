@@ -18,6 +18,7 @@ func _init() -> void:
 	_test_combos()
 	_test_training()
 	_test_bot()
+	_test_styles()
 	_test_replay()
 	print("failures=%d" % failures)
 	quit(1 if failures else 0)
@@ -122,6 +123,34 @@ func _test_training() -> void:
 	check(s.blocked and s.hits == 0 and s.lit() == 0, "一直格擋的木樁擋得住，連招不算")
 	s.choose_combo(-1)
 	check(s.route().is_empty() and s.next_move() == "", "可以關掉連招提示")
+
+# 有角色打法的：招式名稱沒寫錯，簡單和困難都會用到遠程、技1、技2、必殺
+func _test_styles() -> void:
+	for code in ["xiao", "wa", "dan", "shu"]:
+		var style: Dictionary = Bot._style(code)
+		var moves: Dictionary = Sim.character(code).moves
+		var named: Array = style.pokes.map(func(r): return r[0]) + style.favor.keys() + style.antiair
+		for key in ["reversal", "armor"]:
+			if style.has(key):
+				named.append(style[key][0])
+		if style.has("guarding"):
+			named.append(style.guarding)
+		check(named.all(func(id): return moves.has(id)), "%s 打法裡的招式都存在" % code)
+		for level in ["easy", "hard"]:
+			var used := {}
+			for k in 24:  # 簡單很少放必殺：用齊了就停
+				if ["shot", "sk1", "sk2", "ult"].all(func(id): return used.has(id)):
+					break
+				var s := Session.new([code, Sim.CHARS[k % Sim.CHARS.size()]], false)
+				var mine := Bot.new(level, k + 1, 0)
+				s.bot = Bot.new("easy" if level == "hard" else "hard", k + 100)
+				for t in 6 * 99 * 60:
+					if s.sim.winner != -2:
+						break
+					s.tick(mine.bits(s.sim))
+					used[s.sim.fighters[0].act] = true
+			var missing: Array = ["shot", "sk1", "sk2", "ult"].filter(func(id): return not used.has(id))
+			check(missing.is_empty(), "%s %s 電腦用得到遠程、技1、技2、必殺 %s" % [code, level, missing])
 
 # 打一整場，回傳每個 tick 雙方送出的輸入和最後的 checksum
 func fight(chars: Array, levels: Array, seed_value: int) -> Array:
