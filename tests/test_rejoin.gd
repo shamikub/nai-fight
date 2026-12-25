@@ -22,6 +22,10 @@ class Relay:
 	var server_port := 0
 	var host := 2          # 伺服器看到的來源是 127.0.0.host
 	var cut := false
+	var delay_ms := 0      # 爛網路：單程延遲、抖動、掉包率
+	var jitter_ms := 0
+	var loss := 0.0
+	var _queue: Array = [] # [送出時間, 送法]
 	var ups := {}          # 客戶端的 "ip:port" -> {"udp", "ip", "port"}
 
 	func listen(at: int, to: int) -> void:
@@ -51,13 +55,33 @@ class Relay:
 			if not ups.has(key):
 				ups[key] = {"udp": _socket(), "ip": ip, "port": from}
 			if not cut:
-				ups[key].udp.put_packet(data)
+				var udp: PacketPeerUDP = ups[key].udp
+				_later(func(): udp.put_packet(data))
 		for up in ups.values():
 			while up.udp.get_available_packet_count() > 0:
 				var data: PackedByteArray = up.udp.get_packet()
 				if not cut:
-					front.set_dest_address(up.ip, up.port)
-					front.put_packet(data)
+					var ip: String = up.ip
+					var at: int = up.port
+					_later(func():
+						front.set_dest_address(ip, at)
+						front.put_packet(data))
+		var now := Time.get_ticks_msec()
+		var waiting: Array = []
+		for item in _queue:
+			if item[0] <= now:
+				item[1].call()
+			else:
+				waiting.append(item)
+		_queue = waiting
+
+	func _later(send: Callable) -> void:
+		if loss > 0.0 and randf() < loss:
+			return
+		if delay_ms == 0 and jitter_ms == 0:
+			send.call()
+		else:
+			_queue.append([Time.get_ticks_msec() + delay_ms + randi() % (jitter_ms + 1), send])
 
 # 一支手機：和 main.gd 做一樣的事，只是沒有畫面
 class Client:
