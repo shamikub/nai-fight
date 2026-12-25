@@ -287,6 +287,8 @@ static func projectile(c: CanvasItem, f: Dictionary, mv: Dictionary, at: Rect2, 
 	var mid := at.get_center()
 	var r := at.size / 2.0
 	var d: float = f.shot_dir
+	if f.shot_buff == "range" and f.shot_phase == 0:  # 加長的是前端：彈體畫在打擊框最前面，尾巴拖在後面
+		mid.x += d * (r.x - r.y)
 	if mv.fan > 0:  # 每顆分開飛，打中的那顆不畫
 		for k in 3:
 			if f.shot_mask & (1 << k) == 0:

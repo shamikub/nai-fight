@@ -204,9 +204,9 @@ func _test_item_effects() -> void:
 				if box.is_empty():
 					continue
 				var far: Array = Sim.reach_box(box, "range")
-				if far[0] != box[0] or far[1] != box[1] or far[3] != box[3] or far[2] != box[2] + mini(box[2] * 30 / 100, 70):
+				if far[0] != box[0] or far[1] != box[1] or far[3] != box[3] or far[2] != box[2] + mini(box[2] * 50 / 100, 90):
 					wrong.append(mv.id)
-	check(wrong.is_empty(), "範圍：往前加長 30%，最多 70 像素，高度和身後不變")
+	check(wrong.is_empty(), "範圍：往前加長 50%，最多 90 像素，高度和身後不變")
 	var s := close()
 	var mv := s.move(0, "punch")
 	var edge: int = mv.hitbox[0] + mv.hitbox[2] + Sim.BODY.wa[0] / 2
@@ -233,8 +233,11 @@ func _test_item_effects() -> void:
 		s.fighters[0].meter = Sim.METER_STOCK
 		mv = s.move(0, id)
 		run(s, mv.button, 0, mv.startup + 1)
-		var percent := 15 if id == "ult" else 30
-		check(lost(s, 1) == mv.damage + (mv.damage * percent + 50) / 100, "攻擊：%s 傷害 %d → %d" % [id, mv.damage, lost(s, 1)])
+		check(lost(s, 1) == mv.damage + (mv.damage * 15 + 50) / 100, "攻擊：%s 傷害 %d → %d" % [id, mv.damage, lost(s, 1)])
+	s = holding("power", 100, ["shu", "wa"])
+	mv = s.move(0, "punch")
+	run(s, Sim.PUNCH, 0, mv.startup + 1)
+	check(mv.damage == 3 and lost(s, 1) == 4, "攻擊：再輕的招也至少多 1")
 	s = holding("power")
 	s.fighters[0].bonus = Sim.POWER_MAX - 1
 	mv = s.move(0, "kick")

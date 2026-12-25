@@ -236,7 +236,7 @@ func _draw_bench(i: int, f: Dictionary, left: bool) -> void:
 func _draw_item(f: Dictionary, left: bool) -> void:
 	var at := Vector2(500 if left else 780, 128)
 	var col: Color = ItemArt.COLORS[f.buff]
-	var part := float(f.buff_t) / Sim.ITEM_TICKS[f.buff]
+	var part: float = float(f.buff_t) / Sim.ITEM_TICKS[f.buff]
 	Kit.glow(self, at, Vector2(44, 44), Color(col, 0.5 + (0.3 * sin(_t * 16.0) if f.buff_t < 90 else 0.0)))
 	draw_circle(at, 20, Color(0, 0.01, 0.04, 0.85))
 	ItemArt.capsule(self, f.buff, at, 16)

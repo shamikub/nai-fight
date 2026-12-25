@@ -7,6 +7,7 @@ const Kit := preload("res://scripts/ui/kit.gd")
 const Art := preload("res://scripts/ui/item_art.gd")
 const FLOOR := 600.0
 const HOVER := 58.0   # 膠囊中心離地多高
+const BLADE_FADE := 8.0  # 打擊結束後光刃幾 tick 淡掉；有的招只有 1 tick 打得到，不留一下看不見
 const FALL := 24.0    # 落地前最後幾 tick 掉下來
 
 # 發光的部分（加色混合），畫在角色後面
@@ -58,6 +59,8 @@ static func over(c: CanvasItem, snap: Dictionary, clock: float) -> void:
 		return
 	var col: Color = Art.COLORS[it.kind]
 	if it.phase == 1:
+		if it.t <= FALL:  # 膠囊正在掉下來
+			return
 		var at := Vector2(it.x, FLOOR - 296)
 		Art.capsule(c, it.kind, at, 24.0)
 		Kit.text(c, "%s %d" % [Art.NAMES[it.kind], ceili(float(it.t) / Sim.TICKS)], at + Vector2(-80, 54), 24, col.lerp(Color.WHITE, 0.5), 160, HORIZONTAL_ALIGNMENT_CENTER, 900, false, 7)

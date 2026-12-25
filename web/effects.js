@@ -83,8 +83,8 @@ function speedLines(from, to, spread, col, a) {
 // 貼地的招：地面震波，寬度就是判定框
 function quake(f, mv, ph, col, clock) {
   if (ph[0] !== 1 || f.move === "ult") return;
-  const half = mv.hitbox[2] / 2;
-  within(f.x + f.face * (mv.hitbox[0] + half), FLOOR, 1, 0.2, () => {
+  const box = reachBox(mv.hitbox, f.buff), half = box[2] / 2;
+  within(f.x + f.face * (box[0] + half), FLOOR, 1, 0.2, () => {
     for (let k = 0; k < 3; k++) {
       const u = (clock * 3 + k / 3) % 1;
       arc(0, 0, half * u, 0, TAU, rgb(col, 1 - u), 14);
@@ -151,7 +151,7 @@ function blast(box, heart, reach, col, a, clock) {
 
 // 奶蛙的舌頭：從嘴巴伸到判定框前端
 function tongue(f, mv, mouth) {
-  const ph = phase(f, mv), box = mv.hitbox;
+  const ph = phase(f, mv), box = reachBox(mv.hitbox, f.buff);
   const out = ph[0] === 1 ? Math.min(1, 0.5 + ph[1] * 2) : ph[0] === 2 ? 1 - ph[1] * 3 : 0;
   if (out <= 0) return;
   let tipY = FLOOR + f.y + box[1] + box[3] / 2, bend = -40;
@@ -183,7 +183,7 @@ function bodyAlpha(code, move, ph) {
 // ---- 專屬特效（move_fx.gd） ----
 
 function shotInfo(snap, i, look) {
-  const f = snap.f[i], o = snap.f[1 - i], code = snap.chars[i], mv = moveOf(code, f.move), b = mv.hitbox;
+  const f = snap.f[i], o = snap.f[1 - i], code = snap.chars[i], mv = moveOf(code, f.move), b = reachBox(mv.hitbox, f.buff);
   const [part, u] = phase(f, mv), d = f.face, foot = [f.x, FLOOR + f.y], aim = f.aim / 100;
   const atlas = atlasOf(code), mouth = atlas.part(frameOf(snap, i, atlas, look)).mouth;
   const x = mv.at_foe ? aim : f.x + d * (mv.sweep || 0) * Math.max(0, f.move_t - mv.startup);
@@ -468,12 +468,14 @@ function wave(x, y, height, d, t, a) {
 // ---- 飛行道具：大小和位置就是判定框 ----
 
 function shotPlace(f, mv) {  // 拋物線的落地後換成爆開的範圍
-  const b = f.shot_phase === 1 && mv.arc ? mv.burst : mv.hitbox;
+  const b = reachBox(f.shot_phase === 1 && mv.arc ? mv.burst : mv.hitbox, f.shot_buff);
   return { x: f.shot_x + (f.shot_dir > 0 ? b[0] : -b[0] - b[2]), y: FLOOR + f.shot_y + b[1], w: b[2], h: b[3] };
 }
 
 function solidShot(f, mv, clock) {  // 奶屎的屎彈與陷阱、奶豆的三連豆
-  const box = shotPlace(f, mv), x = box.x + box.w / 2, y = box.y + box.h / 2, rx = box.w / 2, ry = box.h / 2, d = f.shot_dir;
+  const box = shotPlace(f, mv), y = box.y + box.h / 2, rx = box.w / 2, ry = box.h / 2, d = f.shot_dir;
+  // 範圍道具加長的是前端：彈體畫在打擊框最前面，尾巴拖在後面
+  const x = box.x + rx + (f.shot_buff === "range" && f.shot_phase === 0 ? d * (rx - ry) : 0);
   if (mv.fan) {  // 每顆分開飛，打中的那顆不畫
     for (let k = 0; k < 3; k++) {
       if (f.shot_mask & (1 << k)) continue;
@@ -529,13 +531,14 @@ function drawGlow(snap, i, f, look) {
   }
   const mv = f.move === "" ? null : moveOf(code, f.move);
   if (!mv) return;
+  drawBlade(f, mv, footY);
   const ph = phase(f, mv), special = ["sk1", "sk2", "ult"].includes(f.move);
   if (OWN_FX.includes(code)) {
     const key = `${code} ${f.move}`;
     if (own(GLOWS, key)) { GLOWS[key](shotInfo(snap, i, look), mixColor(col, WHITE, 0.6)); return; }
   } else if (f.move === "shot") return;
   else if (mv.low) quake(f, mv, ph, col, clock);
-  const box = mv.hitbox, y = footY + box[1] + box[3] / 2;
+  const box = reachBox(mv.hitbox, f.buff), y = footY + box[1] + box[3] / 2;
   if (ph[0] === 0) {
     if (special) {  // 蓄力
       arc(f.x + d * 30, footY - 100, (f.move === "ult" ? 46 : 28) * (1.2 - ph[1]), 0, TAU, rgb(col, ph[1] * 0.6), 3);

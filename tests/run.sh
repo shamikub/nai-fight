@@ -9,6 +9,7 @@ unset NAIJIA_PASSWORD  # 主機上設過的不要影響測試
 export NAIJIA_SPECTATE=localhost:$((PORT + 2))  # 用主機名稱，和 docker compose 走同一段查詢
 "$G" --headless --path . --import >/dev/null 2>&1
 "$G" --headless --path . --script tests/test_sim.gd
+"$G" --headless --path . --script tests/test_items.gd
 "$G" --headless --path . --script tests/test_rejoin.gd
 "$G" --headless --path . --script tests/test_replay.gd
 "$G" --headless --path . --script tests/test_password.gd
@@ -52,16 +53,20 @@ trap 'kill $server $proxy $web 2>/dev/null || true' EXIT
 sleep 2
 kill -0 $server 2>/dev/null || { cat "$log/server"; exit 1; }
 
-# 用法：fight 名稱 客戶端要連的埠 [另一方要連的位址]
+# 用法：fight 名稱 客戶端要連的埠 [另一方要連的位址]；NO_ITEMS=1 時雙方都選沒有道具
 fight() {
-	timeout 120 "$G" --headless --path . -- --test-client "127.0.0.1:$2" >"$log/a" 2>&1 &
+	local flags=() want=seen
+	[ -z "${NO_ITEMS:-}" ] || { flags=(--no-items); want=none; }
+	timeout 120 "$G" --headless --path . -- --test-client "127.0.0.1:$2" ${flags[@]+"${flags[@]}"} >"$log/a" 2>&1 &
 	local a=$!
-	timeout 120 "$G" --headless --path . -- --test-client "${3:-127.0.0.1:$2}" >"$log/b" 2>&1
+	timeout 120 "$G" --headless --path . -- --test-client "${3:-127.0.0.1:$2}" ${flags[@]+"${flags[@]}"} >"$log/b" 2>&1
 	wait $a
 	echo "== $1"
 	grep -h -E '^test:' "$log/a" "$log/b"
 	grep -q 'test: ended winner=0' "$log/a"
 	grep -q 'test: ended winner=0' "$log/b"
+	# 有道具的整場看得到道具，沒有的整場都不能出現
+	for c in a b; do grep -q "^test: items $want\$" "$log/$c"; done
 	# 雙方開局狂按嗆聲：每支手機對每一方都只該收到一次
 	for c in a b; do for s in 0 1; do [ "$(grep -c "^test: emote from=$s id=$s\$" "$log/$c")" = 1 ]; done; done
 	! grep -E 'SCRIPT ERROR|^ERROR' "$log/server" "$log/a" "$log/b"
@@ -99,7 +104,7 @@ else
 	echo "沒有 python3，略過爛網路實測"
 fi
 
-fight "手機 UDP 對 WebSocket" "$PORT" "ws://127.0.0.1:$((PORT + 4))"
+NO_ITEMS=1 fight "手機 UDP 對 WebSocket，不要道具" "$PORT" "ws://127.0.0.1:$((PORT + 4))"
 
 # 透過大廳邀請打一場（走手機端的畫面流程），打完雙方回到大廳
 timeout 120 "$G" --headless --path . -- --test-client "127.0.0.1:$PORT" --name 受邀 --accept --home >"$log/a" 2>&1 &

@@ -55,10 +55,10 @@ const ITEM_MIN_X := 300 * SUB
 const ITEM_MAX_X := 980 * SUB
 const ITEM_R := 80 * SUB         # 圈的半徑
 const ITEM_PICK := 30            # 站多久撿到
-const ITEM_TICKS := {"range": 8 * TICKS, "power": 8 * TICKS, "invincible": 2 * TICKS}
-const REACH_PERCENT := 30        # 範圍：打擊框往前加長幾成，最多 REACH_MAX 像素
-const REACH_MAX := 70
-const POWER_PERCENT := 30        # 攻擊：傷害加幾成；必殺另計；整個道具最多多打 POWER_MAX
+const ITEM_TICKS := {"range": 10 * TICKS, "power": 8 * TICKS, "invincible": 78}
+const REACH_PERCENT := 50        # 範圍：打擊框往前加長幾成，最多 REACH_MAX 像素
+const REACH_MAX := 90
+const POWER_PERCENT := 15        # 攻擊：傷害加幾成；必殺另計；整個道具最多多打 POWER_MAX
 const POWER_ULT_PERCENT := 15
 const POWER_MAX := 30
 const ITEM_KEYS := ["seed", "n", "wait", "kind", "phase", "x", "t"]
@@ -910,12 +910,12 @@ func _countered(i: int, stance: Dictionary) -> void:
 static func scaled(damage: int, combo: int) -> int:
 	return damage * maxi(100 - 10 * (combo - 1), 50) / 100
 
-# 攻擊道具加成後的傷害。f 是打人的；多打的量整個道具合計有上限
+# 攻擊道具加成後的傷害，每一下至少多 1。f 是打人的；多打的量整個道具合計有上限
 func _powered(f: Dictionary, damage: int, mv: Dictionary, buff: String) -> int:
-	if buff != "power":
+	if buff != "power" or damage <= 0:
 		return damage
 	var percent := POWER_ULT_PERCENT if mv.cost > 0 else POWER_PERCENT
-	var extra: int = mini((damage * percent + 50) / 100, POWER_MAX - f.bonus)
+	var extra: int = mini(maxi((damage * percent + 50) / 100, 1), POWER_MAX - f.bonus)
 	f.bonus += extra
 	return damage + extra
 

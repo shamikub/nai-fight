@@ -532,10 +532,11 @@ func _draw_over(c: CanvasItem) -> void:
 			continue
 		var mv: Dictionary = Sim.character(snap.chars[i]).moves[f.move]
 		var ph := _phase(f, mv)
-		if f.buff == "range" and ph[0] == 1 and mv.speed == 0 and mv.damage > 0 and not mv.at_foe:
+		var after: float = f.move_t - mv.startup - mv.active
+		if f.buff == "range" and ph[0] > 0 and after < ItemFx.BLADE_FADE and mv.speed == 0 and mv.damage > 0 and not mv.at_foe:
 			var swing := _box(f, Sim.reach_box(mv.hitbox, f.buff))
-			swing.position.x += d * mv.sweep * (f.move_t - mv.startup)
-			ItemFx.blade(c, swing, f.x, d, 1.0)
+			swing.position.x += d * mv.sweep * minf(f.move_t - mv.startup, mv.active - 1)
+			ItemFx.blade(c, swing, f.x, d, 1.0 - maxf(after, 0.0) / ItemFx.BLADE_FADE)
 		if MoveFx.has(snap.chars[i]):
 			if MoveFx.glow(c, self, _shot_info(i)):
 				continue
