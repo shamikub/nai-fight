@@ -3,6 +3,7 @@ extends Control
 
 const Kit := preload("res://scripts/ui/kit.gd")
 const Sim := preload("res://scripts/sim.gd")
+const ItemArt := preload("res://scripts/ui/item_art.gd")
 const MetalText := preload("res://scripts/ui/metal_text.gd")
 const BAR_W := 452.0
 
@@ -190,6 +191,8 @@ func _draw_side(i: int) -> void:
 	Kit.avatar(self, code, Vector2(64 if left else 1216, 66), 52, Kit.HOT if danger else col, not left)
 	draw_set_transform(Vector2.ZERO)
 	_draw_meter(i, f, left)
+	if f.buff != "":
+		_draw_item(f, left)
 	if not snap.teams.is_empty():
 		_draw_bench(i, f, left)
 	# 連段
@@ -228,6 +231,18 @@ func _draw_bench(i: int, f: Dictionary, left: bool) -> void:
 	var label: String = Kit.NAMES[code] + ("　倒下" if gone else "")
 	Kit.text(self, label, Vector2(r.position.x, 158), 16, col.lerp(Color.WHITE, 0.55), r.size.x,
 		HORIZONTAL_ALIGNMENT_LEFT if left else HORIZONTAL_ALIGNMENT_RIGHT, 700, false, 5)
+
+# 帶著的道具：圖示、剩下幾秒，外圈是剩餘時間
+func _draw_item(f: Dictionary, left: bool) -> void:
+	var at := Vector2(500 if left else 780, 128)
+	var col: Color = ItemArt.COLORS[f.buff]
+	var part := float(f.buff_t) / Sim.ITEM_TICKS[f.buff]
+	Kit.glow(self, at, Vector2(44, 44), Color(col, 0.5 + (0.3 * sin(_t * 16.0) if f.buff_t < 90 else 0.0)))
+	draw_circle(at, 20, Color(0, 0.01, 0.04, 0.85))
+	ItemArt.capsule(self, f.buff, at, 16)
+	draw_arc(at, 20, -PI / 2, -PI / 2 + TAU * part, 40, col, 3.5, true)
+	Kit.text(self, "%.1f" % (float(f.buff_t) / Sim.TICKS), at + Vector2(26 if left else -76, 7), 19, Color.WHITE, 50,
+		HORIZONTAL_ALIGNMENT_LEFT if left else HORIZONTAL_ALIGNMENT_RIGHT, 900, false, 5)
 
 func _you(at: Vector2) -> void:
 	var r := Rect2(at, Vector2(42, 22))

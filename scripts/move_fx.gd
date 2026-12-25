@@ -48,7 +48,7 @@ static func shot(arena: Node2D, i: int, phase: Array, mouth: Vector2) -> Shot:
 	s.aim = f.aim / float(arena.Sim.SUB)
 	s.held = o.frozen > 0
 	var mv: Dictionary = arena.Sim.character(s.code).moves[f.move]
-	var b: Array = mv.hitbox
+	var b: Array = arena.Sim.reach_box(mv.hitbox, f.buff)
 	var x: float = s.aim if mv.at_foe else s.foot.x + s.d * mv.sweep * maxf(0.0, f.move_t - mv.startup)
 	s.box = Rect2(x + (b[0] if s.d > 0 else -b[0] - b[2]), s.foot.y + b[1], b[2], b[3])
 	s.mouth = s.foot + mouth * Vector2(s.d, 1)

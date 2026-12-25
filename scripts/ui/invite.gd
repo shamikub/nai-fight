@@ -55,7 +55,7 @@ func _button(label: String, look: String, col: Color, glyph: String) -> Button:
 	add_child(b)
 	return b
 
-# invite：{} 或 {"serial", "incoming", "name", "tag", "left_ms", 選填 "mode", "avatar"}
+# invite：{} 或 {"serial", "incoming", "name", "tag", "left_ms", 選填 "mode", "items", "avatar"}
 func show_invite(invite: Dictionary) -> void:
 	if not invite.is_empty() and invite.get("serial") != _invite.get("serial"):
 		_t = 0.0
@@ -95,8 +95,12 @@ func _draw() -> void:
 	Kit.panel(self, r, col, true)
 	Kit.text(self, "收到挑戰！" if _invite.incoming else "已送出邀請", Vector2(290, 200), 42, Color.WHITE, 700, HORIZONTAL_ALIGNMENT_CENTER, 900, true, 10)
 	var mode: String = MODE_NAMES.get(_invite.get("mode", "solo"), "單挑")
+	var with_items: bool = _invite.get("items", true)
+	var note := "有道具" if with_items else "無道具"
 	var w := Kit.text_width(mode, 19, 700) + 24
-	Kit.chip(self, mode, Vector2(640 - w / 2, 218), Kit.GOLD, 19)
+	var w2 := Kit.text_width(note, 19, 700) + 24
+	Kit.chip(self, mode, Vector2(640 - (w + w2 + 14) / 2, 218), Kit.GOLD, 19)
+	Kit.chip(self, note, Vector2(640 - (w + w2 + 14) / 2 + w + 14, 218), Kit.GREEN if with_items else Kit.DIM, 19)
 	# 雙方對峙，倒數在中間
 	var shift := (1.0 - pop) * 160.0
 	var foe: String = _invite.get("avatar", "")

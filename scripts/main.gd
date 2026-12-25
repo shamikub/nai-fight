@@ -42,6 +42,7 @@ var hold: Control     # 斷線暫停畫面
 var meter: Control    # 流暢度顯示
 var local: Node       # 單機對戰（練習、電腦對手），見 local/local_play.gd
 var show_fps := false
+var items_on := true     # 對戰要不要有道具（大廳和電腦對戰共用）
 var rematch_panel: Control  # 再戰一場
 var _rematch := {}    # 這場打完後伺服器給的再戰狀態
 var screen := ""      # pages 的其中一頁，或 match、result
@@ -67,6 +68,8 @@ var bot := false          # 只給自動化連線測試用，不是遊戲模式
 var _bot_invite := ""     # --invite <暱稱>：看到他閒置就邀請
 var _bot_accept := false  # --accept：收到邀請就接受
 var _bot_mode := "solo"   # --mode duo：邀請雙人換角
+var _bot_items := true    # --no-items：不要道具
+var _bot_item_seen := false
 var _bot_asked := false
 var _bot_played := false
 var _bot_swaps := 0       # 雙人換角測試：看到幾次換人上場
@@ -117,6 +120,7 @@ func _ready() -> void:
 		_bot_invite = _arg(args, "--invite", "")
 		_bot_accept = "--accept" in args
 		_bot_mode = _arg(args, "--mode", "solo")
+		_bot_items = not "--no-items" in args
 		_bot_rematches = int(_arg(args, "--rematch", "0"))
 		if "--home" in args:  # 停在首頁，只上線等邀請
 			_join()
@@ -147,6 +151,7 @@ func _load_settings() -> void:
 	music_volume = clampf(float(cfg.get_value("ui", "music", old)), 0.0, 1.0)
 	sfx_volume = clampf(float(cfg.get_value("ui", "sfx", old)), 0.0, 1.0)
 	show_fps = bool(cfg.get_value("ui", "fps", false))
+	items_on = cfg.get_value("ui", "items", true) != false
 	var buzz: Variant = cfg.get_value("ui", "vibration", 1)
 	vibration = clampi(buzz, 0, 2) if buzz is int else 1
 	_saved_pad = cfg
@@ -167,6 +172,7 @@ func _store() -> void:
 	cfg.set_value("ui", "music", music_volume)
 	cfg.set_value("ui", "sfx", sfx_volume)
 	cfg.set_value("ui", "fps", show_fps)
+	cfg.set_value("ui", "items", items_on)
 	cfg.set_value("ui", "vibration", vibration)
 	if pad != null:
 		pad.save_layout(cfg)
@@ -282,8 +288,10 @@ func _build_ui() -> void:
 	var lobby: Control = pages.lobby
 	lobby.open_modes = Net.OPEN_MODES
 	lobby.character_picked.connect(_pick)
-	lobby.invite_requested.connect(func(id, mode): net.invite_player.rpc_id(1, id, mode))
-	lobby.quick_match.connect(func(on, mode): net.find_match.rpc_id(1, on, mode))
+	lobby.invite_requested.connect(func(id, mode, items): net.invite_player.rpc_id(1, id, mode, items))
+	lobby.quick_match.connect(func(on, mode, items): net.find_match.rpc_id(1, on, mode, items))
+	lobby.set_items(items_on)
+	lobby.items_picked.connect(set_items)
 	lobby.team_picked.connect(_pick_team)
 	popup.team_picked.connect(_pick_team)
 	popup.answered.connect(func(serial, yes): net.answer_invite.rpc_id(1, serial, yes))
@@ -368,6 +376,12 @@ func _notification(what: int) -> void:
 			get_tree().quit()
 		else:
 			_open(_parent(screen))
+
+func set_items(on: bool) -> void:
+	items_on = on
+	pages.lobby.set_items(on)
+	arena.sfx.play("select")
+	_store()
 
 func _pick(code: String) -> void:
 	if code == partner:  # 兩隻不能重複：原本的先發改當接替
@@ -520,12 +534,12 @@ func _offline(text: String) -> void:
 
 # ---- 對戰 ----
 
-func _on_started(s: int, chars: Array, stage: int) -> void:
-	_enter_match(s, chars, stage, hud.names)
+func _on_started(s: int, chars: Array, stage: int, items: int) -> void:
+	_enter_match(s, chars, stage, hud.names, items)
 	_show(live.session.sim.snapshot())
 	print("test: started side=%d" % s)
 
-func _enter_match(s: int, chars: Array, stage: int, names: Array) -> void:
+func _enter_match(s: int, chars: Array, stage: int, names: Array, items := 0) -> void:
 	_open("match")
 	Kit.keep_portraits(chars[0] + chars[1] if chars[0] is Array else chars)
 	_round += 1
@@ -536,7 +550,7 @@ func _enter_match(s: int, chars: Array, stage: int, names: Array) -> void:
 	arena.stage = stage
 	arena.visible = true
 	music.play(Music.STAGES[stage % Music.STAGES.size()])
-	live = ClientMatch.new(s, chars)
+	live = ClientMatch.new(s, chars, items)
 	pad.duo = live.session.sim.duo()
 	pad.swap_ready = 1.0
 	hud.side = s
@@ -569,6 +583,7 @@ func _on_resumed(info: Dictionary) -> void:
 		print("test: resumed frame=%d countdown=%d sum=%d" % [info.frame, info.countdown_ms, live.session.sim.checksum()])
 
 func _show(shot: Dictionary) -> void:
+	_bot_item_seen = _bot_item_seen or shot.item.phase > 0
 	if bot and arena.snap.has("f"):
 		for i in 2:
 			if shot.f[i].act == "swap" and arena.snap.f[i].act != "swap":
@@ -592,6 +607,7 @@ func _on_ended(winner: int, reason: String, state: Dictionary) -> void:
 	if bot:
 		var hp: Array = [state.f[0].hp, state.f[1].hp] if not state.is_empty() else []
 		print("test: ended winner=%d hp=%s" % [winner, hp])
+		print("test: items %s" % ("seen" if _bot_item_seen else "none"))
 		if pad.duo and not state.is_empty():  # 輸家兩隻都倒過 = 中間換上過一次
 			var loser: Dictionary = state.f[1 - winner] if winner >= 0 else state.f[0]
 			print("test: duo swaps=%d ko=%d" % [_bot_swaps, int(loser.hp == 0 and loser.bench_hp == 0)])
@@ -771,11 +787,11 @@ func _bot_lobby(players: Array, me: Dictionary) -> void:
 	elif _bot_invite.is_empty():
 		if not _bot_asked:
 			_bot_asked = true
-			net.find_match.rpc_id(1, true, _bot_mode)
+			net.find_match.rpc_id(1, true, _bot_mode, _bot_items)
 	elif me.invite.is_empty():
 		for p in players:
 			if p[1] == _bot_invite and not p[3]:
-				net.invite_player.rpc_id(1, p[0], _bot_mode)
+				net.invite_player.rpc_id(1, p[0], _bot_mode, _bot_items)
 
 # 0 號走近後連續出招（會用到大招），1 號站著偶爾防禦；雙人模式雙方偶爾換人
 func _bot_input() -> int:

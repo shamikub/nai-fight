@@ -4,6 +4,7 @@ extends Control
 const Kit := preload("res://scripts/ui/kit.gd")
 const Sim := preload("res://scripts/sim.gd")
 const Pad := preload("res://scripts/pad.gd")
+const ItemArt := preload("res://scripts/ui/item_art.gd")
 const FancyButton := preload("res://scripts/ui/fancy_button.gd")
 
 signal pause_pressed
@@ -12,6 +13,7 @@ signal restart_pressed
 signal setup_pressed
 signal home_pressed
 signal reset_pressed
+signal item_pressed(kind: String)  # 練習模式：放一個道具出來
 
 var session: RefCounted     # session.gd；null = 不顯示
 var pad: Control            # 用來在按鍵上圈出下一顆
@@ -24,6 +26,7 @@ var _meter: Button
 var _prev: Button
 var _next: Button
 var _restart: Button
+var _items: Array[Button] = []
 var _t := 0.0
 
 func _init() -> void:
@@ -47,6 +50,12 @@ func _ready() -> void:
 		_labels())
 	_prev = _button(_bar, "‹", "ghost", Kit.GREEN, func(): session.choose_combo(session.combo - 1))
 	_next = _button(_bar, "›", "ghost", Kit.GREEN, func(): session.choose_combo(session.combo + 1))
+	for k in Sim.ITEMS.size():
+		var kind: String = Sim.ITEMS[k]
+		var b := _button(_bar, "＋" + ItemArt.NAMES[kind], "ghost", ItemArt.COLORS[kind], func(): item_pressed.emit(kind))
+		b.position = Vector2(24 + k * 102, 148)
+		b.size = Vector2(96, 46)
+		_items.append(b)
 	_menu = Control.new()
 	_menu.size = size
 	_menu.mouse_filter = MOUSE_FILTER_STOP
@@ -74,7 +83,7 @@ func open(new_session: RefCounted) -> void:
 	visible = true
 	_menu.visible = false
 	var training: bool = session.training
-	for b in [_reset, _dummy, _meter, _prev, _next]:
+	for b in [_reset, _dummy, _meter, _prev, _next] + _items:
 		b.visible = training
 	var row := [[_pause, 100], [_reset, 140], [_dummy, 170], [_meter, 170]] if training else [[_pause, 120]]
 	var total := -10.0
@@ -82,7 +91,7 @@ func open(new_session: RefCounted) -> void:
 		total += item[1] + 10
 	var x := 640 - total / 2
 	for item in row:
-		item[0].position = Vector2(x, 140)
+		item[0].position = Vector2(x, 148)
 		item[0].size = Vector2(item[1], 46)
 		x += item[1] + 10
 	_prev.position = Vector2(296, 196)

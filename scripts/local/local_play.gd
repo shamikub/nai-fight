@@ -36,12 +36,17 @@ func _init(main: Node2D) -> void:
 	overlay.restart_pressed.connect(_restart)
 	overlay.reset_pressed.connect(_restart)
 	overlay.setup_pressed.connect(func(): app._open("local_setup"))
+	overlay.item_pressed.connect(func(kind): session.sim.drop_item(kind))
+	page.items_picked.connect(func(on):
+		app.set_items(on)
+		page.set_items(on))
 	overlay.home_pressed.connect(func(): app._open("home"))
 
 # 從首頁進來
 func open(mode: String) -> void:
 	page.me = app.character
 	page.choose(mode)
+	page.set_items(app.items_on)
 	app._open("local_setup")
 
 func start(mode: String, chars: Array) -> void:
@@ -49,7 +54,7 @@ func start(mode: String, chars: Array) -> void:
 	app.arena.sfx.play("go")
 	_stage = (_stage + 1) % 3
 	_mode = mode
-	session = Session.new(chars, mode == "training")
+	session = Session.new(chars, mode == "training", 0 if mode == "training" or not app.items_on else (_seed if _seed > 0 else randi_range(1, 0x7fffffff)))
 	_new_bot()
 	Kit.keep_portraits(chars)
 	overlay.pad = app.pad

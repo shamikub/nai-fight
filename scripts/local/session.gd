@@ -29,15 +29,17 @@ var damage := 0
 var best_hits := 0
 var best_damage := 0
 var _idle := 0
+var _items := 0                # 道具順序的種子；0 = 不會自己出現
 
-func _init(characters: Array, is_training := true) -> void:
+func _init(characters: Array, is_training := true, items := 0) -> void:
+	_items = items
 	chars = characters.duplicate()
 	training = is_training
 	restart()
 
 # 整場重來；練習模式就是重置位置
 func restart() -> void:
-	sim = Sim.new(chars)
+	sim = Sim.new(chars, _items)
 	if training:
 		for i in 2:
 			sim.fighters[i].x = RESET_X[i] * Sim.SUB

@@ -5,16 +5,19 @@ const Sim := preload("res://scripts/sim.gd")
 
 signal character_picked(code: String)  # 單挑：出戰角色
 signal team_picked(code: String)       # 雙人換角：點了哪一隻
-signal invite_requested(peer: int, mode: String)
-signal quick_match(on: bool, mode: String)
+signal invite_requested(peer: int, mode: String, items: bool)
+signal quick_match(on: bool, mode: String, items: bool)
+signal items_picked(on: bool)
 
 const MODES := [["solo", "單挑", "一對一，三戰兩勝", "swords"], ["duo", "雙人換角", "各帶兩隻，輪流上場", "team"]]
 
 var mode := "solo"
+var items := true            # 要不要有道具
 var open_modes := ["solo"]  # 還沒做好的模式會鎖住
 var _rows := {}             # peer id -> Row
 var _list := VBoxContainer.new()
 var _quick: Button
+var _switch: Array[Button] = []  # 道具：[開, 關]
 var _frame: Control
 var _players := 0
 var _record := []            # 自己的戰績 [勝, 敗, 平]
@@ -77,8 +80,8 @@ func _ready() -> void:
 		b.focus_mode = FOCUS_NONE
 		for state in ["normal", "hover", "pressed", "hover_pressed"]:
 			b.add_theme_stylebox_override(state, StyleBoxEmpty.new())
-		b.position = Vector2(36, 136 + k * 122)
-		b.size = Vector2(372, 110)
+		b.position = Vector2(36, 128 + k * 106)
+		b.size = Vector2(372, 98)
 		b.pressed.connect(_pick_mode.bind(MODES[k][0]))
 		add_child(b)
 	for k in Sim.CHARS.size():
@@ -87,16 +90,21 @@ func _ready() -> void:
 		b.focus_mode = FOCUS_NONE
 		for state in ["normal", "hover", "pressed", "hover_pressed"]:
 			b.add_theme_stylebox_override(state, StyleBoxEmpty.new())
-		b.position = Vector2(50 + (k % 4) * 87, 430 + (k / 4) * 76)
-		b.size = Vector2(84, 76)
+		b.position = Vector2(50 + (k % 4) * 87, 446 + (k / 4) * 72)
+		b.size = Vector2(84, 72)
 		b.pressed.connect(func():
 			if mode == "duo":
 				team_picked.emit(code)
 			else:
 				character_picked.emit(code))
 		add_child(b)
-	_quick = button("快速配對", "solid", Rect2(36, 596, 372, 88), Kit.HOT, "ult", 32)
-	_quick.pressed.connect(func(): quick_match.emit(not _waiting, mode))
+	_quick = button("快速配對", "solid", Rect2(36, 604, 372, 82), Kit.HOT, "ult", 32)
+	_quick.pressed.connect(func(): quick_match.emit(not _waiting, mode, items))
+	for k in 2:
+		var b := button(["開", "關"][k], "tab", Rect2(172 + k * 118, 341, 112, 48), Kit.GOLD, "", 23)
+		b.pressed.connect(_pick_items.bind(k == 0))
+		_switch.append(b)
+	set_items(items)
 	var scroll := ScrollContainer.new()
 	scroll.position = Vector2(464, 208)
 	scroll.size = Vector2(756, 456)
@@ -106,10 +114,23 @@ func _ready() -> void:
 	_list.add_theme_constant_override("separation", 10)
 	scroll.add_child(_list)
 
+func set_items(on: bool) -> void:
+	items = on
+	for k in _switch.size():
+		_switch[k].on = (k == 0) == on
+
+func _pick_items(on: bool) -> void:
+	if on == items:
+		return
+	if _waiting:  # 改了就取消排隊，免得配到另一種
+		quick_match.emit(false, mode, items)
+	set_items(on)
+	items_picked.emit(on)
+
 func _pick_mode(which: String) -> void:
 	if which in open_modes:
 		if _waiting and which != mode:  # 換模式就取消排隊，免得配到另一種
-			quick_match.emit(false, mode)
+			quick_match.emit(false, mode, items)
 		mode = which
 		_label_rows()
 	else:
@@ -137,7 +158,7 @@ func update(players: Array, me: Dictionary) -> void:
 		seen[id] = true
 		if not _rows.has(id):
 			var fresh := Row.new()
-			fresh.button.pressed.connect(func(): invite_requested.emit(id, mode))
+			fresh.button.pressed.connect(func(): invite_requested.emit(id, mode, items))
 			_list.add_child(fresh)
 			_rows[id] = fresh
 		var row: Row = _rows[id]
@@ -174,29 +195,30 @@ func _draw_frame() -> void:
 		var on: bool = m[0] == mode
 		var locked: bool = not m[0] in open_modes
 		var col := Color(0.42, 0.5, 0.62) if locked else (Kit.HOT if on else Kit.CYAN)
-		var r := Rect2(36, 136 + k * 122, 372, 110)
+		var r := Rect2(36, 128 + k * 106, 372, 98)
 		if on:
 			Kit.glow(c, r.get_center(), r.size * Vector2(0.68, 0.95), Color(col, 0.24))
 		Kit.panel(c, r, col, on)
-		c.draw_colored_polygon(Kit.hexagon(r.position + Vector2(64, 55), 38), Color(col, 0.26))
-		Kit.outline(c, Kit.hexagon(r.position + Vector2(64, 55), 38), col, 2.5)
-		Kit.icon(c, m[3], r.position + Vector2(64, 55), 21, Color.WHITE if not locked else Kit.DIM)
-		Kit.text(c, m[1], r.position + Vector2(122, 50), 30, Kit.TEXT if not locked else Kit.DIM, -1, HORIZONTAL_ALIGNMENT_LEFT, 900, true)
-		Kit.text(c, "尚未開放" if locked else m[2], r.position + Vector2(122, 82), 18, Kit.DIM)
+		c.draw_colored_polygon(Kit.hexagon(r.position + Vector2(64, 49), 38), Color(col, 0.26))
+		Kit.outline(c, Kit.hexagon(r.position + Vector2(64, 49), 38), col, 2.5)
+		Kit.icon(c, m[3], r.position + Vector2(64, 49), 21, Color.WHITE if not locked else Kit.DIM)
+		Kit.text(c, m[1], r.position + Vector2(122, 44), 30, Kit.TEXT if not locked else Kit.DIM, -1, HORIZONTAL_ALIGNMENT_LEFT, 900, true)
+		Kit.text(c, "尚未開放" if locked else m[2], r.position + Vector2(122, 76), 18, Kit.DIM)
 		if locked:
-			Kit.icon(c, "lock", r.position + Vector2(334, 52), 17, Kit.DIM)
-	Kit.panel(c, Rect2(36, 380, 372, 208), Kit.COLORS[_char])
+			Kit.icon(c, "lock", r.position + Vector2(334, 46), 17, Kit.DIM)
+	Kit.text(c, "對戰道具", Vector2(48, 373), 23, Kit.TEXT, 120, HORIZONTAL_ALIGNMENT_LEFT, 900)
+	Kit.panel(c, Rect2(36, 398, 372, 198), Kit.COLORS[_char])
 	var duo := mode == "duo"
-	Kit.heading(c, "出戰兩隻" if duo else "出戰角色", Vector2(56, 414), Kit.COLORS[_char], 22)
+	Kit.heading(c, "出戰兩隻" if duo else "出戰角色", Vector2(56, 431), Kit.COLORS[_char], 22)
 	if duo:
-		Kit.text(c, "點「接替」可換成先發", Vector2(198, 412), 15, Kit.DIM, 192, HORIZONTAL_ALIGNMENT_RIGHT)
+		Kit.text(c, "點「接替」可換成先發", Vector2(198, 429), 15, Kit.DIM, 192, HORIZONTAL_ALIGNMENT_RIGHT)
 	for k in Sim.CHARS.size():
 		var code: String = Sim.CHARS[k]
 		if duo:
-			Kit.team_cell(c, code, Vector2(92 + (k % 4) * 87, 458 + (k / 4) * 76), _char, _partner, true)
+			Kit.team_cell(c, code, Vector2(92 + (k % 4) * 87, 474 + (k / 4) * 72), _char, _partner, true)
 			continue
 		var on := code == _char
-		var at := Vector2(92 + (k % 4) * 87, 458 + (k / 4) * 76)
+		var at := Vector2(92 + (k % 4) * 87, 474 + (k / 4) * 72)
 		Kit.avatar(c, code, at, 28 if on else 24, Kit.COLORS[code] if on else Color(0.32, 0.42, 0.58))
 		Kit.text(c, Kit.NAMES[code], Vector2(at.x - 43, at.y + 46), 15, Kit.COLORS[code] if on else Kit.DIM, 86, HORIZONTAL_ALIGNMENT_CENTER, 900 if on else 500)
 	Kit.panel(c, Rect2(440, 136, 804, 548), Kit.CYAN)
@@ -215,7 +237,7 @@ func _draw_frame() -> void:
 		Kit.icon(c, "team", mid, 26, Kit.CYAN)
 		Kit.text(c, "目前沒有其他玩家在線上", Vector2(464, 566), 24, Kit.TEXT, 756, HORIZONTAL_ALIGNMENT_CENTER, 700)
 		Kit.text(c, "可以先按「快速配對」排隊，有人上線就開打。", Vector2(464, 598), 18, Kit.DIM, 756, HORIZONTAL_ALIGNMENT_CENTER)
-	var line := _notice if _notice_t > 0.0 else ("正在找對手…" if _waiting else "")
+	var line := _notice if _notice_t > 0.0 else ("正在找對手（%s・%s）…" % ["雙人換角" if mode == "duo" else "單挑", "有道具" if items else "無道具"] if _waiting else "")
 	if line != "":
 		var w := Kit.text_width(line, 21, 700) + 56
 		var r := Rect2(1244 - w, 36, w, 42)

@@ -4,14 +4,16 @@
 extends RefCounted
 
 const Sim := preload("res://scripts/sim.gd")
+const ItemSense := preload("res://scripts/local/item_sense.gd")
 
 # delay 反應延遲（tick）；think 閒著時多久想一次；block/dodge/punish/antiair 看到機會時做對的機率；
-# attack 有機會時出手的機率；wary 對手愛出手又靠得近時先舉手的機率；route 連招最多幾下；ult 有氣時用必殺的機率；rest 出完一輪後發呆多久
+# attack 有機會時出手的機率；wary 對手愛出手又靠得近時先舉手的機率；route 連招最多幾下；ult 有氣時用必殺的機率；rest 出完一輪後發呆多久；
+# item 每次有道具出現時會去搶的機率
 const LEVELS := {
 	"easy": {"delay": 34, "think": [12, 28], "block": 0.25, "dodge": 0.1, "punish": 0.1, "antiair": 0.1,
-		"attack": 0.8, "wary": 0.12, "route": 2, "ult": 0.15, "rest": [10, 30]},
+		"attack": 0.8, "wary": 0.12, "route": 2, "ult": 0.15, "rest": [10, 30], "item": 0.5},
 	"hard": {"delay": 14, "think": [4, 9], "block": 0.85, "dodge": 0.7, "punish": 0.92, "antiair": 0.85,
-		"attack": 0.85, "wary": 0.6, "route": 8, "ult": 0.9, "rest": [0, 4]},
+		"attack": 0.85, "wary": 0.6, "route": 8, "ult": 0.9, "rest": [0, 4], "item": 1.0},
 }
 
 var side := 1
@@ -120,9 +122,18 @@ func _decide(sim: RefCounted) -> int:
 	if not me.act in Sim.NEUTRAL:
 		return _move if _move == Sim.DOWN else 0
 
+	if level.route > 2:
+		var away := ItemSense.avoid(sim, side, back)
+		if away >= 0:
+			return away
 	var chance := _opening(sim, me, seen, gap)
 	if chance >= 0:
 		return chance
+	if sim.item.phase > 0 and _roll("item%d-%d" % [sim.round_no, sim.item.n], level.item):
+		var grab := ItemSense.seek(sim, side)
+		if grab >= 0:
+			_move_ticks = 0
+			return grab
 	if _move_ticks > 0:
 		return _move
 	return _neutral(sim, me, seen, gap, toward, back)
@@ -145,6 +156,8 @@ func _defend(sim: RefCounted, me: Dictionary, seen: Dictionary, gap: int, back: 
 		return Sim.DOWN
 	if me.y < 0 or not me.act in Sim.NEUTRAL:
 		return -1
+	if me.buff == "invincible":  # 不用擋，趁現在打
+		return -1
 	# 飛過來的道具
 	if seen.shot_t > 0 and seen.shot_phase == 0:
 		var mv: Dictionary = Sim.character(seen.shot_by).moves[seen.shot]
@@ -165,7 +178,7 @@ func _defend(sim: RefCounted, me: Dictionary, seen: Dictionary, gap: int, back: 
 	if not mv.is_empty() and mv.damage > 0 and mv.speed == 0:
 		var now: int = seen.t + level.delay  # 推算現在打到哪
 		var key := "%s@%d" % [seen.act, (sim.time_left + seen.t) / 4]
-		if now < mv.startup + mv.active and gap <= _reach(mv, sim.chars[side]) + 50 and key != _noticed:
+		if now < mv.startup + mv.active and gap <= _reach(mv, sim.chars[side], sim.fighters[1 - side].buff) + 50 and key != _noticed:
 			_noticed = key
 			if mv.grab:
 				if rng.randf() < level.dodge:  # 投技擋不住：跳開
@@ -205,7 +218,7 @@ func _opening(sim: RefCounted, me: Dictionary, seen: Dictionary, gap: int) -> in
 		for id in ["sk2", "punch", "kick", "sk1"]:
 			var a: Dictionary = Sim.character(sim.chars[side]).moves[id]
 			var high: int = -a.hitbox[1]
-			if a.damage > 0 and not a.grab and not a.low and a.speed == 0 and high > top and gap <= _reach(a, seen.code) and _ready(me, a):
+			if a.damage > 0 and not a.grab and not a.low and a.speed == 0 and high > top and gap <= _reach(a, seen.code, me.buff) and _ready(me, a):
 				top = high
 				best = id
 		if best != "" and top >= 150:
@@ -223,7 +236,7 @@ func _neutral(sim: RefCounted, me: Dictionary, seen: Dictionary, gap: int, towar
 	# 對手縮著格擋：高手用投技破
 	if hard and seen.act in ["guard", "block"]:
 		for mv in moves.values():
-			if mv.grab and mv.stance == "stand" and not mv.chain and gap <= _reach(mv, seen.code) and _ready(me, mv) and rng.randf() < 0.7:
+			if mv.grab and mv.stance == "stand" and not mv.chain and gap <= _reach(mv, seen.code, me.buff) and _ready(me, mv) and rng.randf() < 0.7:
 				_start([mv.id])
 				return _follow(sim, me, seen, gap, toward)
 	var down: bool = seen.act == "knockdown"
@@ -258,7 +271,7 @@ func _plan_route(sim: RefCounted, me: Dictionary, gap: int, free: int) -> bool:
 	var code: String = sim.chars[side]
 	var foe: String = sim.chars[1 - side]
 	var moves: Dictionary = Sim.character(code).moves
-	var use_ult: bool = me.meter >= Sim.METER_STOCK and rng.randf() < level.ult
+	var use_ult: bool = me.meter >= Sim.METER_STOCK and me.buff != "invincible" and rng.randf() < level.ult
 	var options: Array = []
 	var routes: Array = Sim.COMBOS[code].map(func(r): return String(r).split(" "))
 	for id in moves:
@@ -271,7 +284,7 @@ func _plan_route(sim: RefCounted, me: Dictionary, gap: int, free: int) -> bool:
 		var plan := _trim(me, r)
 		if plan.is_empty() or ("ult" in plan and not use_ult):
 			continue
-		if first.startup >= free or gap > _reach(first, foe) - 12:
+		if first.startup >= free or gap > _reach(first, foe, me.buff) - 12:
 			continue
 		var damage := 0
 		for k in plan.size():
@@ -317,7 +330,7 @@ static func _ready(me: Dictionary, mv: Dictionary) -> bool:
 	return mv.speed == 0 or me.shot_t == 0
 
 # 兩人中心相距多少像素以內打得到
-static func _reach(mv: Dictionary, foe: String) -> int:
+static func _reach(mv: Dictionary, foe: String, buff := "") -> int:
 	if mv.at_foe or mv.drop or mv.behind:
 		return 2000
 	var half: int = Sim.BODY[foe][0] / 2
@@ -334,7 +347,8 @@ static func _reach(mv: Dictionary, foe: String) -> int:
 					break
 			return mv.speed * n + mv.hitbox[0] + mv.hitbox[2] + half - 30
 		return mini(mv.speed * mv.life, 900)
-	var out: int = mv.hitbox[0] + mv.hitbox[2] + half + mv.sweep * mv.active
+	var box := Sim.reach_box(mv.hitbox, buff)
+	var out: int = box[0] + box[2] + half + mv.sweep * mv.active
 	out += mv.dash * (mv.startup + mv.active) * 3 / 4
 	if not mv.hopping.is_empty():
 		out += mv.hopping[1] / Sim.SUB * mv.active * 3 / 4

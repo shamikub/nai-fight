@@ -7,6 +7,8 @@ const Fx := preload("res://scripts/fx.gd")
 const Sfx := preload("res://scripts/sfx.gd")
 const SpriteAtlas := preload("res://scripts/sprite_atlas.gd")
 const MoveFx := preload("res://scripts/move_fx.gd")
+const ItemFx := preload("res://scripts/item_fx.gd")
+const ItemArt := preload("res://scripts/ui/item_art.gd")
 const FLOOR := 600.0
 const CHAR_NAMES := Kit.NAMES
 const COLORS := Kit.COLORS
@@ -32,6 +34,8 @@ var _under: Node2D    # 角色後面的特效
 var _fx: Node2D       # 角色前面的特效
 var _over: Node2D     # 招式光效
 var _marker: Node2D
+var _item: Node2D     # 地上的道具，在角色後面
+var _item_top: Node2D # 道具的預告和撿取進度，在最上面
 var _tongue: Node2D   # 奶蛙的舌頭、泥漿和藤蔓：不發光、要蓋在兩隻角色上面
 var _shake := 0.0
 var _clock := 0.0
@@ -60,6 +64,10 @@ func _ready() -> void:
 	add_child(sfx)
 	_under = Layer.new(_draw_under, true)
 	add_child(_under)
+	_item = Layer.new(func(c):
+		if not snap.is_empty():
+			ItemFx.pickup(c, snap, _clock))
+	add_child(_item)
 	for i in 2:
 		var n := Layer.new(_draw_fighter.bind(i))
 		_fighters.append(n)
@@ -72,7 +80,11 @@ func _ready() -> void:
 	add_child(_fx)
 	_marker = Layer.new(_draw_marker)
 	add_child(_marker)
-	for n in [_tongue, _over, _fx, _marker]:
+	_item_top = Layer.new(func(c):
+		if not snap.is_empty():
+			ItemFx.over(c, snap, _clock))
+	add_child(_item_top)
+	for n in [_tongue, _over, _fx, _marker, _item_top]:
 		n.z_index = 2
 
 func reset() -> void:
@@ -106,9 +118,15 @@ func show_state(new_snap: Dictionary) -> void:
 			SpriteAtlas.of(code)
 		queue_redraw()
 		return
+	if snap.item.phase == 1 and _prev.item.phase != 1:  # 道具預告
+		sfx.play("item")
 	for i in 2:
 		var f: Dictionary = snap.f[i]
 		var p: Dictionary = _prev.f[i]
+		if f.buff_t > p.buff_t:  # 撿到道具
+			sfx.play("pickup")
+			for r in [120.0, 220.0]:
+				_fx.add("ring", Vector2(f.x, FLOOR + f.y - 110), ItemArt.COLORS[f.buff], r, 0.45)
 		var at := Vector2(f.x, FLOOR + f.y - 110)
 		var foe: String = snap.chars[1 - i]
 		if f.slot != p.slot:  # 換人上場：血量和招式是另一隻的，不和上一格比
@@ -229,7 +247,7 @@ func _process(delta: float) -> void:
 	position = Vector2(640.0 - cx * _zoom, FLOOR * (1.0 - _zoom)) + Vector2(randf_range(-1, 1), randf_range(-1, 1)) * _shake * 0.6
 	if not _fighters.is_empty():
 		queue_redraw()
-		for n in [_under, _tongue, _over, _marker]:
+		for n in [_under, _item, _tongue, _over, _marker, _item_top]:
 			n.queue_redraw()
 		for n in _fighters:
 			n.queue_redraw()
@@ -261,6 +279,7 @@ func _draw_under(c: CanvasItem) -> void:
 		c.draw_circle(Vector2(x, y), 1.5 + k % 3, Color(CYAN, 0.28))
 	if snap.is_empty():
 		return
+	ItemFx.under(c, snap, _clock)
 	for i in 2:
 		var f: Dictionary = snap.f[i]
 		var col: Color = COLORS[snap.chars[i]]
@@ -458,7 +477,7 @@ func _shot_info(i: int) -> RefCounted:
 # 飛行道具的判定框（畫面座標）；拋物線的落地後換成爆開的範圍
 func _shot_place(f: Dictionary) -> Rect2:
 	var mv: Dictionary = Sim.character(f.shot_by).moves[f.shot]
-	var box: Array = mv.burst if f.shot_phase == 1 and not mv.arc.is_empty() else mv.hitbox
+	var box := Sim.reach_box(mv.burst if f.shot_phase == 1 and not mv.arc.is_empty() else mv.hitbox, f.shot_buff)
 	return Rect2(f.shot_x + (box[0] if f.shot_dir > 0 else -box[0] - box[2]), FLOOR + f.shot_y + box[1], box[2], box[3])
 
 func _draw_tongue(c: CanvasItem, f: Dictionary, mouth: Vector2) -> void:
@@ -467,7 +486,7 @@ func _draw_tongue(c: CanvasItem, f: Dictionary, mouth: Vector2) -> void:
 	var out: float = minf(1.0, 0.5 + ph[1] * 2.0) if ph[0] == 1 else (1.0 - ph[1] * 3.0 if ph[0] == 2 else 0.0)
 	if out <= 0.0:
 		return
-	var box: Array = mv.hitbox
+	var box := Sim.reach_box(mv.hitbox, f.buff)
 	var tip := Vector2(f.x + f.face * (box[0] + box[2]), FLOOR + f.y + box[1] + box[3] / 2.0)
 	var bend := Vector2(0, -40)
 	if f.move == "ult":  # 橫掃：由上往下甩
@@ -513,6 +532,10 @@ func _draw_over(c: CanvasItem) -> void:
 			continue
 		var mv: Dictionary = Sim.character(snap.chars[i]).moves[f.move]
 		var ph := _phase(f, mv)
+		if f.buff == "range" and ph[0] == 1 and mv.speed == 0 and mv.damage > 0 and not mv.at_foe:
+			var swing := _box(f, Sim.reach_box(mv.hitbox, f.buff))
+			swing.position.x += d * mv.sweep * (f.move_t - mv.startup)
+			ItemFx.blade(c, swing, f.x, d, 1.0)
 		if MoveFx.has(snap.chars[i]):
 			if MoveFx.glow(c, self, _shot_info(i)):
 				continue
@@ -520,7 +543,7 @@ func _draw_over(c: CanvasItem) -> void:
 			continue
 		elif mv.low:
 			_draw_quake(c, f, mv, ph, col)
-		var box: Array = mv.hitbox
+		var box := Sim.reach_box(mv.hitbox, f.buff)
 		var y: float = foot.y + box[1] + box[3] / 2.0
 		var near := Vector2(f.x + d * box[0], y)
 		var far := Vector2(f.x + d * (box[0] + box[2]), y)
@@ -616,8 +639,9 @@ func _slash(c: CanvasItem, centre: Vector2, r: float, d: float, thick: float, co
 func _draw_quake(c: CanvasItem, f: Dictionary, mv: Dictionary, ph: Array, col: Color) -> void:
 	if ph[0] != 1 or f.move == "ult":
 		return
-	var half: float = mv.hitbox[2] / 2.0
-	c.draw_set_transform(Vector2(f.x + f.face * (mv.hitbox[0] + half), FLOOR), 0, Vector2(1, 0.2))
+	var box := Sim.reach_box(mv.hitbox, f.buff)
+	var half: float = box[2] / 2.0
+	c.draw_set_transform(Vector2(f.x + f.face * (box[0] + half), FLOOR), 0, Vector2(1, 0.2))
 	for k in 3:
 		var u := fmod(_clock * 3.0 + k / 3.0, 1.0)
 		c.draw_arc(Vector2.ZERO, half * u, 0, TAU, 48, Color(col, 1.0 - u), 14, true)
