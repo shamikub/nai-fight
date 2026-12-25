@@ -127,7 +127,7 @@ func _test_training() -> void:
 # 有角色打法的：招式名稱沒寫錯，簡單和困難都會用到遠程、技1、技2、必殺
 func _test_styles() -> void:
 	for code in ["xiao", "wa", "dan", "shu"]:
-		var style: Dictionary = Bot._load_style(code)
+		var style: Dictionary = Bot._style(code)
 		var moves: Dictionary = Sim.character(code).moves
 		var named: Array = style.pokes.map(func(r): return r[0]) + style.favor.keys() + style.antiair
 		for key in ["reversal", "armor"]:

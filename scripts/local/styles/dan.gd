@@ -9,7 +9,7 @@ const STYLE := {
 	],
 	"favor": {"sk1": 1.4, "punch": 1.3},
 	"guarding": "sk2",
-	"jump": [0.08, 150, 250],
+	"leap": [0.08, 150, 250],
 	"antiair": ["ult", "punch", "kick"],
 	"armor": ["kick", 0.35, 0.08],
 }
