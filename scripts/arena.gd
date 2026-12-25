@@ -25,6 +25,7 @@ var snap: Dictionary = {}
 var side := 0
 var stage := 0
 var show_marker := true
+var names: Array = []  # 大亂鬥每個人頭上都標名字，順序和座位相同
 var sfx: Node
 var stages: Array = []
 
@@ -39,9 +40,9 @@ var _item_top: Node2D # 道具的預告和撿取進度，在最上面
 var _tongue: Node2D   # 奶蛙的舌頭、泥漿和藤蔓：不發光、要蓋在兩隻角色上面
 var _shake := 0.0
 var _clock := 0.0
-var _hurt_flash := [0.0, 0.0]
-var _land := [0.0, 0.0]   # 剛落地：蹲一下
-var _turn := [0.0, 0.0]   # 剛轉向：播轉身
+var _hurt_flash := [0.0, 0.0, 0.0]  # 照座位，最多三人
+var _land := [0.0, 0.0, 0.0]   # 剛落地：蹲一下
+var _turn := [0.0, 0.0, 0.0]   # 剛轉向：播轉身
 var _zoom := 1.0      # 鏡頭：兩人靠近時拉近
 var _cam_x := 640.0
 var _end_t := 0.0     # 整場結束後經過的時間（此時對戰狀態已停格）
@@ -68,7 +69,7 @@ func _ready() -> void:
 		if not snap.is_empty():
 			ItemFx.pickup(c, snap, _clock))
 	add_child(_item)
-	for i in 2:
+	for i in 3:
 		var n := Layer.new(_draw_fighter.bind(i))
 		_fighters.append(n)
 		add_child(n)
@@ -96,8 +97,8 @@ func reset() -> void:
 	_zoom = 1.0
 	_end_t = 0.0
 	_cam_x = 640.0
-	_land = [0.0, 0.0]
-	_turn = [0.0, 0.0]
+	_land = [0.0, 0.0, 0.0]
+	_turn = [0.0, 0.0, 0.0]
 	_fx.clear()
 	for n in _fighters + [_tongue]:  # 丟掉舊的繪圖指令，裡面的角色貼圖可能已經釋放
 		n.queue_redraw()
@@ -107,10 +108,10 @@ func reset() -> void:
 func show_state(new_snap: Dictionary) -> void:
 	_prev = snap
 	snap = new_snap
-	for i in 2:  # 出招的人畫在前面，拳腳才不會被對手擋住
-		if snap.f[i].move != "" and snap.f[1 - i].move == "":
-			_fighters[i].z_index = 1
-			_fighters[1 - i].z_index = 0
+	var busy: int = snap.f.filter(func(f): return f.move != "").size()
+	if busy > 0 and busy < snap.f.size():  # 出招的人畫在前面，拳腳才不會被對手擋住
+		for i in snap.f.size():
+			_fighters[i].z_index = int(snap.f[i].move != "")
 	if _prev.is_empty():
 		var cast: Array = snap.chars if snap.teams.is_empty() else snap.teams[0] + snap.teams[1]
 		SpriteAtlas.keep(cast)
@@ -120,7 +121,7 @@ func show_state(new_snap: Dictionary) -> void:
 		return
 	if snap.item.phase == 1 and _prev.item.phase != 1:  # 道具預告
 		sfx.play("item")
-	for i in 2:
+	for i in snap.f.size():
 		var f: Dictionary = snap.f[i]
 		var p: Dictionary = _prev.f[i]
 		if f.buff_t > p.buff_t:  # 撿到道具
@@ -128,7 +129,7 @@ func show_state(new_snap: Dictionary) -> void:
 			for r in [120.0, 220.0]:
 				_fx.add("ring", Vector2(f.x, FLOOR + f.y - 110), ItemArt.COLORS[f.buff], r, 0.45)
 		var at := Vector2(f.x, FLOOR + f.y - 110)
-		var foe: String = snap.chars[1 - i]
+		var foe := foe_code(i)
 		if f.slot != p.slot:  # 換人上場：血量和招式是另一隻的，不和上一格比
 			sfx.play("jump")
 			_fx.add("ring", Vector2(f.x, FLOOR - 110), COLORS[snap.chars[i]], 220.0, 0.45)
@@ -150,6 +151,9 @@ func show_state(new_snap: Dictionary) -> void:
 				struck.emit(i, "heavy" if heavy else "hit")
 				_shake = maxf(_shake, minf(lost * 0.5, 9.0))
 				_hurt_flash[i] = 0.16
+		if f.out > 0 and p.out == 0:  # 大亂鬥有人倒下，其他人還在打
+			sfx.play("ko")
+			_shake = maxf(_shake, 10.0)
 		if f.act == "broken" and p.act != "broken":  # 破防
 			_fx.impact(at + Vector2(f.face * 40, 0), Color.WHITE, true)
 			sfx.voice(foe_code(i), "hit_h")
@@ -188,8 +192,21 @@ static func heavy_hit(mv: Dictionary, move_t: int) -> bool:
 		return move_t >= mv.startup + (mv.hits - 1) * mv.every
 	return mv.damage >= 9 or mv.knockdown
 
+func melee() -> bool:
+	return snap.f.size() > 2
+
+# 打中 i 的人
+func _attacker(i: int) -> int:
+	if not melee():
+		return 1 - i
+	return snap.f[i].by if snap.f[i].by >= 0 else snap.f[i].foe
+
 func foe_code(i: int) -> String:
-	return snap.chars[1 - i]
+	return snap.chars[_attacker(i)]
+
+# 大亂鬥用座位的顏色，單挑用角色的顏色
+func seat_color(i: int) -> Color:
+	return Kit.SEATS[i] if melee() else COLORS[snap.chars[i]]
 
 # 出招聲在第一個命中格（move_t 到達 startup）播；命中和受擊聲在扣血的那一格播
 func _sounds(i: int, f: Dictionary, p: Dictionary) -> void:
@@ -211,8 +228,8 @@ func _sounds(i: int, f: Dictionary, p: Dictionary) -> void:
 
 # 命中聲是打人那隻的：飛行道具算丟的人（換人後仍是原本那隻）
 func _hit_sound(i: int) -> void:
-	var a: Dictionary = snap.f[1 - i]
-	var pa: Dictionary = _prev.f[1 - i]
+	var a: Dictionary = snap.f[_attacker(i)]
+	var pa: Dictionary = _prev.f[_attacker(i)]
 	var code := foe_code(i)
 	var id: String = a.move if a.move != "" else pa.move
 	var move_t: int = a.move_t if a.move != "" else pa.move_t
@@ -230,16 +247,17 @@ func _dust(x: float) -> void:
 func _process(delta: float) -> void:
 	_clock += delta
 	_end_t = _end_t + delta if not snap.is_empty() and snap.winner != -2 else 0.0
-	for i in 2:
+	for i in 3:
 		_hurt_flash[i] = maxf(_hurt_flash[i] - delta, 0.0)
 		_land[i] = maxf(_land[i] - delta, 0.0)
 		_turn[i] = maxf(_turn[i] - delta, 0.0)
 	_shake = maxf(_shake - delta * 60.0, 0.0)
 	if not snap.is_empty():
-		var gap := absf(snap.f[0].x - snap.f[1].x)
+		var ends := _ends()
+		var gap := ends.y - ends.x
 		var follow := minf(1.0, delta * 6.0)
 		_zoom = lerpf(_zoom, clampf(1.45 - (gap - 200.0) / 900.0, 1.0, 1.45), follow)
-		_cam_x = lerpf(_cam_x, (snap.f[0].x + snap.f[1].x) / 2.0, follow)
+		_cam_x = lerpf(_cam_x, (ends.x + ends.y) / 2.0, follow)
 	var half := 640.0 / _zoom
 	var cx := clampf(_cam_x, half, 1280.0 - half)
 	scale = Vector2.ONE * _zoom
@@ -252,6 +270,14 @@ func _process(delta: float) -> void:
 		for n in _fighters:
 			n.queue_redraw()
 
+# 還在場上的人最左和最右的位置
+func _ends() -> Vector2:
+	var out := Vector2(INF, -INF)
+	for f in snap.f:
+		if f.out == 0:
+			out = Vector2(minf(out.x, f.x), maxf(out.y, f.x))
+	return out if out.x < INF else Vector2(640, 640)
+
 # ---- 場地 ----
 
 func _draw() -> void:
@@ -260,7 +286,8 @@ func _draw() -> void:
 	var tex: Texture2D = stages[stage % stages.size()]
 	var drift := 0.0
 	if not snap.is_empty():
-		drift = clampf((snap.f[0].x + snap.f[1].x) / 2.0 - 640.0, -500, 500) * -0.06
+		var ends := _ends()
+		drift = clampf((ends.x + ends.y) / 2.0 - 640.0, -500, 500) * -0.06
 	draw_texture_rect(tex, Rect2(-190 + drift, -120, 1660, 949), false, Color(0.78, 0.8, 0.9))
 	# 科技地板：掃描線和透視格線
 	draw_rect(Rect2(-260, FLOOR, 1800, 160), Color(0.02, 0.05, 0.1, 0.55))
@@ -280,9 +307,11 @@ func _draw_under(c: CanvasItem) -> void:
 	if snap.is_empty():
 		return
 	ItemFx.under(c, snap, _clock)
-	for i in 2:
+	for i in snap.f.size():
 		var f: Dictionary = snap.f[i]
-		var col: Color = COLORS[snap.chars[i]]
+		if f.act == "out":
+			continue
+		var col := seat_color(i)
 		var foot := Vector2(f.x, FLOOR + 4)
 		var fade := clampf(1.0 + f.y / 400.0, 0.3, 1.0)
 		c.draw_set_transform(foot, 0, Vector2(1.0, 0.2))
@@ -416,7 +445,7 @@ func _pose(i: int, drawn: bool) -> Dictionary:
 	return o
 
 func _draw_fighter(c: CanvasItem, i: int) -> void:
-	if snap.is_empty():
+	if snap.is_empty() or i >= snap.f.size():
 		return
 	var f: Dictionary = snap.f[i]
 	var code: String = snap.chars[i]
@@ -449,15 +478,25 @@ func _draw_fighter(c: CanvasItem, i: int) -> void:
 		for k in [2, 1]:
 			c.draw_set_transform(origin + Vector2(-d * 30 * k, 0), o.rot, o.scale * flip)
 			c.draw_texture_rect_region(atlas.texture, rect, part[0], Color(COLORS[code], 0.1 * tint.a / k))
+	if f.get("safe", 0) > 0 and f.act != "knockdown":  # 起身保護中打不到：閃爍提示
+		tint.a *= 0.6 + 0.4 * float(int(_clock * 14.0) % 2)
+	if f.act == "out":  # 倒下的人縮小、變暗，站在畫面邊看；鏡頭拉近時也留在畫面裡
+		origin = _bench(f)
+		o.scale = Vector2.ONE * 0.6 / _zoom
+		tint = Color(0.5, 0.55, 0.7, 0.85)
 	c.draw_set_transform(origin, o.rot, o.scale * flip)
 	c.draw_texture_rect_region(atlas.texture, rect, part[0], tint)
 	c.draw_set_transform(Vector2.ZERO)
+
+# 倒下的人站的位置：畫面左右兩邊，操作鍵的上方
+func _bench(f: Dictionary) -> Vector2:
+	return (Vector2(70.0 if f.x < 640 else 1210.0, 400.0) - position) / _zoom
 
 # 奶蛙的舌頭：從嘴巴伸到判定框前端
 func _draw_tongues(c: CanvasItem) -> void:
 	if snap.is_empty():
 		return
-	for i in 2:
+	for i in snap.f.size():
 		var f: Dictionary = snap.f[i]
 		if snap.chars[i] == "wa" and f.move in ["sk1", "ult"]:
 			var atlas := SpriteAtlas.of("wa")
@@ -514,7 +553,7 @@ func _draw_tongue(c: CanvasItem, f: Dictionary, mouth: Vector2) -> void:
 func _draw_over(c: CanvasItem) -> void:
 	if snap.is_empty():
 		return
-	for i in 2:
+	for i in snap.f.size():
 		var f: Dictionary = snap.f[i]
 		var col: Color = COLORS[snap.chars[i]]
 		var d: float = f.face
@@ -740,10 +779,44 @@ func _draw_shot(c: CanvasItem, i: int, col: Color) -> void:
 # ---- 自己頭上的標記 ----
 
 func _draw_marker(c: CanvasItem) -> void:
-	if snap.is_empty() or not show_marker:
+	if snap.is_empty():
+		return
+	if melee():
+		_draw_names(c)
+	if not show_marker or snap.f[side].out > 0:
 		return
 	var f: Dictionary = snap.f[side]
 	var tip := Vector2(f.x, FLOOR + f.y - 262 + sin(_clock * 5.0) * 5.0)
+	if melee():
+		tip = _tag_at[side] + Vector2(0, -34 + sin(_clock * 5.0) * 4.0)
 	Kit.glow(c, tip + Vector2(0, -10), Vector2(34, 34), Color(CYAN, 0.7))
 	c.draw_colored_polygon(PackedVector2Array([tip + Vector2(-15, -20), tip + Vector2(15, -20), tip]), Color(0, 0.02, 0.06, 0.9))
 	c.draw_colored_polygon(PackedVector2Array([tip + Vector2(-10, -17), tip + Vector2(10, -17), tip + Vector2(0, -4)]), CYAN)
+
+# 大亂鬥：每個人頭上標名字，底色是座位的顏色。站得近時錯開高度，才不會疊在一起
+var _tag_at := [Vector2.ZERO, Vector2.ZERO, Vector2.ZERO]
+
+func _draw_names(c: CanvasItem) -> void:
+	var order := range(snap.f.size())
+	order.sort_custom(func(a, b): return snap.f[a].x < snap.f[b].x or snap.f[a].x == snap.f[b].x and a < b)
+	var placed := []
+	for i in order:
+		var f: Dictionary = snap.f[i]
+		var code: String = snap.chars[i]
+		var label: String = str(names[i]) if i < names.size() and str(names[i]) != "" else CHAR_NAMES[code]
+		var w := Kit.text_width(label, 19, 900) + 26.0
+		var top: float = SpriteAtlas.of(code).frames.idle_0[1].position.y  # 每隻高度不同
+		var at := Vector2(f.x, maxf(FLOOR + f.y + top - 36, (150 - position.y) / _zoom))  # 跳起來也不蓋到血條
+		if f.act == "out":
+			at = _bench(f) + Vector2(0, -150) / _zoom
+			at.x = clampf(at.x, (w / 2 + 8 - position.x) / _zoom, (1272 - w / 2 - position.x) / _zoom)
+		var r := Rect2(at.x - w / 2, at.y, w, 28)
+		while placed.any(func(other): return other.intersects(r)):
+			r.position.y -= 32
+		placed.append(r)
+		_tag_at[i] = Vector2(at.x, r.position.y + 30)
+		var col: Color = Kit.SEATS[i]
+		var a := 0.55 if f.act == "out" else 1.0
+		c.draw_colored_polygon(Kit.slant(r, 7), Color(col.darkened(0.72), 0.86 * a))
+		Kit.outline(c, Kit.slant(r, 7), Color(col, a), 2.0)
+		Kit.text(c, label, r.position + Vector2(0, 21), 19, Color(col.lerp(Color.WHITE, 0.65), a), w, HORIZONTAL_ALIGNMENT_CENTER, 900)

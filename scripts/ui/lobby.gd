@@ -10,6 +10,8 @@ signal quick_match(on: bool, mode: String, items: bool)
 signal items_picked(on: bool)
 signal ring_opened(items: bool)
 signal ring_joined(ring: int)
+signal room_opened(mode: String, items: bool)
+signal room_joined(room: int)
 
 const MODES := [["solo", "單挑", "一對一，三戰兩勝", "swords"], ["duo", "雙人換角", "各帶兩隻，輪流上場", "team"]]
 
@@ -29,11 +31,14 @@ var _waiting := false
 var _notice := ""
 var _notice_t := 0.0
 var ping_ms := -1
-var _tab := 0                # 右邊：0 線上玩家、1 擂台
+var _tab := 0                # 右邊：0 線上玩家、1 擂台、2 房間
 var _tabs: Array[Button] = []
 var _rings := []             # 伺服器的 me.rings
 var _ring_rows := {}         # 擂台編號 -> RingRow
 var _ring_list := VBoxContainer.new()
+var _rooms := []             # 伺服器的 me.rooms
+var _room_rows := {}         # 房間編號 -> RoomRow
+var _room_list := VBoxContainer.new()
 var _pages: Array[ScrollContainer] = []
 
 class Row extends Control:
@@ -42,7 +47,7 @@ class Row extends Control:
 	var who := ""
 	var tag := ""
 	var busy := false
-	var in_ring := false
+	var place := ""  # 在擂台或房間裡
 	var face := ""
 	var record := []
 	var button: Button
@@ -70,7 +75,7 @@ class Row extends Control:
 			Kit.text(self, who.left(1), Vector2(26, 55), 30, Color.WHITE, 60, HORIZONTAL_ALIGNMENT_CENTER, 900)
 		Kit.text(self, who, Vector2(102, 41), 25, Kit.TEXT, size.x - 300, HORIZONTAL_ALIGNMENT_LEFT, 900)
 		draw_circle(Vector2(109, 63), 5, col)
-		Kit.text(self, ("擂台中" if in_ring else "對戰中") if busy else "可以邀請", Vector2(122, 70), 17, col.lerp(Color.WHITE, 0.3), -1, HORIZONTAL_ALIGNMENT_LEFT, 700)
+		Kit.text(self, (place if place != "" else "對戰中") if busy else "可以邀請", Vector2(122, 70), 17, col.lerp(Color.WHITE, 0.3), -1, HORIZONTAL_ALIGNMENT_LEFT, 700)
 		Kit.text(self, "#" + tag, Vector2(208, 70), 17, Kit.DIM)
 		if record.size() == 3:
 			Kit.text(self, Kit.record_text(record), Vector2(310, 70), 17, Kit.GOLD, -1, HORIZONTAL_ALIGNMENT_LEFT, 700)
@@ -102,6 +107,21 @@ class RingRow extends Control:
 		if ring.streak > 0:
 			note += "　擂主 %d 連勝" % ring.streak
 		Kit.text(self, note, Vector2(102, 70), 17, Kit.DIM, size.x - 300, HORIZONTAL_ALIGNMENT_LEFT, 700)
+
+class RoomRow extends RingRow:
+	func _draw() -> void:
+		if ring.is_empty() or size.x < 300.0:  # 還沒排版
+			return
+		var r := Rect2(0, 2, size.x, 84)
+		var col := Kit.HOT if ring.mode == "melee" else Kit.CYAN
+		Kit.gradient(self, Kit.cut(r, 16), Color(0.1, 0.18, 0.3, 0.92), Color(0.03, 0.06, 0.12, 0.94))
+		Kit.outline(self, Kit.cut(r, 16), Color(col, 0.5), 1.5)
+		Kit.icon(self, "team" if ring.mode == "melee" else "swords", Vector2(52, 44), 22, col)
+		Kit.chip(self, "有道具" if ring.items else "無道具", Vector2(size.x - 264, 32), Kit.GREEN if ring.items else Kit.DIM, 17)
+		Kit.text(self, "%s 的房間" % ring.host, Vector2(102, 41), 25, Kit.TEXT, size.x - 380, HORIZONTAL_ALIGNMENT_LEFT, 900)
+		var note := "%s　%d／%d 人%s　%s" % ["三人大亂鬥" if ring.mode == "melee" else "單挑", ring.size, ring.seats,
+			"＋電腦" if ring.cpu else "", "對戰中" if ring.fighting else "等待中"]
+		Kit.text(self, note, Vector2(102, 70), 17, Kit.DIM, size.x - 380, HORIZONTAL_ALIGNMENT_LEFT, 700)
 
 func _init() -> void:
 	super("線上大廳", "bg_hangar")
@@ -163,9 +183,27 @@ func _ready() -> void:
 	open.mouse_filter = MOUSE_FILTER_PASS
 	open.pressed.connect(func(): ring_opened.emit(items))
 	_ring_list.add_child(open)
-	_pages = [scroll, rings]
-	for k in 2:
-		var tab := button("", "tab", Rect2(456 + k * 176, 148, 168, 50), Kit.CYAN, "", 22)
+	var rooms := ScrollContainer.new()
+	rooms.position = scroll.position
+	rooms.size = scroll.size
+	rooms.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	add_child(rooms)
+	_room_list.size_flags_horizontal = SIZE_EXPAND_FILL
+	_room_list.add_theme_constant_override("separation", 10)
+	rooms.add_child(_room_list)
+	var pair := HBoxContainer.new()
+	pair.add_theme_constant_override("separation", 12)
+	_room_list.add_child(pair)
+	for kind in [["melee", "開大亂鬥房", Kit.HOT, "team"], ["solo", "開單挑房", Kit.CYAN.darkened(0.35), "swords"]]:
+		var b := FancyButton.new(kind[1], "solid", kind[2], kind[3], 26)
+		b.custom_minimum_size = Vector2(0, 76)
+		b.size_flags_horizontal = SIZE_EXPAND_FILL
+		b.mouse_filter = MOUSE_FILTER_PASS
+		b.pressed.connect(func(): room_opened.emit(kind[0], items))
+		pair.add_child(b)
+	_pages = [scroll, rings, rooms]
+	for k in 3:
+		var tab := button("", "tab", Rect2(456 + k * 126, 148, 120, 50), Kit.CYAN, "", 21)
 		tab.pressed.connect(show_tab.bind(k))
 		_tabs.append(tab)
 	show_tab(_tab)
@@ -178,7 +216,8 @@ func show_tab(which: int) -> void:
 		_pages[k].visible = k == which
 
 func _label_tabs() -> void:
-	if _tabs.size() == 2:
+	if _tabs.size() == 3:
+		_tabs[2].label = "房間 %d" % _rooms.size()
 		_tabs[0].label = "玩家 %d" % _players
 		_tabs[1].label = "擂台 %d" % _rings.size()
 
@@ -233,8 +272,8 @@ func update(players: Array, me: Dictionary) -> void:
 		var row: Row = _rows[id]
 		row.who = str(p[1])
 		row.tag = str(p[2])  # 暱稱可以重複，短碼用來分辨
-		row.busy = p[3] or (p.size() > 6 and p[6])
-		row.in_ring = p.size() > 6 and p[6]
+		row.place = "擂台中" if p.size() > 6 and p[6] else ("房間中" if p.size() > 7 and p[7] else "")
+		row.busy = p[3] or row.place != ""
 		row.record = p[5] if p.size() > 5 else []
 		row.face = p[4] if p.size() > 4 and p[4] in Kit.NAMES else ""
 		row.button.disabled = row.busy or not me.invite.is_empty()
@@ -246,6 +285,7 @@ func update(players: Array, me: Dictionary) -> void:
 	_players = seen.size()
 	_label_rows()
 	_update_rings(me.get("rings", []))
+	_update_rooms(me.get("rooms", []))
 	_quick.label = "取消配對" if _waiting else "快速配對"
 	_quick.accent = Kit.GOLD.darkened(0.35) if _waiting else Kit.HOT
 
@@ -272,9 +312,31 @@ func _update_rings(rings: Array) -> void:
 			_ring_rows.erase(id)
 	_label_tabs()
 
+func _update_rooms(rooms: Array) -> void:
+	_rooms = rooms
+	var seen := {}
+	for room in rooms:
+		var id: int = room.id
+		seen[id] = true
+		if not _room_rows.has(id):
+			var fresh := RoomRow.new()
+			fresh.button.pressed.connect(func(): room_joined.emit(id))
+			_room_list.add_child(fresh)
+			_room_rows[id] = fresh
+		var row: RoomRow = _room_rows[id]
+		row.ring = room
+		row.button.disabled = room.full or room.fighting
+		row.button.label = "對戰中" if room.fighting else ("滿了" if room.full else "加入")
+		row.queue_redraw()
+	for id in _room_rows.keys():
+		if not seen.has(id):
+			_room_rows[id].queue_free()
+			_room_rows.erase(id)
+	_label_tabs()
+
 func _label_rows() -> void:
 	for row in _rows.values():
-		row.button.label = ("擂台中" if row.in_ring else "對戰中") if row.busy else ("換角戰" if mode == "duo" else "單挑")
+		row.button.label = (row.place if row.place != "" else "對戰中") if row.busy else ("換角戰" if mode == "duo" else "單挑")
 
 func _process(delta: float) -> void:
 	super(delta)
@@ -320,11 +382,15 @@ func _draw_frame() -> void:
 		var pc := Kit.GREEN if ping_ms < 80 else (Kit.GOLD if ping_ms < 160 else Kit.HOT)
 		Kit.text(c, "延遲 %d ms" % ping_ms, Vector2(1100, 182), 18, pc, 124, HORIZONTAL_ALIGNMENT_RIGHT, 700)
 	if _record.size() == 3:
-		Kit.text(c, "我的戰績　" + Kit.record_text(_record), Vector2(812, 182), 20, Kit.GOLD, 290, HORIZONTAL_ALIGNMENT_CENTER, 700)
+		Kit.text(c, "我的戰績　" + Kit.record_text(_record), Vector2(838, 182), 19, Kit.GOLD, 262, HORIZONTAL_ALIGNMENT_CENTER, 700)
 	if _tab == 1:
 		if _rings.is_empty():
 			Kit.text(c, "目前沒有擂台", Vector2(464, 440), 24, Kit.TEXT, 756, HORIZONTAL_ALIGNMENT_CENTER, 700)
 			Kit.text(c, "開一個，贏的留在場上，其他人排隊邊看邊等。", Vector2(464, 476), 18, Kit.DIM, 756, HORIZONTAL_ALIGNMENT_CENTER)
+	elif _tab == 2:
+		if _rooms.is_empty():
+			Kit.text(c, "目前沒有房間", Vector2(464, 440), 24, Kit.TEXT, 756, HORIZONTAL_ALIGNMENT_CENTER, 700)
+			Kit.text(c, "開一間等人進來，三人大亂鬥缺一個人時可以補電腦。", Vector2(464, 476), 18, Kit.DIM, 756, HORIZONTAL_ALIGNMENT_CENTER)
 	elif _players == 0:
 		var mid := Vector2(842, 392)
 		for k in 3:  # 雷達波紋

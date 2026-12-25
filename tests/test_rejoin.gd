@@ -100,6 +100,7 @@ class Client:
 	var ends := []       # [winner, reason, state]
 	var lost := 0
 	var away_sim: Array = []
+	var play := Callable()  # 換一種打法；沒給就用下面的 bits()
 
 	func join() -> void:
 		net.join(address, port)
@@ -112,7 +113,7 @@ class Client:
 				live = null)  # 座位沒了
 		net.notice.connect(func(t): notices.append(t))
 		net.refused.connect(func(t): refusals.append(t))
-		net.match_started.connect(func(side, chars, _stage, items): live = ClientMatch.new(side, chars, items))
+		net.match_started.connect(func(side, chars, _stage, items): live = ClientMatch.new(side, chars, items, net.computers))
 		net.match_suspended.connect(func(away, left, chances):
 			suspends.append([away, left, chances])
 			if live != null:
@@ -122,9 +123,9 @@ class Client:
 				live = ClientMatch.new(info.side, info.chars)
 			live.resume(info, Time.get_ticks_msec())
 			resumes.append({"info": info, "sum": live.session.sim.checksum()}))
-		net.inputs_received.connect(func(first, bits, has, advantage):
+		net.inputs_received.connect(func(seat, first, bits, has, advantage):
 			if live != null:
-				live.session.receive(first, bits, has, advantage))
+				live.session.receive(seat, first, bits, has, advantage))
 		net.state_corrected.connect(func(at, state):
 			if live != null:
 				live.session.resync(at, state))
@@ -138,6 +139,8 @@ class Client:
 
 	# 0 號走近後連續出招，1 號偶爾前進
 	func bits() -> int:
+		if play.is_valid():
+			return play.call()
 		var f: int = live.session.frame
 		if live.side != 0:
 			return Sim.RIGHT if f % 90 < 12 else 0
@@ -309,8 +312,8 @@ func run() -> void:
 func test_protocol() -> void:
 	var names: Array = Net.new().get_script().get_rpc_config().keys().map(func(n): return String(n))
 	names.sort()
-	check(Net.PROTOCOL == 14 and names.find("enter_lobby") == 4 and names.find("refuse") == 11,
-		"協定 14；舊版看得到「請更新」（enter_lobby=%d refuse=%d）" % [names.find("enter_lobby"), names.find("refuse")])
+	check(Net.PROTOCOL == 15 and names.find("enter_lobby") == 4 and names.find("refuse") == 11,
+		"協定 15；舊版看得到「請更新」（enter_lobby=%d refuse=%d）" % [names.find("enter_lobby"), names.find("refuse")])
 
 func test_three_seconds(a: Client, b: Client) -> void:
 	print("== 斷線 3 秒接回並打完")

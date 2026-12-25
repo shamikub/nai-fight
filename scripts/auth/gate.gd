@@ -137,13 +137,11 @@ static func verify(challenge: PackedByteArray, data: PackedByteArray) -> Diction
 	return {"id": Identity.player_id(key), "name": name,
 		"proof": null if proof == null else Marshalls.base64_to_raw(proof)}
 
-# 配對成功時把雙方暱稱告訴兩支手機（依 side 順序）
-func announce(peers: Array) -> void:
-	var names := []
+# 開打時把大家的名字告訴每支手機（依座位順序）；peer 是 0 的座位是電腦，不用送
+func announce(peers: Array, names: Array) -> void:
 	for id in peers:
-		names.append(players[id].name if players.has(id) else "")
-	for id in peers:
-		_receive_names.rpc_id(id, names)
+		if id != 0:
+			_receive_names.rpc_id(id, names)
 
 @rpc("authority", "call_remote", "reliable")
 func _receive_names(names: Array) -> void:

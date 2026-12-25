@@ -24,8 +24,8 @@ const MAX_TAIL := 60       # 結尾沒收齊輸入時，最多容許缺這麼多
 var segments: Array = []
 var _sim: RefCounted       # 目前這段算到的狀態
 var _seg: Dictionary
-var _runs: Array = [{}, {}]   # 被打的那一方正在累積的連段
-var _low := [false, false]
+var _runs: Array = []      # 被打的那一方正在累積的連段
+var _low := []
 
 # state：第 0 個 frame 的狀態（sim.save_state()）
 func _init(state: Dictionary) -> void:
@@ -37,13 +37,20 @@ func frame() -> int:
 
 # 每個 tick 呼叫：把新確定的 frame 算進來。session 是 Rollback
 func follow(session: RefCounted) -> void:
-	var upto: int = mini(session.frame, mini(session.remote.size(), session.peer_has))
+	var upto: int = mini(session.frame, mini(session.confirmed(), session.peer_has))
 	while _seg.end < upto and _sim.winner == -2:
 		var f: int = _seg.end
-		var inputs: Array[int] = [0, 0]
-		inputs[session.side] = session.local[f]
-		inputs[1 - session.side] = session.remote[f]
-		_step(inputs)
+		_step(_inputs_at(session, f))
+
+# 每個人在第 f 個 frame 的輸入；還沒收到的用最後收到的代替
+static func _inputs_at(session: RefCounted, f: int) -> Array[int]:
+	var out: Array[int] = []
+	out.resize(session.remotes.size())
+	out[session.side] = session.local[f]
+	for seat in session.others:
+		var remote: PackedByteArray = session.remotes[seat]
+		out[seat] = remote[mini(f, remote.size() - 1)]
+	return out
 
 # 單機對戰：沒有預測，每個 tick 的輸入都是確定的
 func add(inputs: Array) -> void:
@@ -75,9 +82,7 @@ func finish(session: RefCounted, final: Dictionary, complete: bool) -> void:
 	var tail: Array = []
 	var f: int = _seg.end
 	while trial.winner == -2 and f < session.local.size() and tail.size() < MAX_TAIL:
-		var inputs: Array[int] = [0, 0]
-		inputs[session.side] = session.local[f]
-		inputs[1 - session.side] = session.remote[mini(f, session.remote.size() - 1)]
+		var inputs := _inputs_at(session, f)
 		trial.step(inputs)
 		tail.append(inputs)
 		f += 1
@@ -100,8 +105,8 @@ func _begin(at: int, state: Dictionary) -> void:
 	_sim.load_state(state)
 	_seg = {"base": at, "end": at, "inputs": PackedByteArray(), "keys": [_key(at)], "events": [], "fights": [at], "final": PackedByteArray()}
 	segments.append(_seg)
-	_runs = [{}, {}]
-	_low = [false, false]
+	_runs = _sim.fighters.map(func(_f): return {})
+	_low = _sim.fighters.map(func(_f): return false)
 
 # 目前這段留到 cut，之後從伺服器在 at 的狀態另起一段
 func _break(cut: int, at: int, state: Dictionary) -> void:
@@ -115,7 +120,7 @@ func _truncate(seg: Dictionary, end: int) -> void:
 	if end >= seg.end:
 		return
 	seg.end = end
-	seg.inputs.resize((end - seg.base) * 2)
+	seg.inputs.resize((end - seg.base) * _sim.fighters.size())
 	seg.keys = seg.keys.filter(func(k): return k.frame <= end)
 	seg.events = seg.events.filter(func(e): return e.at <= end)
 	seg.fights = seg.fights.filter(func(f): return f <= end)
@@ -128,8 +133,8 @@ func _step(inputs: Array) -> void:
 	var pause_before: int = _sim.pause
 	var winner_before: int = _sim.winner
 	var freeze_before: int = _sim.freeze
-	_seg.inputs.append(inputs[0])
-	_seg.inputs.append(inputs[1])
+	for bits in inputs:
+		_seg.inputs.append(bits)
 	_sim.step(inputs)
 	_seg.end += 1
 	if (_seg.end - _seg.base) % KEY_EVERY == 0:
@@ -141,12 +146,15 @@ func _step(inputs: Array) -> void:
 # ---- 找事件：比較前後兩格 ----
 
 func _observe(before: Array, pause_before: int, winner_before: int, at: int) -> void:
-	for i in 2:
+	var count: int = _sim.fighters.size()
+	for i in count:
 		var f: Dictionary = _sim.fighters[i]
 		var p: Dictionary = before[i]
 		if f.slot != p.slot or f.hp >= p.hp:  # 換人或回合重置：不是被打
 			continue
-		var by := 1 - i
+		var by: int = 1 - i if count == 2 else f.by
+		if by < 0:  # 大亂鬥斷線淘汰：不是被打倒的
+			continue
 		var lost: int = p.hp - f.hp
 		var blocked: bool = f.act in ["block", "broken"]
 		var ult := not blocked and _is_ult(before[by], _sim.fighters[by])
@@ -164,22 +172,21 @@ func _observe(before: Array, pause_before: int, winner_before: int, at: int) -> 
 		if f.hp == 0:
 			_close_run(i)
 			_seg.events.append({"type": "ko", "by": by, "start": at, "at": at, "ult": ult, "final": false})
-	for i in 2:
+	for i in count:
 		if _sim.fighters[i].combo == 0:
 			_close_run(i)
 	var max_total := LOW_HP * (2 if _sim.duo() else 1)
-	var total := [0, 0]
-	for i in 2:
-		total[i] = _sim.fighters[i].hp + _sim.fighters[i].bench_hp
-	for i in 2:
-		if total[i] > 0 and total[i] <= max_total and total[1 - i] - total[i] >= BEHIND:
+	var total: Array = _sim.fighters.map(func(f): return f.hp + f.bench_hp)
+	var most: int = total.max()
+	for i in count:
+		if total[i] > 0 and total[i] <= max_total and most - total[i] >= BEHIND:
 			_low[i] = true
 	var over: bool = winner_before == -2 and _sim.winner != -2
 	if over or pause_before == 0 and _sim.pause > 0:
-		for i in 2:
-			if _low[i] and total[i] > total[1 - i]:
+		for i in count:
+			if _low[i] and total[i] == most and total.count(most) == 1:
 				_seg.events.append({"type": "comeback", "by": i, "start": at, "at": at})
-		_low = [false, false]
+			_low[i] = false
 		_close_runs()
 	if over:  # 最後一個倒下的那一下是決勝 K.O.
 		for k in range(_seg.events.size() - 1, -1, -1):
@@ -209,8 +216,8 @@ func _close_run(i: int) -> void:
 	_runs[i] = {}
 
 func _close_runs() -> void:
-	_close_run(0)
-	_close_run(1)
+	for i in _runs.size():
+		_close_run(i)
 
 # ---- 挑片段 ----
 
@@ -325,9 +332,8 @@ static func rebuild(seg: Dictionary, at: int) -> RefCounted:
 
 # 把第 f 個 frame 的輸入套上去
 static func step_in(sim: RefCounted, seg: Dictionary, f: int) -> void:
-	var k: int = (f - seg.base) * 2
-	var inputs: Array[int] = [seg.inputs[k], seg.inputs[k + 1]]
-	sim.step(inputs)
+	var count: int = sim.fighters.size()
+	sim.step(seg.inputs.slice((f - seg.base) * count, (f - seg.base + 1) * count))
 
 # 紀錄目前占用的位元組（輸入和定期狀態；事件很小不算）
 func memory_bytes() -> int:

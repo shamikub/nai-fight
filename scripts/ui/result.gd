@@ -22,6 +22,7 @@ var outcome := "win"      # win、lose、draw
 var _me := {}             # {"code", "name", "kind"}
 var _foe := {}
 var _score := ""
+var ranks: Array = []     # 大亂鬥的名次：[{"place", "name", "wins", "color", "me"}]，照名次排好；單挑是空的
 var _stage := 0
 var _t := 0.0
 var _length := 6.0
@@ -128,6 +129,7 @@ func drop_replay() -> void:
 func close() -> void:
 	drop_replay()
 	visible = false
+	ranks = []
 	_sheets.clear()
 	_paper.clear()
 	for path in _pending.keys():  # 讀了但沒演到（中途離開）
@@ -378,7 +380,16 @@ func _draw_front(c: CanvasItem) -> void:
 	c.draw_set_transform(Vector2.ZERO)
 	# 比數和名字
 	var a := clampf((_t - 0.6) / 0.3, 0.0, 1.0)
-	if a > 0.0:
+	if a > 0.0 and not ranks.is_empty():
+		for k in ranks.size():
+			var row: Dictionary = ranks[k]
+			var box := Rect2(750, 262 + k * 44, 440, 38)
+			c.draw_colored_polygon(Kit.slant(box, 12), Color(row.color.darkened(0.75), 0.88 * a))
+			Kit.outline(c, Kit.slant(box, 12), Color(row.color, a), 3.0 if row.me else 1.5)
+			Kit.text(c, "第 %d 名" % row.place, Vector2(772, 289 + k * 44), 22, Color(Kit.GOLD if row.place == 1 else Kit.DIM, a), 80, HORIZONTAL_ALIGNMENT_LEFT, 900)
+			Kit.text(c, row.name + ("（你）" if row.me else ""), Vector2(862, 289 + k * 44), 22, Color(1, 1, 1, a), 240, HORIZONTAL_ALIGNMENT_LEFT, 900)
+			Kit.text(c, "%d 勝" % row.wins, Vector2(1100, 289 + k * 44), 20, Color(Kit.TEXT, a), 74, HORIZONTAL_ALIGNMENT_RIGHT, 700)
+	elif a > 0.0:
 		var line := "%s　%s　%s" % [_me.get("name", ""), _score, _foe.get("name", "")]
 		var w := Kit.text_width(line, 26, 900)
 		var r := Rect2(970 - w / 2 - 30, 272, w + 60, 46)

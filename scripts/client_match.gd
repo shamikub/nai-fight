@@ -9,19 +9,19 @@ const RETRY_MS := 500
 
 var side := 0
 var session: RefCounted   # Rollback
-var away := 0             # 伺服器說誰不在（bit 0/1）
-var chances := [3, 3]     # 雙方各還能斷線幾次
+var away := 0             # 伺服器說誰不在（每個座位一個 bit）
+var chances := [3, 3, 3]  # 各座位還能斷線幾次
 var hold_until := 0       # 等待的時限（Time.get_ticks_msec）
 var go_at := 0            # 恢復倒數結束的時間，0 = 沒在倒數
 var lost_at := 0          # 自己斷線的時間，0 = 連線中
 var _next_try := 0
 
-# items：道具順序的種子（伺服器給的），0 = 沒有道具
-func _init(new_side: int, chars: Array, items := 0) -> void:
+# items：道具順序的種子（伺服器給的），0 = 沒有道具；cpu：電腦的座位
+func _init(new_side: int, chars: Array, items := 0, cpu := []) -> void:
 	side = new_side
 	var sim := Sim.new(chars, items)
 	sim.freeze = Sim.INTRO_TICKS
-	session = Rollback.new(sim, side)
+	session = Rollback.new(sim, side, 0, sim.fighters.size(), [], cpu)
 
 # 對戰停住中（等人、倒數、自己重連）
 func paused() -> bool:
@@ -38,7 +38,8 @@ func resume(info: Dictionary, now: int) -> void:
 	side = info.side
 	var sim := Sim.new(info.chars)
 	sim.load_state(info.state)
-	session = Rollback.new(sim, side, info.frame)
+	var gone := range(sim.fighters.size()).filter(func(i): return sim.fighters[i].gone)  # 中途淘汰的人不會再有輸入
+	session = Rollback.new(sim, side, info.frame, sim.fighters.size(), gone, info.get("cpu", []))
 	lost_at = 0
 	away = 0
 	go_at = now + info.countdown_ms if info.countdown_ms > 0 else 0

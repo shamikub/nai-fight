@@ -9,15 +9,15 @@ const BAR_W := 452.0
 
 var snap := {}
 var side := 0
-var names := ["", ""]
+var names := ["", ""]  # 照座位
 var ping_ms := -1
 var endless := false   # 練習模式沒有時間限制
-var _ghost := [1.0, 1.0]     # 血條後面慢慢縮的紅色段
-var _shown := [1.0, 1.0]
-var _hit := [0.0, 0.0]
-var _combo := [0, 0]
-var _combo_t := [0.0, 0.0]
-var _combo_damage := [0, 0]
+var _ghost := [1.0, 1.0, 1.0]     # 血條後面慢慢縮的紅色段
+var _shown := [1.0, 1.0, 1.0]
+var _hit := [0.0, 0.0, 0.0]
+var _combo := [0, 0, 0]
+var _combo_t := [0.0, 0.0, 0.0]
+var _combo_damage := [0, 0, 0]
 var _t := 0.0
 var _banner_t := 0.0
 var _banner_max := 1.0
@@ -38,10 +38,10 @@ func _ready() -> void:
 
 func reset() -> void:
 	snap = {}
-	_ghost = [1.0, 1.0]
-	_shown = [1.0, 1.0]
-	_combo_t = [0.0, 0.0]
-	_combo_damage = [0, 0]
+	_ghost = [1.0, 1.0, 1.0]
+	_shown = [1.0, 1.0, 1.0]
+	_combo_t = [0.0, 0.0, 0.0]
+	_combo_damage = [0, 0, 0]
 	_banner_t = 0.0
 	_ult = {}
 	names = ["", ""]
@@ -61,26 +61,29 @@ func show_state(new_snap: Dictionary) -> void:
 	if prev.is_empty() or prev.round != snap.round:
 		if snap.freeze > 0:
 			banner("ROUND %d" % snap.round, 1.1, "ice")
-		_combo_damage = [0, 0]
+		_combo_damage = [0, 0, 0]
 		return
-	for i in 2:
+	for i in snap.f.size():
 		var f: Dictionary = snap.f[i]
 		var p: Dictionary = prev.f[i]
+		var by: int = 1 - i if not _melee() else maxi(f.by, 0)  # 打中 i 的人
 		if f.slot != p.slot:  # 換人上場：血條直接換成新角色的
 			_shown[i] = float(f.hp) / Sim.MAX_HP
 			_ghost[i] = _shown[i]
-			_combo_damage[1 - i] = 0
+			_combo_damage[by] = 0
 			continue
 		if f.down > 0 and p.down == 0:
 			banner("K.O.", 0.8, "pink")
 		if f.hp < p.hp:
 			_hit[i] = 1.0
 			if f.combo <= 1:
-				_combo_damage[1 - i] = 0
-			_combo_damage[1 - i] += p.hp - f.hp
+				_combo_damage[by] = 0
+			_combo_damage[by] += p.hp - f.hp
 			if f.combo >= 2:
-				_combo[1 - i] = f.combo
-				_combo_t[1 - i] = 1.5
+				_combo[by] = f.combo
+				_combo_t[by] = 1.5
+		if f.out > 0 and p.out == 0:
+			banner("你倒下了" if i == side else "%s 倒下" % _name(i), 1.2, "pink")
 		if f.act == "broken" and p.act != "broken":
 			banner("破防！", 0.9, "ice")
 		if f.move == "ult" and (p.move != "ult" or f.move_t < p.move_t):
@@ -91,14 +94,14 @@ func show_state(new_snap: Dictionary) -> void:
 	if snap.freeze == 0 and prev.freeze > 0:
 		banner("FIGHT!", 0.8)
 	if snap.pause > 0 and prev.pause == 0 or snap.winner != -2 and prev.winner == -2:
-		var out: bool = mini(snap.f[0].hp + snap.f[0].bench_hp, snap.f[1].hp + snap.f[1].bench_hp) <= 0
+		var out: bool = snap.f.filter(func(f): return f.hp + f.bench_hp > 0).size() <= 1
 		banner("K.O." if out else "TIME UP", 2.2, "pink")
 
 func _process(delta: float) -> void:
 	if not is_visible_in_tree() or snap.is_empty():
 		return
 	_t += delta
-	for i in 2:
+	for i in snap.f.size():
 		var part: float = float(snap.f[i].hp) / Sim.MAX_HP
 		_shown[i] = move_toward(_shown[i], part, delta * 2.4)
 		_ghost[i] = maxf(part, _ghost[i] - delta * 0.3) if _ghost[i] > part else part
@@ -123,15 +126,71 @@ func _draw() -> void:
 	Kit.gradient(self, PackedVector2Array([Vector2(640 - wide / 2, 0), Vector2(640 + wide / 2, 0), Vector2(640 + wide / 2, 170), Vector2(640 - wide / 2, 170)]),
 		Color(0.0, 0.01, 0.04, 0.72), Color(0, 0.01, 0.04, 0.0))
 	_draw_ult(wide)
-	for i in 2:
-		_draw_side(i)
+	if _melee():  # 自己的大條在左邊，另外兩人的小條疊在右邊
+		var me := maxi(side, 0)
+		_draw_side(me)
+		for k in 2:
+			_draw_small((me + 1 + k) % 3, 18.0 + k * 70.0)
+	else:
+		for i in 2:
+			_draw_side(i)
 	_draw_clock()
+	if _melee() and side >= 0 and snap.f[side].out > 0 and snap.pause == 0 and snap.winner == -2:
+		Kit.text(self, "觀看中，下一回合再上場", Vector2(340, 138), 24, Kit.TEXT, 600, HORIZONTAL_ALIGNMENT_CENTER, 900, false, 8)
+
+func _melee() -> bool:
+	return snap.get("f", []).size() > 2
+
+# 畫在左邊的是誰：單挑是 0 號，大亂鬥是自己
+func _on_left(i: int) -> bool:
+	return i == (maxi(side, 0) if _melee() else 0)
+
+func _name(i: int) -> String:
+	return str(names[i]) if i < names.size() and str(names[i]) != "" else Kit.NAMES[snap.chars[i]]
+
+# 大亂鬥另外兩人：頭像、名字、血條、怒氣、勝場、道具，排成一列
+func _draw_small(i: int, y: float) -> void:
+	var f: Dictionary = snap.f[i]
+	var code: String = snap.chars[i]
+	var col: Color = Kit.SEATS[i]
+	var down: bool = f.hp <= 0
+	draw_set_transform(Vector2(sin(_t * 90.0), cos(_t * 70.0)) * 4.0 * _hit[i])
+	var r := Rect2(796, y + 22, 372, 18)
+	draw_colored_polygon(_skew(r.grow(5), 9), Color(0, 0.01, 0.04, 0.85))
+	_fill(r, _ghost[i], Color(1.0, 0.16, 0.14), Color(0.65, 0.02, 0.08), 9, false)
+	var part := float(f.hp) / Sim.MAX_HP
+	var danger := part <= 0.25 and not down
+	_fill(r, _shown[i], Color(1.0, 0.5, 0.35) if danger else col.lightened(0.45), Color(0.9, 0.08, 0.1) if danger else col.darkened(0.1), 9, false)
+	Kit.outline(self, _skew(r.grow(4), 9), Color(col, 0.9), 2.0)
+	var label := _name(i) + ("　已離開" if f.gone else ("　倒下" if down else ""))
+	Kit.text(self, label, Vector2(760, y + 14), 19, col.lerp(Color.WHITE, 0.6), 404, HORIZONTAL_ALIGNMENT_RIGHT, 900, false, 6)
+	Kit.avatar(self, code, Vector2(1212, y + 28), 27, Color(0.4, 0.45, 0.55) if down else col, true)
+	if down:
+		draw_colored_polygon(Kit.hexagon(Vector2(1212, y + 28), 27, PI / 6), Color(0, 0, 0.02, 0.6))
+	var cells := int(Sim.MAX_METER / Sim.METER_STOCK)
+	for k in cells:
+		var box := Rect2(1118 - k * 54, y + 47, 48, 7)
+		draw_colored_polygon(Kit.slant(box.grow(1.5), 4), Color(0, 0.01, 0.04, 0.85))
+		Kit.bar(self, box, clampf(float(f.meter - k * Sim.METER_STOCK) / Sim.METER_STOCK, 0.0, 1.0), Kit.PINK, true, 4)
+	for k in int(snap.need):
+		_pip(Vector2(812 + k * 24, y + 10), 9, k < f.wins)
+	if f.buff != "":
+		ItemArt.capsule(self, f.buff, Vector2(980, y + 51), 9)
+		Kit.text(self, "%d" % ceili(float(f.buff_t) / Sim.TICKS), Vector2(994, y + 57), 15, Color.WHITE, -1, HORIZONTAL_ALIGNMENT_LEFT, 900, false, 4)
+	draw_set_transform(Vector2.ZERO)
+
+func _pip(at: Vector2, r: float, won: bool) -> void:
+	draw_colored_polygon(Kit.hexagon(at, r), Color(0, 0.01, 0.04, 0.85))
+	if won:
+		Kit.glow(self, at, Vector2.ONE * r * 2.0, Color(Kit.GOLD, 0.7))
+		Kit.gradient(self, Kit.hexagon(at, r - 3), Color(1, 0.96, 0.7), Color(1.0, 0.55, 0.1))
+	Kit.outline(self, Kit.hexagon(at, r), Kit.GOLD if won else Color(0.55, 0.65, 0.8, 0.6), 2.0)
 
 func _draw_side(i: int) -> void:
 	var f: Dictionary = snap.f[i]
 	var code: String = snap.chars[i]
-	var col: Color = Kit.COLORS[code]
-	var left := i == 0
+	var col: Color = Kit.SEATS[i] if _melee() else Kit.COLORS[code]
+	var left := _on_left(i)
 	var part: float = float(f.hp) / Sim.MAX_HP
 	var danger: bool = part <= 0.25 and f.hp > 0
 	var shake: Vector2 = Vector2(sin(_t * 90.0), cos(_t * 70.0)) * 5.0 * _hit[i]
@@ -173,7 +232,7 @@ func _draw_side(i: int) -> void:
 			var gw := gr.size.x * g
 			draw_rect(Rect2(gr.position.x if left else gr.end.x - gw, gr.position.y, gw, 5), gc)
 	# 名字
-	var who: String = names[i] if str(names[i]) != "" else Kit.NAMES[code]
+	var who := _name(i)
 	var at := Vector2(126 if left else 754, 100)
 	Kit.text(self, who, at, 23, Color.WHITE, 400, HORIZONTAL_ALIGNMENT_LEFT if left else HORIZONTAL_ALIGNMENT_RIGHT, 900, false, 7)
 	if i == side:
@@ -182,11 +241,7 @@ func _draw_side(i: int) -> void:
 	# 勝場
 	for k in int(snap.need):
 		var pip := Vector2(556 - k * 32 if left else 724 + k * 32, 92)
-		draw_colored_polygon(Kit.hexagon(pip, 13), Color(0, 0.01, 0.04, 0.85))
-		if k < f.wins:
-			Kit.glow(self, pip, Vector2(26, 26), Color(Kit.GOLD, 0.7))
-			Kit.gradient(self, Kit.hexagon(pip, 10), Color(1, 0.96, 0.7), Color(1.0, 0.55, 0.1))
-		Kit.outline(self, Kit.hexagon(pip, 13), Kit.GOLD if k < f.wins else Color(0.55, 0.65, 0.8, 0.6), 2.0)
+		_pip(pip, 13, k < f.wins)
 	# 頭像
 	Kit.avatar(self, code, Vector2(64 if left else 1216, 66), 52, Kit.HOT if danger else col, not left)
 	draw_set_transform(Vector2.ZERO)
@@ -290,7 +345,7 @@ func _draw_ult(wide: float) -> void:
 	var k: float = _ult.t / 0.9
 	var open := minf(1.0, k * 7.0) * minf(1.0, (1.0 - k) * 6.0)
 	var col: Color = Kit.COLORS[_ult.code]
-	var d := 1.0 if _ult.side == 0 else -1.0
+	var d := 1.0 if _on_left(_ult.side) else -1.0
 	var x0 := 640 - wide / 2
 	var x1 := 640 + wide / 2
 	var mid := 218.0

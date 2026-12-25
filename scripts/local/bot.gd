@@ -34,13 +34,21 @@ static func _style(code: String) -> Dictionary:
 		_styles[code] = load(path).STYLE if ResourceLoader.exists(path) else {}
 	return _styles[code]
 
+const FOCUS_TICKS := [30, 90]  # 大亂鬥：多久重新想一次要打誰
+const FOCUS_MAX := 0.5          # 盯同一個人的時間超過這個比例，下次就想換人
+const FOCUS_FORCE := 0.52       # 超過這個比例，眼前有機會也不打，直接過去找另一個
+
 var side := 1
+var foe := 0                 # 現在面對的人（sim 決定的：最近的那個）
 var level: Dictionary
 var style := {}
 var _name := ""
 var rng := RandomNumberGenerator.new()
 
-var _seen: Array = []        # 對手最近幾個 tick 的樣子，[0] 是現在看得到的
+var _seen := {}              # 座位 -> 他最近幾個 tick 的樣子，[0] 是現在看得到的
+var _focus := -1             # 大亂鬥：想打的人；和 foe 不同時就往他那邊移動
+var _focus_left := 0
+var _focus_time := {}        # 座位 -> 面對他多久
 var _plan: Array = []        # 正在打的連招（招式 id）
 var _at := 0
 var _phase := ""             # ""、lead（起跳中）、press、confirm
@@ -82,15 +90,51 @@ func _reset() -> void:
 	_move = 0
 	_move_ticks = 0
 
+# 每個對手都要記，換目標時才不會變成看得到他當下的動作
 func _observe(sim: RefCounted) -> Dictionary:
-	var f: Dictionary = sim.fighters[1 - side]
+	if foe != sim.fighters[side].foe:
+		foe = sim.fighters[side].foe
+		_swings.clear()
+		_noticed = ""
+	for i in sim.fighters.size():
+		if i != side:
+			_remember(sim, i)
+	if sim.melee() and range(sim.fighters.size()).all(sim.alive):  # 只剩一個對手時沒得選，不算
+		_focus_time[foe] = _focus_time.get(foe, 0) + 1
+	return _seen[foe][0]
+
+func _remember(sim: RefCounted, i: int) -> void:
+	var f: Dictionary = sim.fighters[i]
 	var now := {"x": f.x / Sim.SUB, "y": f.y / Sim.SUB, "act": f.act, "t": f.t, "face": f.face, "shot": f.shot,
 		"shot_by": f.shot_by, "shot_x": f.shot_x / Sim.SUB, "shot_t": f.shot_t, "shot_dir": f.shot_dir,
-		"shot_phase": f.shot_phase, "vx": f.vx / Sim.SUB, "code": sim.chars[1 - side]}
-	_seen.append(now)
-	while _seen.size() > level.delay + 1:
-		_seen.pop_front()
-	return _seen[0]
+		"shot_phase": f.shot_phase, "vx": f.vx / Sim.SUB, "code": sim.chars[i]}
+	var list: Array = _seen.get_or_add(i, [])
+	list.append(now)
+	while list.size() > level.delay + 1:
+		list.pop_front()
+
+# 大亂鬥要打誰：以最近的為主，盯太久就換另一個
+func _choose(sim: RefCounted) -> void:
+	_focus_left -= 1
+	if _focus >= 0 and _focus_left > 0 and sim.alive(_focus):
+		return
+	_focus_left = rng.randi_range(FOCUS_TICKS[0], FOCUS_TICKS[1])
+	_focus = foe
+	for i in sim.fighters.size():
+		if i != side and i != foe and sim.alive(i):
+			if _share(i) > FOCUS_MAX:
+				_focus = i
+
+# 面對眼前這個人的時間，和 other 相比佔幾成
+func _share(other: int) -> float:
+	var mine: int = _focus_time.get(foe, 0)
+	return float(mine) / maxi(mine + _focus_time.get(other, 0), 1)
+
+# 想打的人不是面前這個：走過去，面前的人擋路就跳過去
+func _go_to_focus(sim: RefCounted, me: Dictionary, gap: int) -> int:
+	var dir := Sim.RIGHT if sim.fighters[_focus].x > me.x else Sim.LEFT
+	var blocked: bool = gap < 190 and (sim.fighters[foe].x > me.x) == (dir == Sim.RIGHT)
+	return dir | (Sim.UP if blocked else 0)
 
 func _decide(sim: RefCounted) -> int:
 	var seen := _observe(sim)
@@ -104,13 +148,13 @@ func _decide(sim: RefCounted) -> int:
 		_code = sim.chars[side]
 		style = _style(_code)
 		level = LEVELS[_name].merged(style.get("tune", {}).get(_name, {}), true)
-	if sim.winner != -2 or sim.freeze > 0 or sim.pause > 0:
+	if sim.winner != -2 or sim.freeze > 0 or sim.pause > 0 or me.out > 0:
 		_reset()
 		_seen.clear()
 		return 0
 	var mx: int = me.x / Sim.SUB
 	var gap: int = absi(seen.x - mx)
-	var toward := Sim.RIGHT if sim.fighters[1 - side].x >= me.x else Sim.LEFT  # 對手在哪一邊一眼就看得出來
+	var toward := Sim.RIGHT if sim.fighters[foe].x >= me.x else Sim.LEFT  # 對手在哪一邊一眼就看得出來
 	var back := Sim.LEFT if toward == Sim.RIGHT else Sim.RIGHT
 
 	if me.act in ["hurt", "knockdown", "broken", "swap", "enter"]:
@@ -152,9 +196,19 @@ func _decide(sim: RefCounted) -> int:
 		var away := ItemSense.avoid(sim, side, back)
 		if away >= 0:
 			return away
+	var elsewhere := false
+	if sim.melee():
+		_choose(sim)
+		elsewhere = _focus != foe and sim.alive(_focus)
+		if elsewhere and _share(_focus) > FOCUS_FORCE:
+			_move_ticks = 0
+			return _go_to_focus(sim, me, gap)
 	var chance := _opening(sim, me, seen, gap)
 	if chance >= 0:
 		return chance
+	if elsewhere:
+		_move_ticks = 0
+		return _go_to_focus(sim, me, gap)
 	if sim.item.phase > 0 and _roll("item%d-%d" % [sim.round_no, sim.item.n], level.item):
 		var grab := ItemSense.seek(sim, side)
 		if grab >= 0:
@@ -204,7 +258,7 @@ func _defend(sim: RefCounted, me: Dictionary, seen: Dictionary, gap: int, back: 
 	if not mv.is_empty() and mv.damage > 0 and mv.speed == 0:
 		var now: int = seen.t + level.delay  # 推算現在打到哪
 		var key := "%s@%d" % [seen.act, (sim.time_left + seen.t) / 4]
-		if now < mv.startup + mv.active and gap <= _reach(mv, sim.chars[side], sim.fighters[1 - side].buff) + 50 and key != _noticed:
+		if now < mv.startup + mv.active and gap <= _reach(mv, sim.chars[side], sim.fighters[foe].buff) + 50 and key != _noticed:
 			_noticed = key
 			if mv.grab:
 				if rng.randf() < level.dodge:  # 投技擋不住：跳開
@@ -318,7 +372,7 @@ func _reversal(me: Dictionary, seen: Dictionary, gap: int) -> bool:
 func _armor(sim: RefCounted, me: Dictionary, theirs: Dictionary, gap: int, now: int) -> bool:
 	var rule: Array = style.armor
 	var mine: Dictionary = Sim.character(_code).moves[rule[0]]
-	if theirs.low or now >= theirs.startup or gap > _reach(mine, sim.chars[1 - side]) - 20 or not _ready(me, mine):
+	if theirs.low or now >= theirs.startup or gap > _reach(mine, sim.chars[foe]) - 20 or not _ready(me, mine):
 		return false
 	if rng.randf() >= _odds(rule, 1):
 		return false
@@ -349,9 +403,9 @@ func _opening(sim: RefCounted, me: Dictionary, seen: Dictionary, gap: int) -> in
 			var then: Dictionary = Sim.character(_code).moves[r.get_slice(" ", 1)]
 			need = first.startup + first.active + then.startup
 			if gap > 170 and free > need and _begin(me, r):
-				return _follow(sim, me, seen, gap, Sim.RIGHT if sim.fighters[1 - side].x >= me.x else Sim.LEFT)
+				return _follow(sim, me, seen, gap, Sim.RIGHT if sim.fighters[foe].x >= me.x else Sim.LEFT)
 		if _plan_route(sim, me, gap, free):
-			return _follow(sim, me, seen, gap, Sim.RIGHT if sim.fighters[1 - side].x >= me.x else Sim.LEFT)
+			return _follow(sim, me, seen, gap, Sim.RIGHT if sim.fighters[foe].x >= me.x else Sim.LEFT)
 	# 對空
 	if seen.y < -20 and gap < 230 and seen.act != "hurt" and _roll("air%d" % (sim.time_left / 40), level.antiair):
 		var best := ""
@@ -364,7 +418,7 @@ func _opening(sim: RefCounted, me: Dictionary, seen: Dictionary, gap: int) -> in
 				best = id
 		if best != "" and top >= 150:
 			_start([best])
-			return _follow(sim, me, seen, gap, Sim.RIGHT if sim.fighters[1 - side].x >= me.x else Sim.LEFT)
+			return _follow(sim, me, seen, gap, Sim.RIGHT if sim.fighters[foe].x >= me.x else Sim.LEFT)
 	return -1
 
 # ---- 平常 ----
@@ -438,7 +492,7 @@ func _neutral(sim: RefCounted, me: Dictionary, seen: Dictionary, gap: int, towar
 # 挑一套打得到的招：優先連招表，傷害越高越常選；free = 對手還有幾 tick 不能動
 func _plan_route(sim: RefCounted, me: Dictionary, gap: int, free: int) -> bool:
 	var code: String = sim.chars[side]
-	var foe: String = sim.chars[1 - side]
+	var foe: String = sim.chars[foe]
 	var moves: Dictionary = Sim.character(code).moves
 	var use_ult: bool = me.meter >= Sim.METER_STOCK and me.buff != "invincible" and rng.randf() < level.ult
 	var options: Array = []
