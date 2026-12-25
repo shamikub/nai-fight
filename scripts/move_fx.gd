@@ -35,7 +35,7 @@ static func has(code: String) -> bool:
 
 static func shot(arena: Node2D, i: int, phase: Array, mouth: Vector2) -> Shot:
 	var f: Dictionary = arena.snap.f[i]
-	var o: Dictionary = arena.snap.f[1 - i]
+	var o: Dictionary = arena.snap.f[f.foe if arena.melee() else 1 - i]
 	var s := Shot.new()
 	s.code = arena.snap.chars[i]
 	s.move = f.move

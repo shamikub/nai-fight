@@ -41,11 +41,13 @@ const BOTTOM := 712.0
 var spots := {}      # 改過的鍵：代號 -> Vector3(x, y, 大小倍率)；沒改過的用預設
 var opacity := 1.0
 var stocks := 0      # 可用的怒氣格數
-var cooldown := 0.0  # 遠程剩下的冷卻比例（0 = 可用）
+var cooldowns := {}  # 鍵 -> 剩下的冷卻比例（0 = 可用），只有遠程和技能
 var margin := 0.0    # 寬螢幕時左半邊的鍵往左、右半邊的鍵往右移多少
 var duo := false     # 雙人換角才有換人鍵
 var swap_ready := 1.0  # 換人冷卻進度（1 = 可用，隊友倒下後是 0）
 var _touches := {}       # 手指 -> 螢幕位置
+var _tapped := []        # 上次 take() 之後新按下的鍵
+var _drawn := []         # 畫面上目前的樣子
 var keyboard := not DisplayServer.is_touchscreen_available()  # 在按鍵上標出鍵盤鍵位
 var _stick_finger := -1  # 控制方向的手指，滑出圓圈仍然算方向
 
@@ -155,8 +157,24 @@ func button_at(pos: Vector2) -> int:
 			best = btn[0]
 	return best
 
-func bits() -> int:
-	var held := []
+# 每個 tick 呼叫一次：現在按著的，加上這段時間按過又放開的（畫面慢時，快速點一下也不會漏掉）
+func take() -> int:
+	var out := bits(_tapped)
+	_tapped.clear()
+	return out
+
+# 冷卻、怒氣、按下的鍵有變才重畫
+func refresh() -> void:
+	var now := [bits(), cooldowns.values(), stocks, swap_ready, keyboard, _touches.values(), duo, margin, opacity, spots]
+	if now != _drawn:
+		_drawn = now
+		queue_redraw()
+
+func show_cooldowns(code: String, f: Dictionary) -> void:
+	cooldowns = {Sim.SHOT: Sim.cooldown_left(code, f, "shot"), Sim.SK1: Sim.cooldown_left(code, f, "sk1"), Sim.SK2: Sim.cooldown_left(code, f, "sk2")}
+
+func bits(tapped := []) -> int:
+	var held := tapped.duplicate()
 	for finger in _touches:
 		var pos: Vector2 = _touches[finger]
 		held.append(_stick_at(pos) if finger == _stick_finger else button_at(pos))
@@ -188,12 +206,15 @@ static func combine(held: Array) -> int:
 func _input(event: InputEvent) -> void:
 	if event is InputEventScreenTouch or event is InputEventKey:  # 有觸控又有鍵盤的電腦：跟著最後用的那個
 		keyboard = event is InputEventKey
+	if event is InputEventKey and event.pressed and not event.echo and visible and KEYS.has(event.physical_keycode):
+		_tapped.append(KEYS[event.physical_keycode])
 	if event is InputEventScreenTouch:
 		if event.pressed and visible:
 			var pos: Vector2 = make_input_local(event).position
 			_touches[event.index] = pos
 			if _stick_finger == -1 and _grabs_stick(pos):
 				_stick_finger = event.index
+			_tapped.append(_stick_at(pos) if _stick_finger == event.index else button_at(pos))
 		else:
 			_touches.erase(event.index)
 			if event.index == _stick_finger:
@@ -205,6 +226,7 @@ func _input(event: InputEvent) -> void:
 
 func clear() -> void:
 	_touches.clear()
+	_tapped.clear()
 	_stick_finger = -1
 
 func _draw() -> void:
@@ -233,7 +255,7 @@ func _draw() -> void:
 			PadSkin.shown(self, ICONS[btn[0]], duo)
 			continue
 		var ult: bool = btn[0] == Sim.ULT
-		var ready_part := 1.0 - cooldown if btn[0] == Sim.SHOT else (1.0 if not ult or stocks > 0 else 0.0)
+		var ready_part := (1.0 if stocks > 0 else 0.0) if ult else 1.0 - float(cooldowns.get(btn[0], 0.0))
 		PadSkin.button(self, at, r, btn[1], ICONS[btn[0]], btn[4], pressed.has(btn[0]), ready_part, stocks if ult else -1, opacity)
 		_cap(btn[0], pressed)
 

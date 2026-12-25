@@ -31,7 +31,7 @@ func reset() -> void:
 	_bubbles.clear()
 
 func show_bubble(side: int, id: int) -> void:
-	if id >= 0 and id < TEXTS.size() and (side == 0 or side == 1):
+	if id >= 0 and id < TEXTS.size() and side >= 0 and side < 3:
 		_bubbles[side] = [id, Time.get_ticks_msec() + BUBBLE_MS]
 
 func _cooling() -> bool:
@@ -88,13 +88,15 @@ func _draw() -> void:
 		if now >= _bubbles[side][1]:
 			_bubbles.erase(side)
 			continue
+		if side >= arena.snap.f.size():
+			continue
 		var f: Dictionary = arena.snap.f[side]
 		var head: Vector2 = arena.transform * Vector2(f.x, FLOOR + f.y - 250)  # 跟著鏡頭走
 		var text: String = TEXTS[_bubbles[side][0]]
 		var width := Kit.text_width(text, 30, 900) + 48
 		var tip := Vector2(clampf(head.x, width / 2 + 10, Kit.W - 10 - width / 2), maxf(head.y - 24, 236.0))  # 不蓋住血條
 		var box := Rect2(tip + Vector2(-width / 2, -76), Vector2(width, 60))
-		var col: Color = Kit.COLORS[arena.snap.chars[side]]
+		var col: Color = arena.seat_color(side)
 		draw_colored_polygon(Kit.cut(box, 14), Color(0.96, 0.99, 1.0, 0.97))
 		Kit.outline(self, Kit.cut(box, 14), col, 4.0)
 		draw_colored_polygon(PackedVector2Array([tip + Vector2(-13, -16), tip + Vector2(13, -16), tip]), col)

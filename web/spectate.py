@@ -146,8 +146,8 @@ class Hub(asyncio.DatagramProtocol):
             msg = json.loads(text)
             match = int(msg["m"])
             s = msg["s"]
-            info = {"id": match, "names": [str(n) for n in msg["names"][:2]], "chars": s["chars"],
-                    "round": s["round"], "wins": [f["wins"] for f in s["f"]], "duo": bool(s.get("teams")),
+            info = {"id": match, "names": [str(n) for n in msg["names"][:3]], "chars": s["chars"],
+                    "round": s["round"], "wins": [f["wins"] for f in s["f"]], "duo": bool(s.get("teams")), "melee": len(s["f"]) > 2,
                     "paused": bool(msg.get("hold", [0])[0])}
         except (ValueError, KeyError, TypeError, UnicodeError):
             return

@@ -211,6 +211,9 @@ function tinted(texture, src, tint) {
   return [brush, 0, 0, w, h];
 }
 
+// 倒下的人站的位置：畫面左右兩邊；鏡頭拉近時也留在畫面裡（arena.gd 的 _bench）
+const benchAt = (f, cam) => [((f.x < 640 ? 70 : 1210) - cam.x) / cam.zoom, (400 - cam.y) / cam.zoom];
+
 function drawFighter(snap, i, look, hurt) {
   const f = snap.f[i], code = snap.chars[i], atlas = atlasOf(code), d = f.face;
   let texture = atlas.texture;
@@ -229,10 +232,18 @@ function drawFighter(snap, i, look, hurt) {
   let tint = hurt > 0 ? [2.2, 0.9, 0.9] : f.meter >= MAX_METER ? [1.12, 1.12, 1.18] : [1, 1, 1];
   if (f.slow > 0) tint = tint.map((v, k) => v * [0.62, 0.9, 0.55][k]);
   if (f.frozen > 0) tint = tint.map((v, k) => v * [0.55, 0.7, 1.5][k]);
+  if (f.safe > 0 && f.act !== "knockdown") alpha *= 0.6 + 0.4 * (Math.trunc(look.clock * 14) % 2);  // 起身保護中打不到：閃爍
+  let foot = [f.x + o.x, y];
+  if (f.act === "out") {
+    foot = benchAt(f, look.camera);
+    o.sx = o.sy = 0.6 / look.camera.zoom;
+    tint = [0.5, 0.55, 0.7];
+    alpha = 0.85;
+  }
   const draw = (dx, a, colour) => {
     const from = colour.some((v) => v !== 1) ? tinted(texture, part.src, colour) : [texture, ...part.src];
     c.save();
-    c.translate(f.x + o.x + dx, y);
+    c.translate(foot[0] + dx, foot[1]);
     c.rotate(o.rot);
     c.scale(o.sx * flip, o.sy);
     c.globalAlpha = clamp(a, 0, 1);

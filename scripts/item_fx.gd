@@ -67,9 +67,9 @@ static func over(c: CanvasItem, snap: Dictionary, clock: float) -> void:
 		return
 	var inside := []
 	for f in snap.f:
-		if f.y == 0 and f.down == 0 and absf(f.x - it.x) <= Sim.ITEM_R / float(Sim.SUB):
+		if f.y == 0 and f.down == 0 and f.get("out", 0) == 0 and absf(f.x - it.x) <= Sim.ITEM_R / float(Sim.SUB):
 			inside.append(f)
-	if inside.size() == 2:  # 兩人都在圈內：誰都撿不到
+	if inside.size() > 1:  # 兩人以上在圈內：誰都撿不到
 		Kit.text(c, "搶奪中！", Vector2(it.x - 120, FLOOR - 290 + sin(clock * 14.0) * 3.0), 32, Kit.HOT.lerp(Color.WHITE, 0.4), 240, HORIZONTAL_ALIGNMENT_CENTER, 900, true, 8)
 	for f in snap.f:
 		if f.pick <= 0:

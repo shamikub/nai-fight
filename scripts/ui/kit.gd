@@ -12,6 +12,8 @@ const INK := Color(0.015, 0.035, 0.08)
 const TEXT := Color(0.92, 0.97, 1.0)
 const DIM := Color(0.6, 0.73, 0.86)
 
+const SEATS := [Color(0.3, 0.72, 1.0), Color(1.0, 0.36, 0.42), Color(1.0, 0.84, 0.25)]  # 大亂鬥各座位的顏色：三人選同一隻也分得出來
+
 const NAMES := {"xiao": "小奶蛙", "wa": "奶蛙", "dan": "奶蛋", "shu": "奶鼠",
 	"ba": "奶霸", "shi": "奶屎", "gema": "奶格瑪", "dou": "奶豆"}
 const COLORS := {"xiao": Color(1.0, 0.6, 0.16), "wa": Color(0.24, 1.0, 0.58),
