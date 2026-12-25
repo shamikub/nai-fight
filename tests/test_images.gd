@@ -38,6 +38,8 @@ func _paths() -> Array:
 		list.append("res://assets/chars/%s_front.png" % code)
 	for key in Data.SHEETS:
 		list.append("res://assets/result/%s.webp" % key)
+	for kind in Sim.ITEMS:  # 道具生效時身上的光環
+		list.append("res://assets/items/aura_%s.png" % kind)
 	return list
 
 # 回傳 [PSNR, 色差超過 24 的像素比例]。兩邊都先乘上透明度，全透明處的顏色不算。

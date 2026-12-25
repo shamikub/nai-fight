@@ -8,6 +8,6 @@
 | `power.png` | 512x512 | 同款膠囊，紅橘色拳頭加火焰 |
 | `invincible.png` | 512x512 | 同款膠囊，金色盾牌加星星 |
 | `beam.png` | 256x720 | 落點的白色光柱，往上淡出；底部中央對準落點，遊戲會染色 |
-| `aura_range.png`、`aura_power.png`、`aura_invincible.png` | 768x768 | 身上特效，SHAM-96 才會用到 |
+| `aura_range.png`、`aura_power.png`、`aura_invincible.png` | 768x768 | 道具生效時身上的光環，畫在角色後面。腳底在 (384, 720)，中間約 330x340 留空給角色站 |
 
 手機版放進來後要重新匯出 App；網頁觀戰重新整理就看得到。

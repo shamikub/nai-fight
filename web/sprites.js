@@ -211,6 +211,24 @@ function tinted(texture, src, tint) {
   return [brush, 0, 0, w, h];
 }
 
+// 道具的輪廓光：角色圖的形狀填成單一顏色，往八個方向各偏一點。同一格動作只算一次，換格才重畫
+const edges = [];
+function edgeOf(i, key, texture, src, col, width) {
+  const m = Math.ceil(width) + 1, w = Math.ceil(src[2]), h = Math.ceil(src[3]);
+  const e = edges[i] || (edges[i] = { key: "", canvas: document.createElement("canvas"), m: 0 });
+  if (e.key === key) return e;
+  e.key = key;
+  e.m = m;
+  e.canvas.width = w + m * 2;  // 設大小會順便清空
+  e.canvas.height = h + m * 2;
+  const g = e.canvas.getContext("2d");
+  for (let k = 0; k < 8; k++) g.drawImage(texture, ...src, m + Math.cos((k * TAU) / 8) * width, m + Math.sin((k * TAU) / 8) * width, w, h);
+  g.globalCompositeOperation = "source-in";
+  g.fillStyle = rgb(col);
+  g.fillRect(0, 0, e.canvas.width, e.canvas.height);
+  return e;
+}
+
 function drawFighter(snap, i, look, hurt) {
   const f = snap.f[i], code = snap.chars[i], atlas = atlasOf(code), d = f.face;
   let texture = atlas.texture;
@@ -229,18 +247,27 @@ function drawFighter(snap, i, look, hurt) {
   let tint = hurt > 0 ? [2.2, 0.9, 0.9] : f.meter >= MAX_METER ? [1.12, 1.12, 1.18] : [1, 1, 1];
   if (f.slow > 0) tint = tint.map((v, k) => v * [0.62, 0.9, 0.55][k]);
   if (f.frozen > 0) tint = tint.map((v, k) => v * [0.55, 0.7, 1.5][k]);
-  const draw = (dx, a, colour) => {
-    const from = colour.some((v) => v !== 1) ? tinted(texture, part.src, colour) : [texture, ...part.src];
+  const place = (dx, a, paint) => {
     c.save();
     c.translate(f.x + o.x + dx, y);
     c.rotate(o.rot);
     c.scale(o.sx * flip, o.sy);
     c.globalAlpha = clamp(a, 0, 1);
-    c.drawImage(...from, part.box[0], part.box[1] + o.pivot, part.box[2], part.box[3]);
+    paint();
     c.restore();
+  };
+  const [bx, by, bw, bh] = [part.box[0], part.box[1] + o.pivot, part.box[2], part.box[3]];
+  const draw = (dx, a, colour) => {
+    const from = colour.some((v) => v !== 1) ? tinted(texture, part.src, colour) : [texture, ...part.src];
+    place(dx, a, () => c.drawImage(...from, bx, by, bw, bh));
   };
   if (["sk1", "ult", "sk2"].includes(f.move)) {  // 殘影
     for (const k of [2, 1]) draw(-d * 30 * k, (0.1 * alpha) / k, COLORS[code].map((v) => v / 255));
+  }
+  const glowing = alpha * auraAlpha(f);
+  if (glowing > 0) {  // 畫在角色本身下面，只露出邊
+    const e = edgeOf(i, [code, atlas.still, name, f.buff].join(), texture, part.src, EDGE[f.buff], EDGE_WIDTH / ATLAS_SCALE), m = e.m * ATLAS_SCALE;
+    place(0, glowing, () => c.drawImage(e.canvas, bx - m, by - m, bw + m * 2, bh + m * 2));
   }
   draw(0, alpha, tint);
 }

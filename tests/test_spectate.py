@@ -202,6 +202,10 @@ def unit():
     held = [eval(re.search(r"\bITEM_TICKS(?: :=| =) \{(.+?)\}", text).group(1).replace("TICKS", "60").join(["dict(", ")"]).replace('"', "").replace(":", "="))
             for text in (sim, js)]
     check(held[0] == held[1], f"道具持續時間和 sim.gd 一致 {held}")
+    item_fx = (ROOT / "scripts/item_fx.gd").read_text(encoding="utf-8")
+    for name in ["AURA_BLINK", "EDGE_WIDTH"]:
+        found = [re.search(rf"\b{name}(?: :=| =) ([0-9.]+)", text).group(1) for text in (item_fx, js)]
+        check(found[0] == found[1], f"身上特效 {name} 和 item_fx.gd 一致 {found}")
     check("innerHTML" not in js, "頁面不用 innerHTML")
 
     # .dockerignore 先排除全部再放行：兩個映像要 COPY 的東西都要放得進建置內容

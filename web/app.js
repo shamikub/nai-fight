@@ -763,6 +763,7 @@ function frame(now) {
   drawItemUnder(snap, view.clock);
   c.globalCompositeOperation = "source-over";
   drawItem(snap, view.clock);
+  drawAuras(snap, view);
   for (const i of [1 - view.front, view.front]) drawFighter(snap, i, view, view.hurt[i]);
   drawSolids(snap, view);
   c.globalCompositeOperation = "lighter";

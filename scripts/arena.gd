@@ -35,6 +35,8 @@ var _fx: Node2D       # 角色前面的特效
 var _over: Node2D     # 招式光效
 var _marker: Node2D
 var _item: Node2D     # 地上的道具，在角色後面
+var _edges: Array[Node2D] = []
+var _aura: Node2D     # 道具生效時身上的光環，在兩隻角色後面
 var _item_top: Node2D # 道具的預告和撿取進度，在最上面
 var _tongue: Node2D   # 奶蛙的舌頭、泥漿和藤蔓：不發光、要蓋在兩隻角色上面
 var _shake := 0.0
@@ -68,9 +70,16 @@ func _ready() -> void:
 		if not snap.is_empty():
 			ItemFx.pickup(c, snap, _clock))
 	add_child(_item)
+	_aura = Layer.new(_draw_auras)
+	add_child(_aura)
 	for i in 2:
 		var n := Layer.new(_draw_fighter.bind(i))
 		_fighters.append(n)
+		var edge := Layer.new(_draw_fighter.bind(i, true))  # 道具的輪廓光，畫在這隻的下面
+		edge.material = ItemFx.edge_material()
+		edge.show_behind_parent = true
+		n.add_child(edge)
+		_edges.append(edge)
 		add_child(n)
 	_tongue = Layer.new(_draw_tongues)
 	add_child(_tongue)
@@ -99,7 +108,7 @@ func reset() -> void:
 	_land = [0.0, 0.0]
 	_turn = [0.0, 0.0]
 	_fx.clear()
-	for n in _fighters + [_tongue]:  # 丟掉舊的繪圖指令，裡面的角色貼圖可能已經釋放
+	for n in _fighters + _edges + [_tongue, _aura]:  # 丟掉舊的繪圖指令，裡面的角色貼圖可能已經釋放
 		n.queue_redraw()
 
 # ---- 事件：比較前後兩格狀態 ----
@@ -120,6 +129,8 @@ func show_state(new_snap: Dictionary) -> void:
 		return
 	if snap.item.phase == 1 and _prev.item.phase != 1:  # 道具預告
 		sfx.play("item")
+		if ItemArt.has_image("aura_" + snap.item.kind):  # 先讀好，撿到時才不會頓
+			Kit.image(ItemArt.FOLDER % ("aura_" + snap.item.kind))
 	for i in 2:
 		var f: Dictionary = snap.f[i]
 		var p: Dictionary = _prev.f[i]
@@ -247,9 +258,9 @@ func _process(delta: float) -> void:
 	position = Vector2(640.0 - cx * _zoom, FLOOR * (1.0 - _zoom)) + Vector2(randf_range(-1, 1), randf_range(-1, 1)) * _shake * 0.6
 	if not _fighters.is_empty():
 		queue_redraw()
-		for n in [_under, _item, _tongue, _over, _marker, _item_top]:
+		for n in [_under, _item, _aura, _tongue, _over, _marker, _item_top]:
 			n.queue_redraw()
-		for n in _fighters:
+		for n in _fighters + _edges:
 			n.queue_redraw()
 
 # ---- 場地 ----
@@ -415,10 +426,23 @@ func _pose(i: int, drawn: bool) -> Dictionary:
 		o.rot = d * (0.3 if not kick else -0.5) * maxf(go, wind)
 	return o
 
-func _draw_fighter(c: CanvasItem, i: int) -> void:
+func _draw_auras(c: CanvasItem) -> void:
+	if snap.is_empty():
+		return
+	for i in snap.f.size():
+		var f: Dictionary = snap.f[i]
+		if f.buff == "":
+			continue
+		var atlas := SpriteAtlas.of(snap.chars[i])
+		if atlas.loaded():
+			ItemFx.aura(c, f, atlas.frames.idle_0[1].size, _pose(i, true).off, _clock)
+
+func _draw_fighter(c: CanvasItem, i: int, edge := false) -> void:
 	if snap.is_empty():
 		return
 	var f: Dictionary = snap.f[i]
+	if edge and f.buff == "":
+		return
 	var code: String = snap.chars[i]
 	var atlas := SpriteAtlas.of(code)
 	if not atlas.loaded():  # 背景讀圖中（開場倒數期間），下一格再畫
@@ -445,6 +469,9 @@ func _draw_fighter(c: CanvasItem, i: int) -> void:
 		tint.a = 0.55 + 0.45 * float(int(_clock * 14.0) % 2)
 	if f.move != "":
 		tint.a *= MoveFx.alpha(code, f.move, _phase(f, Sim.character(code).moves[f.move]))
+	if edge:
+		ItemFx.edge(c, f, atlas.texture, part[0], rect, origin, o.rot, o.scale * flip, tint.a)
+		return
 	if f.move in ["sk1", "ult", "sk2"]:  # 殘影
 		for k in [2, 1]:
 			c.draw_set_transform(origin + Vector2(-d * 30 * k, 0), o.rot, o.scale * flip)
