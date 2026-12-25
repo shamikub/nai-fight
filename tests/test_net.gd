@@ -222,6 +222,12 @@ func _init() -> void:
 	check(saved != s.save_state(), "存下的狀態不會被之後的 step 改到")
 
 	check_feed()
+	var Net := preload("res://scripts/net.gd")
+	var count: int = preload("res://scripts/ui/emote.gd").TEXTS.size()
+	check(Net.emote_allowed(0, -Net.EMOTE_GAP_MS, 0), "嗆聲：開局第一次放行")
+	check(not Net.emote_allowed(0, 1000, 1000 + Net.EMOTE_GAP_MS - 1), "嗆聲：限頻時間內擋掉")
+	check(Net.emote_allowed(count - 1, 1000, 1000 + Net.EMOTE_GAP_MS), "嗆聲：時間到就能再嗆")
+	check(not Net.emote_allowed(-1, 0, 99999) and not Net.emote_allowed(count, 0, 99999), "嗆聲：不存在的台詞擋掉")
 
 	print("failures=%d" % failures)
 	quit(1 if failures else 0)

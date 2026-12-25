@@ -41,5 +41,5 @@ func _draw() -> void:
 	if fps <= 0.0:
 		return
 	var line := "每秒 %d 格　最慢 %d ms" % [roundi(fps), roundi(worst_ms)]
-	draw_rect(Rect2(525, 690, 230, 28), Color(0, 0.01, 0.04, 0.75))
-	Kit.text(self, line, Vector2(525, 710), 18, Kit.GREEN if worst_ms < 34.0 else Color(1.0, 0.62, 0.5), 230, HORIZONTAL_ALIGNMENT_CENTER, 700)
+	draw_rect(Rect2(376, 688, 222, 28), Color(0, 0.01, 0.04, 0.75))
+	Kit.text(self, line, Vector2(376, 708), 18, Kit.GREEN if worst_ms < 34.0 else Color(1.0, 0.62, 0.5), 222, HORIZONTAL_ALIGNMENT_CENTER, 700)

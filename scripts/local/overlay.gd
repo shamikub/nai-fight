@@ -181,12 +181,14 @@ func _point() -> void:
 		return
 	var mv: Dictionary = Sim.character(session.chars[0]).moves[id]
 	var width := 4.0 + sin(_t * 9.0)
-	if mv.stance == "air" and session.sim.fighters[0].y == 0:
-		draw_arc(Pad.STICK + Vector2(-pad.margin, -Pad.STICK_R * 0.7), 34, 0, TAU, 32, Kit.GOLD, width, true)
-		return
-	for btn in Pad.BUTTONS:
-		if btn[0] == mv.button:
-			draw_arc(btn[2] + Vector2(pad.margin, 0), btn[3] + 9, 0, TAU, 48, Kit.GOLD, width, true)
+	# 位置跟著玩家自己調過的按鍵配置
+	var key: int = mv.button
+	var at: Vector2 = pad.on_screen(key)
+	var radius: float = pad.radius(key) + 9
+	if mv.stance == "air" and session.sim.fighters[0].y == 0:  # 要先跳：圈搖桿上緣
+		at = pad.on_screen(Pad.STICK_ID) + Vector2(0, -pad.radius(Pad.STICK_ID) * 0.7)
+		radius = 34.0
+	draw_arc(at, radius, 0, TAU, 48, Kit.GOLD, width, true)
 
 func _draw_menu() -> void:
 	var wide := get_viewport_rect().size.x

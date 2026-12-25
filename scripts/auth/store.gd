@@ -17,6 +17,9 @@ func open(path: String) -> bool:
 	names = json.data
 	return true
 
+func path() -> String:
+	return _path
+
 func remember(id: String, name: String) -> void:
 	if names.get(id) == name or (not names.has(id) and names.size() >= MAX_PLAYERS):
 		return

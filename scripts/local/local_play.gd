@@ -59,6 +59,7 @@ func start(mode: String, chars: Array) -> void:
 	app.arena.visible = true
 	app.music.play(Music.STAGES[_stage % Music.STAGES.size()])
 	app.pad.duo = false
+	app.side = 0  # 震動用它分「打人」和「被打」（main.gd）
 	app.hud.side = 0
 	app.hud.endless = session.training
 	app.hud.ping_ms = -1
