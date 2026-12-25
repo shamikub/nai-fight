@@ -3,6 +3,7 @@ WORKDIR /srv
 COPY web web
 COPY data/moves data/moves
 COPY assets/chars assets/chars
+COPY assets/audio assets/audio
 COPY assets/stages assets/stages
 COPY assets/fonts assets/fonts
 RUN useradd -m web

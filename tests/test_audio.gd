@@ -49,6 +49,12 @@ func _files() -> void:
 			var heavy := _wave(code + "_" + kind + "_h")
 			check(_peak(heavy) > _peak(light) * 1.4 and heavy.size() > light.size() * 1.4, "%s %s 輕重分不出來" % [code, kind])
 
+# 網頁觀戰的共通音效要和啟動時合成的一樣；不一樣就重跑 tools/audio/export_common.gd
+func _web(sfx: Node) -> void:
+	for key in ["block", "jump", "charge", "ko", "go"]:
+		var file := FileAccess.get_file_as_bytes("res://web/sfx/common_%s.wav" % key)
+		check(file.size() > 44 and file.slice(44, 44 + sfx._sounds[key].data.size()) == sfx._sounds[key].data, "web/sfx/common_%s.wav 和 sfx.gd 合成的不同" % key)
+
 func _step(sim: RefCounted, arena: Node2D, input: int) -> void:
 	tick += 1
 	arena.sfx._last.clear()  # 測試跑得比實際快，不套用重複播放的間隔
@@ -202,6 +208,7 @@ func _run() -> void:
 	await process_frame
 	arena.sfx.played.connect(func(key): heard.append([tick, key]))
 	_files()
+	_web(arena.sfx)
 	_timing(arena)
 	await _stacking(arena, music)
 	await _seam(music)

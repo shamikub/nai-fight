@@ -15,6 +15,19 @@ Android 1v1 線上格鬥（Godot 4.8）。使用 rollback netcode：手機立即
 玩家 ID 和暱稱存在 volume `players`（`docker compose down -v` 會一併刪掉）。
 不用 Docker 時，用環境變數 `NAIJIA_DATA` 指定存檔位置。
 
+### 註冊密碼
+
+不想讓陌生人加入，就設一組密碼。在 `docker-compose.yml` 旁邊的 `.env` 寫一行（這個檔案不進 git），再執行 `docker compose up -d`：
+
+    NAIJIA_PASSWORD='換成你的密碼'
+
+- 新玩家第一次連線要輸入，輸對才註冊。**已經註冊過的人不用輸入**，之後換密碼也不會被踢掉。
+- 沒設就誰都能註冊，伺服器啟動時 log 會提醒。在沒設密碼時註冊的人，之後設了密碼仍然能進。
+- 同一來源連錯 5 次要等 30 秒，之後每錯一次加倍，最多 15 分鐘。
+- 密碼不會明文傳送。但手機連線沒有加密，錄到註冊封包的人可以離線慢慢猜，所以請用**至少 12 個字的隨機密碼**。
+- 網頁觀戰（7778）不受密碼限制。
+- 網頁版前面若是自己的 HTTPS 代理，要像 `play/Caddyfile` 一樣把來源 IP 寫進 `/ws?ip=`，否則所有瀏覽器會算成同一個來源。
+
 ### 主機規格與人數上限
 
 建議 **2 vCPU、2 GB 記憶體**，選離玩家近的機房。預設同時最多 **30 場對戰、80 人在線**；超過時新的人或新的對戰會收到「已滿」，
@@ -72,7 +85,12 @@ Godot 網頁版一定要 HTTPS。憑證有三種，由 `play` 服務依序選用
 - **任何連得到 7778 的人都能看到所有對戰和暱稱**；只想給特定人看，用防火牆限制來源 IP。
 - 不想開放就拿掉 `docker-compose.yml` 的 `web` 服務，並把 `NAIJIA_SPECTATE` 設成 `off`。
 - 不用 Docker 時，在同一台主機另外執行 `python3 web/spectate.py`（只需要 Python 3，不用安裝套件）。
-- 只有畫面，沒有音效。畫法在 `web/app.js`，改 `scripts/arena.gd`、`scripts/ui/hud.gd` 的外觀時要一起改。
+- 角色動作圖和 App 用同一份圖集（`assets/chars/<代號>.webp`＋`.json`）。換掉檔案後重新整理網頁就是新圖，不用改程式或重開 `spectate.py`；用 Docker 時要重建 `web` 映像。
+- 聲音預設關閉，按「開啟聲音」才下載和播放，瀏覽器會記住選擇。Safari 太舊不支援 ogg 時只有音效、沒有音樂。
+- 第一次看一場約下載 5.7～7.1 MB（其中字型 3 MB），開聲音再加 1.2～1.8 MB；之後沒換過的檔案不重抓。
+- 畫法：`web/app.js`（場地、HUD）、`web/sprites.js`（選動作圖）、`web/effects.js`（招式特效）、`web/sound.js`（聲音）。
+  改 `scripts/arena.gd`、`scripts/move_fx.gd`、`scripts/ui/hud.gd` 的外觀時要一起改；選圖和聲音由 `tests/test_web_view.js` 逐格比對，外觀不會自動檢查。
+- 改過 `scripts/sfx.gd` 的合成音效後，重跑 `godot --headless --path . --script tools/audio/export_common.gd`。
 
 ## 手機
 
@@ -92,7 +110,7 @@ Godot 網頁版一定要 HTTPS。憑證有三種，由 `play` 服務依序選用
 `python3 tools/moves/make_doc.py` 會印出完整招式表（按鍵、數值、特性、連招）。介面共用元件在 `scripts/ui/kit.gd`，新頁面請套用。
 「設定」可以分開調音樂和音效的音量；切到背景時聲音停住，回來接著播。
 「設定」可以開「流暢度顯示」：畫面下方顯示最近一秒的每秒格數和最慢一格的時間。
-手機、網頁與伺服器的版本要一致（目前協定版本 11）。
+手機、網頁與伺服器的版本要一致（目前協定版本 12）。
 
 ## 練習模式與電腦對手
 
@@ -119,14 +137,19 @@ naiwahub.com 未標示授權，公開散布 APK 有侵權風險。特效由程�
     GODOT=/path/to/godot tests/test_identity.sh
     GODOT=/path/to/godot node tests/web_e2e.js https://localhost:7443/ 127.0.0.1:7777   # 真的瀏覽器對原生客戶端，要先 docker compose up，需要 playwright-core
 
-`run.sh` 包含模擬規則、回滾一致性、大廳邀請、網頁觀戰、模擬延遲與掉包的測試，以及實際走 UDP 打單挑和雙人換角
-（爛網路與網頁觀戰需要 `python3`）。
+`run.sh` 包含模擬規則、回滾一致性、大廳邀請、註冊密碼、網頁觀戰、模擬延遲與掉包的測試，以及實際走 UDP 打單挑和雙人換角
+（爛網路與網頁觀戰需要 `python3`，網頁觀戰的逐格比對需要 `node`）。
 
 改了角色圖、招式或按鍵後，逐一截圖看過（需要 `xvfb-run`）：
 
     xvfb-run -a godot --path . --rendering-driver opengl3 --audio-driver Dummy --script tests/preview_buttons.gd -- 輸出目錄 [角色,...] [寬x高]
 
 它用觸控事件按過每個鍵和連招，畫格一換就截圖；有動作圖沒出現過、或按鍵出錯招就會失敗。八隻約 1,150 張。
+
+網頁觀戰和手機並排比對（八隻六招，要先開 `web/spectate.py`，需要 playwright-core）：
+
+    xvfb-run -a godot --path . --rendering-driver opengl3 --audio-driver Dummy --script tests/preview_web.gd -- 輸出目錄
+    node tests/preview_web.js 輸出目錄 http://127.0.0.1:7778
 
 效能量測（不在 `run.sh` 裡）：
 
@@ -148,7 +171,7 @@ naiwahub.com 未標示授權，公開散布 APK 有侵權風險。特效由程�
 
 ## 目前限制
 
-- 不用帳號：知道伺服器位址的人都能取暱稱加入；暱稱可以重複。
+- 不用帳號：沒設註冊密碼時，知道伺服器位址的人都能取暱稱加入；暱稱可以重複。
 - 身分綁在手機上，移除 App 或清除資料就會變成新玩家，也無法換手機帶走。
 - 手機的遊戲連線沒有加密：驗證只保證私鑰持有人在連線當下在場，不防能竄改網路封包的人，
   也不防惡意伺服器把挑戰轉給別台伺服器。
