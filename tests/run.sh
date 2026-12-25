@@ -18,6 +18,10 @@ export NAIJIA_SPECTATE=localhost:$((PORT + 2))  # 用主機名稱，和 docker c
 lobby_log=$(mktemp)
 "$G" --headless --path . --script tests/test_lobby.gd 2>&1 | tee "$lobby_log"
 ! grep -E 'SCRIPT ERROR' "$lobby_log"
+for mixed in "" --mixed; do
+	"$G" --headless --path . --script tests/test_ring.gd -- $mixed 2>&1 | tee "$lobby_log"
+	! grep -E 'SCRIPT ERROR' "$lobby_log"
+done
 # 同樣的情境，手機（UDP）和瀏覽器（WebSocket）混在同一個大廳
 "$G" --headless --path . --script tests/test_lobby.gd -- --mixed 2>&1 | tee "$lobby_log"
 ! grep -E 'SCRIPT ERROR' "$lobby_log"
@@ -138,6 +142,26 @@ for f in a b; do
 	grep -q 'test: back in lobby' "$log/$f"
 done
 ! grep -E 'SCRIPT ERROR|^ERROR' "$log/server" "$log/a" "$log/b"
+
+# 擂台走完整畫面流程：三支手機排隊，打兩場，沒上場的那支在手機上重算觀看
+timeout 200 "$G" --headless --path . -- --test-client "127.0.0.1:$PORT" --name 擂主 --ring open >"$log/a" 2>&1 &
+a=$!
+sleep 1
+timeout 200 "$G" --headless --path . -- --test-client "127.0.0.1:$PORT" --name 挑戰 --ring join >"$log/b" 2>&1 &
+b=$!
+sleep 1
+timeout 200 "$G" --headless --path . -- --test-client "127.0.0.1:$PORT" --name 排隊 --ring join >"$log/c" 2>&1
+wait $a
+wait $b
+echo "== 擂台"
+grep -h -E '^test: (watch|ended|left|names)' "$log/a" "$log/b" "$log/c"
+grep -q 'test: ring pos=0 size=3 streak=2' "$log/a"
+for f in a b c; do grep -q 'test: left ring' "$log/$f"; done
+for f in b c; do  # 觀看端重算出來的結果和上場的人一樣
+	seen=$(grep -o 'test: watch ended winner=0 hp=.*' "$log/$f" | sed 's/.*hp=//')
+	grep -q -F "test: ended winner=0 hp=$seen" "$log/a"
+done
+! grep -E 'SCRIPT ERROR|^ERROR' "$log/server" "$log/a" "$log/b" "$log/c"
 
 grep -E '^(match|resync|server)' "$log/server"
 ! grep -q '^resync' "$log/server"

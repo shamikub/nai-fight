@@ -7,12 +7,13 @@ const Sim := preload("res://scripts/sim.gd")
 const Match := preload("res://scripts/match.gd")
 const Gate := preload("res://scripts/auth/gate.gd")
 const Records := preload("res://scripts/records.gd")
+const Rings := preload("res://scripts/rings.gd")
 const ServerPeer := preload("res://scripts/server_peer.gd")
 const SpectateFeed := preload("res://scripts/spectate_feed.gd")
 const Emote := preload("res://scripts/ui/emote.gd")
 const ServerStats := preload("res://scripts/server_stats.gd")
 const DEFAULT_PORT := 7777
-const PROTOCOL := 11
+const PROTOCOL := 12
 const STAGES := 3
 # 斷線重連：對戰中斷線先暫停、保留座位給同一把金鑰，超時才判輸
 const SILENCE_PAUSE_MS := 2000  # 對戰中這麼久沒送輸入就暫停
@@ -35,6 +36,8 @@ const REMATCH_TIMEOUT_MS := 25000  # 含結束後約 8 秒的 K.O. 和勝負演�
 const LOBBY_EVERY_MS := 50  # 大廳狀態最多多久廣播一次
 const MODES := ["solo", "duo"]   # 單挑、雙人換角
 const OPEN_MODES := ["solo", "duo"]
+const RING_FEED_EVERY := 3  # 每幾個 physics tick 送一次確定的按鍵給排隊的人
+const IN_RING := "請先離開擂台"
 
 signal status(text: String)
 signal match_started(side: int, chars: Array, stage: int)
@@ -57,6 +60,10 @@ signal notice(text: String)
 # 打完後的再戰：{"serial", "mine", "theirs", "left_ms", "records": [自己, 對手]} 或 {"closed": 原因}
 # 回覆用 rematch.rpc_id(1, serial, 要不要)。players 第 6 欄是戰績 [勝, 敗, 平]。
 signal rematch_changed(info: Dictionary)
+# 擂台：名單在 me.rings（大廳列表）和 me.ring（自己在的那個，沒有是 {}）；排隊中看別人打用下面三個
+signal ring_watch_started(info: Dictionary)
+signal ring_watch_fed(id: int, first: int, a: PackedByteArray, b: PackedByteArray, hold: Array)
+signal ring_watch_ended(id: int, winner: int, reason: String, state: Dictionary)
 signal refused(text: String)  # 伺服器不讓這支手機上線（版本、身分）；不要自動重連
 
 var waiting := {}         # 伺服器：等待快速配對的人，模式 -> peer id
@@ -66,6 +73,7 @@ var invite_ms := INVITE_TIMEOUT_MS
 var rematches := {}       # 伺服器：剛打完、可以再戰的人，peer id -> {"serial", "peers", "mode", "yes", "until"}
 var rematch_ms := REMATCH_TIMEOUT_MS
 var records := Records.new()  # 伺服器：戰績
+var rings := Rings.new()      # 伺服器：擂台
 var _lobby_dirty := false
 var _lobby_sent := 0
 var _serial := 0
@@ -228,7 +236,7 @@ func enter_lobby(version: int, choice: String) -> void:
 	if seat.is_empty() and lobby.size() >= max_players:
 		refuse.rpc_id(id, "伺服器已滿（%d 人），請稍後再試" % max_players)
 		return
-	lobby[id] = {"char": choice, "partner": _other_than(choice), "avatar": choice}
+	lobby[id] = {"char": choice, "partner": _other_than(choice), "avatar": choice, "player": gate.players[id].id}
 	if not seat.is_empty():
 		_rejoin(seat[0], seat[1], id)
 	else:
@@ -289,6 +297,9 @@ func find_match(on: bool, mode := "solo") -> void:
 	var id := _idle_sender()
 	if id == 0 or not mode in OPEN_MODES:
 		return
+	if on and not _ring_of(id).is_empty():
+		_say(id, IN_RING)
+		return
 	if on:
 		_leave_rematch(id)  # 去排隊 = 不再戰了
 	var other: int = waiting.get(mode, 0)
@@ -319,6 +330,9 @@ func invite_player(target: int, mode: String) -> void:
 	if not lobby.has(target):
 		_say(id, "對方已離線")
 		return
+	if not _ring_of(id).is_empty():
+		_say(id, IN_RING)
+		return
 	_leave_rematch(id)  # 去邀別人 = 不再戰了
 	var mine := _invite_of(id)
 	if mine != 0:
@@ -327,7 +341,7 @@ func invite_player(target: int, mode: String) -> void:
 		else:
 			_say(id, "請先回覆或取消目前的邀請")
 		return
-	if matches.has(target) or rematches.has(target) or _invite_of(target) != 0:
+	if matches.has(target) or rematches.has(target) or _invite_of(target) != 0 or not _ring_of(target).is_empty():
 		_say(id, "對方忙線中")
 		return
 	_stop_waiting(id)
@@ -368,7 +382,7 @@ func _invite_of(id: int) -> int:
 	return 0
 
 # first 是 0 號位（邀請者），雙方各用自己在大廳選的角色
-func _start(first: int, second: int, mode := "solo") -> void:
+func _start(first: int, second: int, mode := "solo", ring := 0) -> Dictionary:
 	var peers := [first, second]
 	for id in peers:
 		invites.erase(_invite_of(id))
@@ -378,7 +392,7 @@ func _start(first: int, second: int, mode := "solo") -> void:
 			_say(id, "目前對戰場次已滿（%d 場），請稍後再試" % max_matches)
 		_close_rematch(first, "目前對戰場次已滿")
 		_push_lobby()
-		return
+		return {}
 	for id in peers:
 		rematches.erase(id)
 	var chars := []
@@ -392,7 +406,7 @@ func _start(first: int, second: int, mode := "solo") -> void:
 	var m := {"match": Match.new(sim), "peers": peers, "mode": mode, "id": _match_serial, "chars": chars,
 		"told": {}, "seen": [now, now], "heard": [false, false], "stage": _stage,
 		"away": [0, 0], "until": [0, 0], "drops": [0, 0], "used": [0, 0], "epoch": 0, "go_at": 0,
-		"emoted": [-EMOTE_GAP_MS, -EMOTE_GAP_MS],
+		"emoted": [-EMOTE_GAP_MS, -EMOTE_GAP_MS], "ring": ring, "fed": 0, "watchers": {},
 		"who": peers.map(func(p): return gate.players[p].id if gate.players.has(p) else ""),
 		"names": peers.map(func(p): return gate.players[p].name if gate.players.has(p) else "")}
 	games[m.id] = m
@@ -403,6 +417,7 @@ func _start(first: int, second: int, mode := "solo") -> void:
 	_pace()
 	_push_lobby()
 	print("match start %s" % [peers])
+	return m
 
 # 對方可能已經斷線、但事件還沒輪到處理；這時送 RPC 會噴錯
 func _reachable(id: int) -> bool:
@@ -428,7 +443,10 @@ func _send_lobby() -> void:
 	for id in lobby:
 		if gate.players.has(id):
 			var p: Dictionary = gate.players[id]
-			list.append([id, p.name, p.id.left(6), matches.has(id) or rematches.has(id), lobby[id].avatar, records.of(p.id)])
+			list.append([id, p.name, p.id.left(6), matches.has(id) or rematches.has(id), lobby[id].avatar, records.of(p.id),
+				not rings.of(p.id).is_empty()])
+	var peers := _peers_by_player()
+	var open_rings: Array = rings.rings.values().map(_ring_summary.bind(peers))
 	for entry in list:
 		var id: int = entry[0]
 		var info := {}
@@ -447,7 +465,8 @@ func _send_lobby() -> void:
 				continue
 			matches[id].told[id] = true
 		lobby_state.rpc_id(id, list, {"id": id, "char": lobby[id].char, "partner": lobby[id].partner,
-			"avatar": lobby[id].avatar, "waiting": id in waiting.values(), "invite": info})
+			"avatar": lobby[id].avatar, "waiting": id in waiting.values(), "invite": info,
+			"rings": open_rings, "ring": _ring_detail(id, peers)})
 
 func _expire_invites() -> void:
 	var now := Time.get_ticks_msec()
@@ -588,7 +607,11 @@ func _process(delta: float) -> void:
 		ping.rpc_id(1, now)
 
 func _physics_process(_delta: float) -> void:
-	if games.is_empty() or not multiplayer.is_server():
+	if not multiplayer.is_server():
+		return
+	if not rings.rings.is_empty():
+		_ring_start()
+	if games.is_empty():
 		return
 	var now := Time.get_ticks_msec()
 	for m in games.values():
@@ -598,6 +621,10 @@ func _physics_process(_delta: float) -> void:
 		if games.has(m.id):
 			_expire(m, now)
 	_ticks += 1
+	if _ticks % RING_FEED_EVERY == 0:
+		for m in games.values():
+			if m.ring != 0:
+				_ring_feed(m, now)
 	if feed != null:
 		for m in games.values():
 			# 單數、雙數場輪流送，不要全部擠在同一個 tick
@@ -683,6 +710,7 @@ func _resume(m: Dictionary) -> void:
 	m.heard = [false, false]
 	for side in 2:
 		_send_match(m, side, resume_ms)
+	m.watchers.clear()  # 輸入重排過：排隊的人重新拿一次狀態
 
 func _send_match(m: Dictionary, side: int, countdown_ms: int) -> void:
 	if m.peers[side] != 0 and _reachable(m.peers[side]):
@@ -721,8 +749,10 @@ func _finish(m: Dictionary, winner: int, reason: String) -> void:
 			if _reachable(id):
 				ended.rpc_id(id, winner, text, final)
 	records.add(m.who, winner)  # 斷線判決也算敗場，不然快輸時斷線就沒事
+	if m.ring != 0:
+		_ring_finish(m, winner, shown, final)
 	# 正常打完、兩邊都還在，才問要不要再戰
-	if reason.is_empty() and m.peers.all(func(id): return lobby.has(id) and _reachable(id)):
+	elif reason.is_empty() and m.peers.all(func(id): return lobby.has(id) and _reachable(id)):
 		_offer_rematch(m.peers, m.mode)
 	_pace()
 	_push_lobby()
@@ -731,8 +761,11 @@ func _finish(m: Dictionary, winner: int, reason: String) -> void:
 	print("match end winner=%d frame=%d resyncs=%d %s" % [winner, m.match.frame, m.match.resyncs, shown])
 
 func _on_peer_left(id: int) -> void:
+	var player := _player(id)  # gate 可能已經先清掉這個連線，玩家 ID 要從大廳資料拿
 	if not lobby.erase(id):
 		return
+	if not matches.has(id):  # 排隊中離線就讓出位置；對戰中照斷線重連規則
+		rings.leave(player)
 	_stop_waiting(id)
 	_close_rematch(id, "對方已離線", id)
 	var serial := _invite_of(id)
@@ -807,6 +840,142 @@ func _expire_rematches() -> void:
 		_close_rematch(id, "沒有等到再戰")
 	if not expired.is_empty():
 		_push_lobby()
+
+# ---- 擂台 ----
+
+func _player(id: int) -> String:
+	return lobby[id].player if lobby.has(id) else ""
+
+func _ring_of(id: int) -> Dictionary:
+	var player := _player(id)
+	return {} if player.is_empty() else rings.of(player)
+
+func _peers_by_player() -> Dictionary:
+	var out := {}
+	for id in lobby:
+		if gate.players.has(id):
+			out[gate.players[id].id] = id
+	return out
+
+# 不在線上的成員只可能是對戰中斷線的那兩位，名字從那一場拿
+func _ring_name(ring: Dictionary, player: String, peers: Dictionary) -> String:
+	if peers.has(player):
+		return gate.players[peers[player]].name
+	var m: Dictionary = games.get(ring.match, {})
+	var side: int = m.who.find(player) if not m.is_empty() else -1
+	return m.names[side] if side >= 0 else "?"
+
+func _ring_summary(ring: Dictionary, peers: Dictionary) -> Dictionary:
+	return {"id": ring.id, "size": ring.queue.size(), "full": ring.queue.size() >= Rings.MAX_MEMBERS,
+		"first": _ring_name(ring, ring.queue[0], peers), "streak": ring.streak, "fighting": ring.match != 0}
+
+func _ring_detail(id: int, peers: Dictionary) -> Dictionary:
+	var ring := _ring_of(id)
+	if ring.is_empty():
+		return {}
+	var queue := []
+	for player in ring.queue:
+		var peer: int = peers.get(player, 0)
+		queue.append({"name": _ring_name(ring, player, peers), "tag": player.left(6),
+			"avatar": lobby[peer].avatar if peer != 0 else "", "me": peer == id, "champ": player == ring.champ})
+	return {"id": ring.id, "queue": queue, "streak": ring.streak, "fighting": ring.match != 0,
+		"next_ms": maxi(0, ring.next_at - Time.get_ticks_msec()) if ring.match == 0 and queue.size() >= 2 else 0}
+
+# 開擂台、加入前：邀請和快速配對排隊都取消
+func _ring_enter(id: int) -> void:
+	_leave_rematch(id)
+	_stop_waiting(id)
+	var serial := _invite_of(id)
+	if serial != 0:
+		var v: Dictionary = invites[serial]
+		invites.erase(serial)
+		_say(v.to if v.from == id else v.from, "%s 去打擂台了" % gate.players[id].name)
+
+@rpc("any_peer", "call_remote", "reliable")
+func ring_open() -> void:
+	var id := _idle_sender()
+	if id == 0 or not _ring_of(id).is_empty():
+		return
+	_ring_enter(id)
+	rings.open(_player(id))
+	_push_lobby()
+
+@rpc("any_peer", "call_remote", "reliable")
+func ring_join(ring: int) -> void:
+	var id := _idle_sender()
+	if id == 0:
+		return
+	var problem := rings.join(ring, _player(id), Time.get_ticks_msec())
+	if problem.is_empty():
+		_ring_enter(id)
+	else:
+		_say(id, problem)
+	_push_lobby()
+
+@rpc("any_peer", "call_remote", "reliable")
+func ring_leave() -> void:
+	var id := _idle_sender()
+	if id == 0 or not rings.leave(_player(id)):
+		return
+	for m in games.values():  # 之後再加入同一場，要重新拿完整狀態
+		m.watchers.erase(id)
+	_push_lobby()
+
+# 前兩位開打：擂主（或排最前面的）是 0 號位
+func _ring_start() -> void:
+	var now := Time.get_ticks_msec()
+	var due := rings.ready(now)
+	if due.is_empty():
+		return
+	var peers := _peers_by_player()
+	for ring in due:
+		var first: int = peers.get(ring.queue[0], 0)
+		var second: int = peers.get(ring.queue[1], 0)
+		if first == 0 or second == 0 or games.size() >= max_matches:  # 場次滿了：稍後再試，不洗版
+			ring.next_at = now + rings.first_ms
+			continue
+		ring.match = _start(first, second, "solo", ring.id).id
+
+func _ring_feed(m: Dictionary, now: int) -> void:
+	var ring: Dictionary = rings.rings.get(m.ring, {})
+	if ring.is_empty():
+		return
+	var peers := _peers_by_player()
+	var frame: int = m.match.frame
+	var a: PackedByteArray = m.match.inputs[0].slice(m.fed, frame)
+	var b: PackedByteArray = m.match.inputs[1].slice(m.fed, frame)
+	var hold := _hold_of(m, now)
+	for i in range(2, ring.queue.size()):
+		var id: int = peers.get(ring.queue[i], 0)
+		if id == 0 or not _reachable(id):
+			continue
+		if not m.watchers.has(id):  # 剛加入或剛接回：給完整狀態，之後只送按鍵
+			m.watchers[id] = true
+			ring_watch.rpc_id(id, {"id": m.id, "chars": m.chars, "stage": m.stage, "names": m.names,
+				"frame": frame, "state": m.match.sim.save_state()})
+		elif not a.is_empty() or not hold.is_empty():
+			ring_watch_feed.rpc_id(id, m.id, m.fed, a, b, hold)
+	m.fed = frame
+
+func _ring_finish(m: Dictionary, winner: int, shown: String, final: Dictionary) -> void:
+	var peers := _peers_by_player()
+	for id in m.watchers:
+		if _reachable(id):
+			ring_watch_end.rpc_id(id, m.id, winner, shown, final)
+	rings.result(m.ring, winner, m.who.filter(func(p): return not peers.has(p)), Time.get_ticks_msec())
+
+@rpc("authority", "call_remote", "reliable")
+func ring_watch(info: Dictionary) -> void:
+	ring_watch_started.emit(info)
+
+@rpc("authority", "call_remote", "reliable")
+func ring_watch_feed(id: int, first: int, a: PackedByteArray, b: PackedByteArray, hold: Array) -> void:
+	_silent = 0.0
+	ring_watch_fed.emit(id, first, a, b, hold)
+
+@rpc("authority", "call_remote", "reliable")
+func ring_watch_end(id: int, winner: int, reason: String, state: Dictionary) -> void:
+	ring_watch_ended.emit(id, winner, reason, state)
 
 # ---- 手機端 ----
 

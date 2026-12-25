@@ -25,6 +25,10 @@ const Audio := preload("res://scripts/audio.gd")
 const Music := preload("res://scripts/music.gd")
 const Emote := preload("res://scripts/ui/emote.gd")
 const Rematch := preload("res://scripts/ui/rematch.gd")
+const RingPage := preload("res://scripts/ui/ring.gd")
+const RingBar := preload("res://scripts/ui/ring_bar.gd")
+const RingWatch := preload("res://scripts/ring_watch.gd")
+const WATCH_END_MS := 2500  # 看完 K.O. 再回名單
 const SETTINGS := "user://settings.cfg"
 const RETRY_MS := 5000
 
@@ -41,6 +45,10 @@ var meter: Control    # 流暢度顯示
 var show_fps := false
 var rematch_panel: Control  # 再戰一場
 var _rematch := {}    # 這場打完後伺服器給的再戰狀態
+var ring_bar: Control
+var _ring := {}       # 自己在的擂台（me.ring）；{} 代表不在
+var _watch: RefCounted  # 正在看的那一場（RingWatch）
+var _watch_left := 0  # 打完後還停留到什麼時候
 var screen := ""      # pages 的其中一頁，或 match、result
 var live: RefCounted     # 對戰中的 ClientMatch；null 代表不在對戰
 var side := 0
@@ -68,6 +76,8 @@ var _bot_played := false
 var _bot_swaps := 0       # 雙人換角測試：看到幾次換人上場
 var _bot_rematches := 0   # --rematch N：打完按 N 次再戰
 var _bot_voted := 0
+var _bot_ring := ""       # --ring open|join：開擂台或加入第一個，看到兩場打完就離開
+var _bot_ring_seen := 0
 
 func _ready() -> void:
 	net = Net.new()
@@ -100,6 +110,13 @@ func _ready() -> void:
 	net.lobby_changed.connect(_on_lobby)
 	net.notice.connect(pages.lobby.show_notice)
 	net.rematch_changed.connect(_on_rematch)
+	net.ring_watch_started.connect(_on_watch)
+	net.ring_watch_fed.connect(func(id, first, a, b, paused):
+		if _watch != null and _watch.id == id:
+			_watch.feed(first, a, b, paused))
+	net.ring_watch_ended.connect(func(id, winner, reason, state):
+		if _watch != null and _watch.id == id:
+			_watch.finish(winner, reason, state))
 	net.gate.players_announced.connect(func(names): hud.names = names)
 	_open("home")
 	if bot:
@@ -112,6 +129,7 @@ func _ready() -> void:
 		_bot_accept = "--accept" in args
 		_bot_mode = _arg(args, "--mode", "solo")
 		_bot_rematches = int(_arg(args, "--rematch", "0"))
+		_bot_ring = _arg(args, "--ring", "")
 		if "--home" in args:  # 停在首頁，只上線等邀請
 			_join()
 		else:
@@ -234,6 +252,14 @@ func _build_ui() -> void:
 	add_child(rematch_panel)
 	rematch_panel.again.connect(func(serial): net.rematch.rpc_id(1, serial, true))
 	rematch_panel.leave.connect(_leave_result)
+	ring_bar = RingBar.new()
+	add_child(ring_bar)
+	ring_bar.leave.connect(_leave_ring)
+	pages.ring = RingPage.new()
+	pages.ring.visible = false
+	add_child(pages.ring)
+	move_child(pages.ring, ring_bar.get_index())
+	pages.ring.back.connect(_leave_ring)
 	popup = Invite.new()
 	add_child(popup)
 	meter = PerfMeter.new()
@@ -263,13 +289,17 @@ func _build_ui() -> void:
 	pages.controls.changed.connect(func(level):
 		vibration = level
 		_store())
-	arena.struck.connect(func(target, kind): Haptics.play(vibration, kind, target == side))
+	arena.struck.connect(func(target, kind):
+		if screen != "watch":
+			Haptics.play(vibration, kind, target == side))
 	var lobby: Control = pages.lobby
 	lobby.open_modes = Net.OPEN_MODES
 	lobby.character_picked.connect(_pick)
 	lobby.invite_requested.connect(func(id, mode): net.invite_player.rpc_id(1, id, mode))
 	lobby.quick_match.connect(func(on, mode): net.find_match.rpc_id(1, on, mode))
 	lobby.team_picked.connect(_pick_team)
+	lobby.ring_opened.connect(func(): net.ring_open.rpc_id(1))
+	lobby.ring_joined.connect(func(id): net.ring_join.rpc_id(1, id))
 	popup.team_picked.connect(_pick_team)
 	popup.answered.connect(func(serial, yes): net.answer_invite.rpc_id(1, serial, yes))
 	popup.cancelled.connect(func(serial): net.cancel_invite.rpc_id(1, serial))
@@ -304,7 +334,7 @@ func _open(page: String) -> void:
 	net.match_live = false
 	hold.reset()
 	if page != "match":  # 對戰的曲子等知道場景再放（_on_started）
-		music.play("lobby" if page == "lobby" else "home")
+		music.play("lobby" if page in ["lobby", "ring"] else "home")
 	if page != "lobby":
 		_want_lobby = false
 	for key in pages:
@@ -320,6 +350,8 @@ func _open(page: String) -> void:
 	pad.visible = false
 	pad.clear()
 	emote.reset()
+	ring_bar.visible = false
+	arena.show_marker = true
 	_refresh_home()
 
 func _refresh_home(problem := "") -> void:
@@ -339,13 +371,15 @@ func _notification(what: int) -> void:
 	elif what in [NOTIFICATION_APPLICATION_RESUMED, NOTIFICATION_APPLICATION_FOCUS_IN]:
 		Audio.set_background(get_tree(), false)
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST:  # Android 返回鍵
-		if popup != null and popup.visible or screen == "match":
+		if popup != null and popup.visible or screen in ["match", "watch"]:
 			return
 		if screen == "result":
 			if rematch_panel.visible:
 				_leave_result()
 			return
-		if screen == "home":
+		if screen == "ring":
+			_leave_ring()
+		elif screen == "home":
 			get_tree().quit()
 		else:
 			_open(_parent(screen))
@@ -444,6 +478,10 @@ func _on_lobby(players: Array, me: Dictionary) -> void:
 	if screen == "home" and _want_lobby:
 		_open("lobby")
 	_refresh_home()
+	_apply_ring(me.get("ring", {}))
+	if bot and not _bot_ring.is_empty():
+		_bot_queue(me)
+		return
 	if bot and not _bot_played:
 		if screen == "home" and popup.visible:
 			print("test: invite on home")
@@ -452,6 +490,7 @@ func _on_lobby(players: Array, me: Dictionary) -> void:
 func _on_lost(text: String) -> void:
 	_linked = ""
 	popup.show_invite({})
+	_drop_ring()
 	if live != null and screen == "match":  # 對戰中：停在原地重連，不回首頁
 		live.lose(Time.get_ticks_msec())
 		pad.clear()
@@ -465,6 +504,7 @@ func _on_lost(text: String) -> void:
 func _on_refused(text: String) -> void:
 	_refused = true
 	_linked = ""
+	_drop_ring()
 	popup.show_invite({})
 	_offline(text)
 
@@ -477,9 +517,85 @@ func _offline(text: String) -> void:
 		_open("home")
 	_refresh_home(text)
 
+# ---- 擂台 ----
+
+# 在擂台裡就停在擂台頁或觀看畫面；離開了回大廳。自己上場時照一般對戰流程
+func _apply_ring(info: Dictionary) -> void:
+	_ring = info
+	pages.ring.update(info)
+	ring_bar.ring = info
+	if live != null or screen in ["match", "result"]:
+		return
+	if info.is_empty():
+		_watch = null
+		if screen in ["ring", "watch"]:
+			_open("lobby")
+	elif not screen in ["ring", "watch"]:
+		_open("ring")
+
+func _drop_ring() -> void:
+	_ring = {}
+	_watch = null
+
+func _leave_ring() -> void:
+	if net.online:
+		net.ring_leave.rpc_id(1)
+	else:
+		_drop_ring()
+		_open("home")
+
+func _on_watch(info: Dictionary) -> void:
+	_watch = RingWatch.new(info)
+	_watch_left = 0
+	if screen == "watch":  # 上一場剛看完或中途重拿狀態
+		_enter_watch()
+	if bot:
+		print("test: watching frame=%d" % info.frame)
+
+func _enter_watch() -> void:
+	_open("watch")
+	var chars: Array = _watch.chars
+	Kit.keep_portraits(chars)
+	arena.side = 0
+	arena.show_marker = false
+	arena.stage = _watch.stage
+	arena.visible = true
+	music.play(Music.STAGES[_watch.stage % Music.STAGES.size()])
+	hud.side = -1
+	hud.names = _watch.names
+	hud.ping_ms = net.ping_ms
+	hud.visible = true
+	ring_bar.visible = true
+	_show(_watch.sim.snapshot())
+
+func _step_watch() -> void:
+	if _watch == null:
+		if screen == "watch":
+			_open("ring")
+		return
+	if screen == "ring" and _watch.winner == -2:
+		_enter_watch()
+	var moved: bool = _watch.tick()
+	ring_bar.hold = _watch.hold
+	if moved and screen == "watch":
+		_show(_watch.sim.snapshot())
+	if _watch.winner == -2:
+		return
+	if _watch_left == 0:  # 剛播到結尾
+		_watch_left = Time.get_ticks_msec() + (WATCH_END_MS if screen == "watch" else 0)
+		if not _watch.reason.is_empty():
+			pages.lobby.show_notice(_watch.reason)
+		if bot:
+			var f: Array = _watch.sim.fighters
+			print("test: watch ended winner=%d hp=%s" % [_watch.winner, [f[0].hp, f[1].hp]])
+			_bot_saw_end()
+	elif Time.get_ticks_msec() >= _watch_left:
+		_watch = null
+
 # ---- 對戰 ----
 
 func _on_started(s: int, chars: Array, stage: int) -> void:
+	_watch = null  # 換自己上場了
 	_enter_match(s, chars, stage, hud.names)
 	_show(live.session.sim.snapshot())
 	print("test: started side=%d" % s)
@@ -556,7 +672,9 @@ func _on_ended(winner: int, reason: String, state: Dictionary) -> void:
 			print("test: duo swaps=%d ko=%d" % [_bot_swaps, int(loser.hp == 0 and loser.bench_hp == 0)])
 		if live != null:
 			print("test: side=%d ping=%dms frame=%d %s" % [side, net.ping_ms, live.session.frame, live.session.stats()])
-		if _bot_invite.is_empty() and not _bot_accept:
+		if not _bot_ring.is_empty():
+			_bot_saw_end()
+		elif _bot_invite.is_empty() and not _bot_accept:
 			_quit()
 			return
 	if screen != "match":
@@ -629,10 +747,10 @@ func _leave_result(note := "") -> void:
 		net.rematch.rpc_id(1, _rematch.serial, false)
 		net.flush()
 	_rematch = {}
-	_open("lobby" if net.online else "home")
+	_open(("lobby" if _ring.is_empty() else "ring") if net.online else "home")
 	if not note.is_empty():
 		pages.lobby.show_notice(note)
-	if bot:
+	if bot and _bot_ring.is_empty():  # 擂台的測試客戶端打完還要排隊
 		print("test: back in lobby")
 		_quit()
 
@@ -653,6 +771,8 @@ func _physics_process(_delta: float) -> void:
 	hud.ping_ms = net.ping_ms
 	pages.lobby.ping_ms = net.ping_ms
 	if live == null:
+		if screen != "match":
+			_step_watch()
 		return
 	multiplayer.poll()  # 先收對手的輸入再模擬，少一個 frame 的延遲
 	if live == null:  # poll 期間比賽可能結束了
@@ -721,6 +841,26 @@ func _quit() -> void:
 	get_tree().call_group(Audio.GROUP, "stop")
 	await get_tree().create_timer(0.2).timeout
 	get_tree().quit(0)
+
+# 擂台：沒在裡面就開一個或加入；排隊和對戰都交給伺服器
+func _bot_queue(me: Dictionary) -> void:
+	if not me.ring.is_empty():
+		print("test: ring pos=%d size=%d streak=%d" % [RingPage.position_of(me.ring), me.ring.queue.size(), me.ring.streak])
+	elif _bot_ring_seen >= 2:
+		print("test: left ring")
+		_quit()
+	elif _bot_ring == "open" and me.rings.is_empty():
+		net.ring_open.rpc_id(1)
+	elif _bot_ring == "join" and not me.rings.is_empty() and not _bot_asked:
+		_bot_asked = true
+		net.ring_join.rpc_id(1, me.rings[0].id)
+
+# 打完或看完一場；第二場之後離開
+func _bot_saw_end() -> void:
+	_bot_ring_seen += 1
+	if _bot_ring_seen == 2:
+		await get_tree().create_timer(1.0).timeout
+		net.ring_leave.rpc_id(1)
 
 # 依參數邀請、接受，或走快速配對
 func _bot_lobby(players: Array, me: Dictionary) -> void:
