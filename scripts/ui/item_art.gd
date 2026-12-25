@@ -12,7 +12,8 @@ static func has_image(name: String) -> bool:
 # 膠囊，r 是半徑
 static func capsule(c: CanvasItem, kind: String, at: Vector2, r: float) -> void:
 	if has_image(kind):
-		c.draw_texture_rect(Kit.image(FOLDER % kind), Rect2(at - Vector2.ONE * r, Vector2.ONE * r * 2.0), false)
+		# 圖裡的膠囊四周有留白（高約佔 78%），放大一點才和程式畫的一樣大
+		c.draw_texture_rect(Kit.image(FOLDER % kind), Rect2(at - Vector2.ONE * r * 1.3, Vector2.ONE * r * 2.6), false)
 		return
 	var col: Color = COLORS[kind]
 	Kit.gradient(c, Kit.hexagon(at, r, PI / 6), Color(0.85, 0.92, 1.0), Color(0.3, 0.38, 0.52))
