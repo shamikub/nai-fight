@@ -12,6 +12,7 @@ var chars: Array
 var sim: RefCounted
 var training := true
 var bot: RefCounted            # 電腦對手；null = 木樁
+var inputs: Array[int] = [0, 0]  # 上一個 tick 餵給 sim 的雙方輸入（重播用）
 var dummy_guard := false       # 木樁一直格擋
 var meter_full := true         # 玩家怒氣常滿
 
@@ -86,7 +87,8 @@ func tick(bits: int) -> void:
 		sim.time_left = Sim.ROUND_TICKS  # 沒有時間限制
 		_refill()
 	var before: int = sim.fighters[1].hp
-	sim.step([bits, other])
+	inputs = [bits, other]
+	sim.step(inputs)
 	var lost: int = maxi(before - sim.fighters[1].hp, 0)
 	_count(lost)
 	if training:

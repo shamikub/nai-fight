@@ -9,12 +9,14 @@ const Setup := preload("res://scripts/local/setup.gd")
 const Overlay := preload("res://scripts/local/overlay.gd")
 const Result := preload("res://scripts/ui/result.gd")
 const Music := preload("res://scripts/music.gd")
+const Recorder := preload("res://scripts/replay/recorder.gd")
 const END_TICKS := 100   # 分出勝負後先看完 K.O. 再進結算
 
 var app: Node2D          # main.gd
 var page: Control
 var overlay: Control
 var session: RefCounted  # null = 沒在單機對戰
+var recorder: RefCounted # 電腦對戰的精彩重播紀錄；練習不錄
 var paused := false
 var _stage := 0
 var _end := 0            # 分出勝負後經過幾 tick
@@ -77,6 +79,7 @@ func _fresh() -> void:
 	_done = false
 	app.arena.reset()
 	app.hud.reset()
+	recorder = null if session.training else Recorder.new(session.sim.save_state())
 	var other: String = {"training": "木樁", "easy": "電腦（簡單）", "hard": "電腦（困難）"}[_mode]
 	app.hud.names = ["", other]  # 自己那邊 HUD 會顯示角色名加「你」
 	app.arena.show_marker = not session.training  # 練習時不需要，免得和連招提示疊在一起
@@ -99,6 +102,7 @@ func stop() -> void:
 	if app.result.finished.is_connected(_after_result):
 		app.result.finished.disconnect(_after_result)
 	session = null
+	recorder = null
 	paused = false
 	overlay.close()
 	app.hud.endless = false
@@ -114,7 +118,10 @@ func pause(on: bool) -> void:
 
 # Android 返回鍵、Esc
 func back() -> void:
-	pause(not paused)
+	if app.screen == "replay":
+		app._leave_replay()
+	else:
+		pause(not paused)
 
 func _unhandled_key_input(event: InputEvent) -> void:
 	if session == null or not event.pressed or event.echo:
@@ -136,6 +143,8 @@ func _physics_process(_delta: float) -> void:
 		app.pad.clear()
 		return
 	session.tick(app.pad.bits())
+	if recorder != null:
+		recorder.add(session.inputs)
 	app.pad.queue_redraw()
 	_show()
 	if session.sim.winner != -2:
@@ -168,9 +177,25 @@ func _finish() -> void:
 		return {"code": code, "name": app.hud.names[i] if i == 1 else "你"}
 	app.result.finished.connect(_after_result, CONNECT_ONE_SHOT)
 	app.result.play(outcome, who.call(0), who.call(1), "%d : %d" % [shot.f[0].wins, shot.f[1].wins], app.arena.stage, 6.5)
+	var clips: Array = [] if recorder == null else recorder.clips()
+	if not clips.is_empty():
+		app.result.offer_replay(_watch.bind(clips), true)
 	app.arena.sfx.voice(shot.chars[0], "win" if outcome == "win" else "lose")
 	app.arena.visible = false
 	app.hud.visible = false
 
 func _after_result() -> void:
 	app._open("local_setup")
+
+# 結算畫面按「精彩重播」；看完由 main._leave_replay 回選角頁
+func _watch(clips: Array) -> void:
+	if app.screen != "local" or not _done:
+		return
+	app.result.finished.disconnect(_after_result)
+	app.result.skip()
+	app.result.visible = false
+	app.screen = "replay"
+	app.arena.visible = true
+	app.hud.visible = true
+	app.music.play(Music.STAGES[_stage % Music.STAGES.size()])
+	app.replay.open(recorder, clips, app.hud.names.duplicate())
