@@ -23,7 +23,7 @@ const [dir, url = "http://127.0.0.1:7778"] = process.argv.slice(2);
     const data = await page.evaluate(async ([look, msg]) => {
       resetView();
       showState(msg);
-      while (msg.s.chars.some((code) => atlasOf(code).still || !image(`${code}_front.png`).complete) || !image(`${STAGES[0]}.jpg`).complete) await new Promise((r) => setTimeout(r, 20));
+      while (msg.s.chars.some((code) => atlasOf(code).still || !image(`${code}_front.png`).complete) || !image(`${STAGES[msg.stage]}.jpg`).complete || msg.s.f.some((f) => f.buff !== "" && !image(`items/aura_${f.buff}.png`).complete)) await new Promise((r) => setTimeout(r, 20));
       Object.assign(view, look);
       last = performance.now();
       frame(last);

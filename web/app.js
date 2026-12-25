@@ -885,6 +885,7 @@ function frame(now) {
   drawItemUnder(snap, view.clock);
   c.globalCompositeOperation = "source-over";
   drawItem(snap, view.clock);
+  drawAuras(snap, view);
   for (const i of snap.f.map((_, k) => k).sort((a, b) => view.front[a] - view.front[b])) drawFighter(snap, i, view, view.hurt[i]);
   drawSolids(snap, view);
   drawBursts();

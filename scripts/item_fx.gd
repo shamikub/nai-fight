@@ -1,5 +1,5 @@
 # 場上道具的畫面：預告光柱、落下的膠囊、撿取範圍和進度圈，以及範圍道具加長的揮擊。只讀 snapshot。
-# 身上的特效在 SHAM-96 做：snap.f[i].buff 是帶著的道具（空字串 = 沒有），buff_t 是還剩幾 tick。
+# 還有帶著道具時身上的特效：snap.f[i].buff 是帶著的道具（空字串 = 沒有），buff_t 是還剩幾 tick。改外觀時 web/items.js 要一起改。
 extends RefCounted
 
 const Sim := preload("res://scripts/sim.gd")
@@ -9,6 +9,56 @@ const FLOOR := 600.0
 const HOVER := 58.0   # 膠囊中心離地多高
 const BLADE_FADE := 8.0  # 打擊結束後光刃幾 tick 淡掉；有的招只有 1 tick 打得到，不留一下看不見
 const FALL := 24.0    # 落地前最後幾 tick 掉下來
+
+const AURA_FOOT := Vector2(384, 720)      # 光環圖裡腳底的位置
+const AURA_FIT := Vector2(360, 430)       # 光環圖裡這個寬高縮放成角色的大小；調大光環就變小
+const AURA_BLINK := 6                     # 最後 1 秒每幾 tick 亮暗交替
+const EDGE := {"range": Color(0.25, 0.95, 1.0), "power": Color(1.0, 0.28, 0.08), "invincible": Color(1.0, 0.72, 0.05)}
+const EDGE_WIDTH := 3.5
+
+# 身上特效現在多亮：剩 1 秒內閃爍。照 buff_t 算，重播和網頁看到的一樣
+static func aura_alpha(f: Dictionary) -> float:
+	if f.buff == "":
+		return 0.0
+	return 0.2 if f.buff_t < Sim.TICKS and int(f.buff_t) / AURA_BLINK % 2 == 0 else 1.0
+
+# 身上的光環，畫在兩隻角色後面。body 是這隻站著時的大小；off 是圖的位移（勝利跳、進場落下）
+static func aura(c: CanvasItem, f: Dictionary, body: Vector2, off: Vector2, clock: float) -> void:
+	var a := aura_alpha(f)
+	if a == 0.0 or not Art.has_image("aura_" + f.buff):
+		return
+	var size := Vector2.ONE * maxf(body.x / AURA_FIT.x, body.y / AURA_FIT.y)
+	var beat := sin(clock * 6.0)
+	if f.buff == "power":  # 火往上竄
+		size.y *= 1.0 + 0.05 * beat
+	else:
+		size *= 1.0 + 0.025 * beat
+	if f.act == "knockdown":  # 躺著：壓扁
+		size.y *= 0.65
+	var tex := Kit.image(Art.FOLDER % ("aura_" + f.buff))
+	c.draw_set_transform(Vector2(f.x, FLOOR + f.y) + off, 0, size * Vector2(f.face, 1))
+	c.draw_texture_rect(tex, Rect2(-AURA_FOOT, tex.get_size()), false, Color(1, 1, 1, a * (0.85 + 0.15 * beat)))
+	c.draw_set_transform(Vector2.ZERO)
+
+# 輪廓光用的材質：只取圖的形狀，填成單一顏色，不受角色本身的顏色影響
+static func edge_material() -> ShaderMaterial:
+	var s := Shader.new()
+	s.code = """shader_type canvas_item;
+varying vec4 fill;
+void vertex() { fill = COLOR; }
+void fragment() { COLOR = vec4(fill.rgb, fill.a * texture(TEXTURE, UV).a); }"""
+	var m := ShaderMaterial.new()
+	m.shader = s
+	return m
+
+# 輪廓光：同一格角色圖往八個方向各偏一點，畫在角色本身下面，只露出邊
+static func edge(c: CanvasItem, f: Dictionary, atlas: Texture2D, src: Rect2, rect: Rect2, at: Vector2, rot: float, size: Vector2, alpha: float) -> void:
+	var a := aura_alpha(f) * alpha
+	if a == 0.0:
+		return
+	for k in 8:
+		c.draw_set_transform(at + Vector2.from_angle(k * TAU / 8.0) * EDGE_WIDTH, rot, size)
+		c.draw_texture_rect_region(atlas, rect, src, Color(EDGE[f.buff], a))
 
 # 發光的部分（加色混合），畫在角色後面
 static func under(c: CanvasItem, snap: Dictionary, clock: float) -> void:

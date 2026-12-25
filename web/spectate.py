@@ -36,7 +36,7 @@ FX = ("hit_light", "hit_heavy", "block_spark", "guard_break", "dust", "ko_flash"
       *(f"{c}_fx{k}" for c in CHARS for k in range(1, 4 if c in ("shi", "dou") else 3)))
 VOICES = ("swing_l", "swing_h", "hit_l", "hit_h", "hurt", "cast", "ult", "win", "lose")
 COMMON = ("block", "jump", "charge", "ko", "go", "item", "pickup")
-ITEM_ART = ("range", "power", "invincible", "beam")
+ITEM_ART = ("range", "power", "invincible", "beam", "aura_range", "aura_power", "aura_invincible")
 CHUNK = 64 * 1024
 SLOW_SECONDS = 30         # 下載檔案時，這麼久收不完一塊就斷線
 SECURITY = ("X-Content-Type-Options: nosniff\r\n"

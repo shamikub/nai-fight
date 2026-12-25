@@ -39,6 +39,37 @@ function itemSymbol(kind, x, y, s, style) {
   }
 }
 
+// ---- 帶著道具時身上的特效 ----
+
+const AURA_FOOT = [384, 720], AURA_FIT = [360, 430], AURA_BLINK = 6, EDGE_WIDTH = 3.5;
+const EDGE = { range: [64, 242, 255], power: [255, 71, 20], invincible: [255, 184, 13] };
+
+// 剩 1 秒內閃爍
+function auraAlpha(f) {
+  if (f.buff === "") return 0;
+  return f.buff_t < TICKS && Math.trunc(f.buff_t / AURA_BLINK) % 2 === 0 ? 0.2 : 1;
+}
+
+// 光環，畫在兩隻角色後面
+function drawAuras(snap, look) {
+  if (snap.item.phase === 1) itemImage(`aura_${snap.item.kind}`);  // 預告時先下載
+  snap.f.forEach((f, i) => {
+    const a = auraAlpha(f), atlas = atlasOf(snap.chars[i]);
+    if (a === 0 || atlas.still) return;
+    const tex = itemImage(`aura_${f.buff}`);
+    if (!tex) return;
+    const body = atlas.part("idle_0").box, o = poseOf(snap, i, atlas, look, true), beat = Math.sin(look.clock * 6);
+    let sx = Math.max(body[2] / AURA_FIT[0], body[3] / AURA_FIT[1]), sy = sx;
+    if (f.buff === "power") sy *= 1 + 0.05 * beat;  // 火往上竄
+    else sx = sy = sx * (1 + 0.025 * beat);
+    if (f.act === "knockdown") sy *= 0.65;  // 躺著：壓扁
+    within(f.x + o.x, FLOOR + f.y + o.y, sx * f.face, sy, () => {
+      c.globalAlpha = a * (0.85 + 0.15 * beat);
+      c.drawImage(tex, -AURA_FOOT[0], -AURA_FOOT[1]);
+    });
+  });
+}
+
 // 光柱和地上的圈（加色混合），畫在角色後面
 function drawItemUnder(snap, clock) {
   const it = snap.item;
