@@ -30,6 +30,8 @@ const LocalPlay := preload("res://scripts/local/local_play.gd")
 const Emote := preload("res://scripts/ui/emote.gd")
 const Rematch := preload("res://scripts/ui/rematch.gd")
 const RingPage := preload("res://scripts/ui/ring.gd")
+const RoomPage := preload("res://scripts/ui/room.gd")
+const Bot := preload("res://scripts/local/bot.gd")
 const RingBar := preload("res://scripts/ui/ring_bar.gd")
 const RingWatch := preload("res://scripts/ring_watch.gd")
 const WATCH_END_MS := 2500  # 看完 K.O. 再回名單
@@ -57,6 +59,7 @@ var rematch_panel: Control  # 再戰一場
 var _rematch := {}    # 這場打完後伺服器給的再戰狀態
 var ring_bar: Control
 var _ring := {}       # 自己在的擂台（me.ring）；{} 代表不在
+var _room := {}       # 自己在的房間（me.room）；{} 代表不在
 var _watch: RefCounted  # 正在看的那一場（RingWatch）
 var _watch_left := 0  # 打完後還停留到什麼時候
 var screen := ""      # pages 的其中一頁，或 match、result、replay
@@ -91,6 +94,12 @@ var _bot_rematches := 0   # --rematch N：打完按 N 次再戰
 var _bot_voted := 0
 var _bot_ring := ""       # --ring open|join：開擂台或加入第一個，看到兩場打完就離開
 var _bot_ring_seen := 0
+var _bot_room := ""       # --room open|join：開大亂鬥房或加入第一間，湊到 --people 人就打，共打 --rounds 場
+var _bot_people := 3
+var _bot_host := ""       # --host 名字：只加入這個人開的房
+var _bot_cpu := ""        # --cpu easy|hard：房主補電腦
+var _bot_games := 1
+var _bot_brain: RefCounted
 
 func _ready() -> void:
 	net = Net.new()
@@ -131,7 +140,9 @@ func _ready() -> void:
 	net.ring_watch_ended.connect(func(id, winner, reason, state):
 		if _watch != null and _watch.id == id:
 			_watch.finish(winner, reason, state))
-	net.gate.players_announced.connect(func(names): hud.names = names)
+	net.gate.players_announced.connect(func(names):
+		hud.names = names
+		arena.names = names)
 	_open("home")
 	if bot:
 		net.identity.set_nickname(_arg(args, "--name", "測試員"))
@@ -146,6 +157,11 @@ func _ready() -> void:
 		_bot_items = not "--no-items" in args
 		_bot_rematches = int(_arg(args, "--rematch", "0"))
 		_bot_ring = _arg(args, "--ring", "")
+		_bot_room = _arg(args, "--room", "")
+		_bot_host = _arg(args, "--host", "")
+		_bot_people = int(_arg(args, "--people", "3"))
+		_bot_cpu = _arg(args, "--cpu", "")
+		_bot_games = int(_arg(args, "--rounds", "1"))
 		if "--home" in args:  # 停在首頁，只上線等邀請
 			_join()
 		else:
@@ -288,6 +304,17 @@ func _build_ui() -> void:
 	add_child(pages.ring)
 	move_child(pages.ring, ring_bar.get_index())
 	pages.ring.back.connect(_leave_ring)
+	pages.room = RoomPage.new()
+	pages.room.visible = false
+	add_child(pages.room)
+	move_child(pages.room, ring_bar.get_index())
+	pages.room.back.connect(_leave_room)
+	pages.room.character_picked.connect(_pick)
+	pages.room.ready_picked.connect(func(on): net.room_ready.rpc_id(1, on))
+	pages.room.items_picked.connect(func(on): net.room_items.rpc_id(1, on))
+	pages.room.cpu_picked.connect(func(level, code): net.room_cpu.rpc_id(1, level, code))
+	pages.room.start_pressed.connect(func(): net.room_start.rpc_id(1))
+	net.notice.connect(pages.room.show_notice)
 	rematch_panel.watch.connect(func(): _open_replay(recorder.clips(), ""))
 	popup = Invite.new()
 	popup.z_index = 10  # 蓋過對戰畫面和單機對戰的按鈕
@@ -335,6 +362,8 @@ func _build_ui() -> void:
 	lobby.team_picked.connect(_pick_team)
 	lobby.ring_opened.connect(func(items): net.ring_open.rpc_id(1, items))
 	lobby.ring_joined.connect(func(id): net.ring_join.rpc_id(1, id))
+	lobby.room_opened.connect(func(mode, items): net.room_open.rpc_id(1, mode, items))
+	lobby.room_joined.connect(func(id): net.room_join.rpc_id(1, id))
 	popup.team_picked.connect(_pick_team)
 	popup.answered.connect(func(serial, yes): net.answer_invite.rpc_id(1, serial, yes))
 	popup.cancelled.connect(func(serial): net.cancel_invite.rpc_id(1, serial))
@@ -371,7 +400,7 @@ func _open(page: String) -> void:
 	net.match_live = false
 	hold.reset()
 	if page != "match" and page != "local":  # 對戰的曲子等知道場景再放（_on_started）
-		music.play("lobby" if page in ["lobby", "ring"] else "home")
+		music.play("lobby" if page in ["lobby", "ring", "room"] else "home")
 	if page != "lobby":
 		_want_lobby = false
 	for key in pages:
@@ -417,6 +446,8 @@ func _notification(what: int) -> void:
 			return
 		if screen == "ring":
 			_leave_ring()
+		elif screen == "room":
+			_leave_room()
 		elif screen == "replay":
 			_leave_replay()
 		elif screen == "local":
@@ -529,6 +560,10 @@ func _on_lobby(players: Array, me: Dictionary) -> void:
 		_open("lobby" if _password_for_lobby else "home")
 	_refresh_home()
 	_apply_ring(me.get("ring", {}))
+	_apply_room(me.get("room", {}))
+	if bot and not _bot_room.is_empty():
+		_bot_in_room(me)
+		return
 	if bot and not _bot_ring.is_empty():
 		_bot_queue(me)
 		return
@@ -605,6 +640,7 @@ func _apply_ring(info: Dictionary) -> void:
 
 func _drop_ring() -> void:
 	_ring = {}
+	_room = {}
 	_watch = null
 
 func _leave_ring() -> void:
@@ -662,6 +698,27 @@ func _step_watch() -> void:
 	elif Time.get_ticks_msec() >= _watch_left:
 		_watch = null
 
+# ---- 對戰房間 ----
+
+# 在房間裡就停在房間頁；開打、看結算時不打斷，打完會回來
+func _apply_room(info: Dictionary) -> void:
+	_room = info
+	pages.room.update(info)
+	if live != null or screen in ["match", "result", "replay"]:
+		return
+	if info.is_empty():
+		if screen == "room":
+			_open("lobby")
+	elif screen != "room":
+		_open("room")
+
+func _leave_room() -> void:
+	if net.online:
+		net.room_leave.rpc_id(1)
+	else:
+		_drop_ring()
+		_open("home")
+
 # ---- 對戰 ----
 
 func _on_started(s: int, chars: Array, stage: int, items: int) -> void:
@@ -681,12 +738,13 @@ func _enter_match(s: int, chars: Array, stage: int, names: Array, items := 0) ->
 	arena.stage = stage
 	arena.visible = true
 	music.play(Music.STAGES[stage % Music.STAGES.size()])
-	live = ClientMatch.new(s, chars, items)
+	live = ClientMatch.new(s, chars, items, net.computers)
 	recorder = Recorder.new(live.session.sim.save_state())
 	pad.duo = live.session.sim.duo()
 	pad.swap_ready = 1.0
 	hud.side = s
 	hud.names = names
+	arena.names = names
 	hud.visible = true
 	pad.visible = true
 	emote.visible = true
@@ -705,6 +763,7 @@ func _on_resumed(info: Dictionary) -> void:
 	if live == null or screen != "match":
 		_enter_match(info.side, info.chars, info.stage, info.names)
 	hud.names = info.names
+	arena.names = info.names
 	live.resume(info, Time.get_ticks_msec())
 	recorder.restart(info.frame, info.state)
 	pad.clear()
@@ -718,7 +777,7 @@ func _on_resumed(info: Dictionary) -> void:
 func _show(shot: Dictionary) -> void:
 	_bot_item_seen = _bot_item_seen or shot.item.phase > 0
 	if bot and arena.snap.has("f"):
-		for i in 2:
+		for i in shot.f.size():
 			if shot.f[i].act == "swap" and arena.snap.f[i].act != "swap":
 				_bot_swaps += 1
 	arena.show_state(shot)
@@ -740,8 +799,11 @@ func _on_ended(winner: int, reason: String, state: Dictionary) -> void:
 		var last := Sim.new()  # 伺服器送來的是內部單位，換成畫面用的像素
 		last.load_state(state)
 		_show(last.snapshot())
+	if winner == Net.OUT:  # 斷線太久被淘汰，其他人還在打：回房間等
+		_room_note(reason)
+		return
 	if bot:
-		var hp: Array = [state.f[0].hp, state.f[1].hp] if not state.is_empty() else []
+		var hp: Array = state.f.map(func(f): return f.hp) if not state.is_empty() else []
 		print("test: ended winner=%d hp=%s" % [winner, hp])
 		print("test: items %s" % ("seen" if _bot_item_seen else "none"))
 		if pad.duo and not state.is_empty():  # 輸家兩隻都倒過 = 中間換上過一次
@@ -751,6 +813,8 @@ func _on_ended(winner: int, reason: String, state: Dictionary) -> void:
 			print("test: side=%d ping=%dms frame=%d %s" % [side, net.ping_ms, live.session.frame, live.session.stats()])
 		if not _bot_ring.is_empty():
 			_bot_saw_end()
+		elif not _bot_room.is_empty():
+			_bot_games -= 1
 		elif _bot_invite.is_empty() and not _bot_accept:
 			_quit()
 			return
@@ -769,8 +833,9 @@ func _on_ended(winner: int, reason: String, state: Dictionary) -> void:
 	var last_shot: Dictionary = hud.snap
 	var outcome := "draw" if winner == -1 else ("win" if winner == side else "lose")
 	var show_it := not last_shot.is_empty()
+	var rival := _rival(winner, last_shot)
 	if show_it and not bot:
-		for i in 2:
+		for i in [side, rival]:
 			Result.warm(last_shot.chars[i], "win" if i == winner else "lose")
 	await get_tree().create_timer(1.7 if reason.is_empty() else 0.1).timeout  # 先看完 K.O.
 	if screen != "result" or _round != ended_round:
@@ -779,7 +844,8 @@ func _on_ended(winner: int, reason: String, state: Dictionary) -> void:
 		var who := func(i: int) -> Dictionary:
 			var code: String = last_shot.chars[i]
 			return {"code": code, "name": hud.names[i] if str(hud.names[i]) != "" else Kit.NAMES[code]}
-		result.play(outcome, who.call(side), who.call(1 - side), "%d : %d" % [last_shot.f[side].wins, last_shot.f[1 - side].wins], arena.stage, 2.2 if bot else 6.5)
+		result.ranks = _ranks(last_shot, winner) if last_shot.f.size() > 2 else []
+		result.play(outcome, who.call(side), who.call(rival), "%d : %d" % [last_shot.f[side].wins, last_shot.f[rival].wins], arena.stage, 2.2 if bot else 6.5)
 		arena.sfx.voice(last_shot.chars[side], "win" if outcome == "win" else "lose")
 		var clips: Array = recorder.clips()
 		_panel = [winner, side, last_shot.chars, hud.names.duplicate()]
@@ -805,6 +871,32 @@ func _on_ended(winner: int, reason: String, state: Dictionary) -> void:
 	if screen != "result" or _round != ended_round:
 		return
 	_leave_result(reason)
+
+# 結算畫面右邊站誰：單挑是對手；大亂鬥是贏家，自己贏（或平手）就是名次最前面的另一人
+func _rival(winner: int, shot: Dictionary) -> int:
+	if shot.is_empty() or shot.f.size() == 2:
+		return 1 - side
+	if winner >= 0 and winner != side:
+		return winner
+	var places := Sim.ranking(shot.f, winner)
+	var others := range(shot.f.size()).filter(func(i): return i != side)
+	return others[0] if places[others[0]] <= places[others[1]] else others[1]
+
+func _ranks(shot: Dictionary, winner: int) -> Array:
+	var places := Sim.ranking(shot.f, winner)
+	var rows := range(shot.f.size()).map(func(i): return {"place": places[i], "wins": shot.f[i].wins, "color": Kit.SEATS[i], "me": i == side,
+		"name": hud.names[i] if i < hud.names.size() and str(hud.names[i]) != "" else Kit.NAMES[shot.chars[i]]})
+	rows.sort_custom(func(a, b): return a.place < b.place)
+	if bot:
+		print("test: ranks %s" % [rows.map(func(r): return r.place)])
+	return rows
+
+func _room_note(text: String) -> void:
+	_open("room" if not _room.is_empty() else "lobby")
+	pages.lobby.show_notice(text)
+	pages.room.show_notice(text)
+	if bot:
+		print("test: out %s" % text)
 
 func _on_rematch(info: Dictionary) -> void:
 	if not screen in ["result", "replay"]:
@@ -835,10 +927,15 @@ func _leave_result(note := "") -> void:
 		net.rematch.rpc_id(1, _rematch.serial, false)
 		net.flush()
 	_rematch = {}
-	_open(("lobby" if _ring.is_empty() else "ring") if net.online else "home")
+	_open(("room" if not _room.is_empty() else ("lobby" if _ring.is_empty() else "ring")) if net.online else "home")
 	if not note.is_empty():
 		pages.lobby.show_notice(note)
-	if bot and _bot_ring.is_empty():  # 擂台的測試客戶端打完還要排隊
+		pages.room.show_notice(note)
+	if bot and not _bot_room.is_empty():
+		print("test: back in room")
+		if _bot_games <= 0:
+			_quit()
+	elif bot and _bot_ring.is_empty():  # 擂台的測試客戶端打完還要排隊
 		print("test: back in lobby")
 		_quit()
 
@@ -990,6 +1087,27 @@ func _bot_queue(me: Dictionary) -> void:
 		_bot_asked = true
 		net.ring_join.rpc_id(1, me.rings[0].id)
 
+# 房間：房主等人到齊、補好電腦、大家準備好就開始；其他人進房按準備
+func _bot_in_room(me: Dictionary) -> void:
+	if me.room.is_empty():
+		if _bot_room == "open":
+			net.room_open.rpc_id(1, "melee", _bot_items)
+		else:
+			var open_rooms: Array = me.rooms.filter(func(r): return not r.full and not r.fighting and _bot_host in ["", r.host])
+			if not open_rooms.is_empty():
+				net.room_join.rpc_id(1, open_rooms[0].id)
+		return
+	if screen != "room" or me.room.fighting or _bot_games <= 0:
+		return
+	if _bot_room != "open":
+		if not me.room.members.filter(func(m): return m.me)[0].ready:
+			net.room_ready.rpc_id(1, true)
+	elif me.room.members.size() == _bot_people:
+		if not _bot_cpu.is_empty() and me.room.cpu.is_empty():
+			net.room_cpu.rpc_id(1, _bot_cpu, "")
+		elif me.room.problem == "":
+			net.room_start.rpc_id(1)
+
 # 打完或看完一場；第二場之後離開
 func _bot_saw_end() -> void:
 	_bot_ring_seen += 1
@@ -1013,6 +1131,10 @@ func _bot_lobby(players: Array, me: Dictionary) -> void:
 
 # 0 號走近後連續出招（會用到大招），1 號站著偶爾防禦；雙人模式雙方偶爾換人
 func _bot_input() -> int:
+	if live.session.sim.melee():
+		if _bot_brain == null or _bot_brain.side != side:
+			_bot_brain = Bot.new("hard", side + 1, side)
+		return _bot_brain.bits(live.session.sim)
 	if pad.duo and live.session.frame % 400 >= 300 and live.session.frame % 400 < 303:
 		return Sim.SWAP
 	if side != 0:

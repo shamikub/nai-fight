@@ -152,7 +152,9 @@ func _observe(before: Array, pause_before: int, winner_before: int, at: int) -> 
 		var p: Dictionary = before[i]
 		if f.slot != p.slot or f.hp >= p.hp:  # 換人或回合重置：不是被打
 			continue
-		var by := 1 - i
+		var by: int = 1 - i if count == 2 else f.by
+		if by < 0:  # 大亂鬥斷線淘汰：不是被打倒的
+			continue
 		var lost: int = p.hp - f.hp
 		var blocked: bool = f.act in ["block", "broken"]
 		var ult := not blocked and _is_ult(before[by], _sim.fighters[by])

@@ -13,7 +13,7 @@ var hud: Control
 var index := 0
 var clips: Array = []
 var _recorder: RefCounted
-var _names: Array = ["", ""]
+var _names: Array = []
 var _play: RefCounted       # null = 播完了
 var _again: Button
 var _skip: Button
@@ -68,8 +68,9 @@ func _start(i: int) -> void:
 		arena.reset()
 		hud.reset()
 		hud.names = _names
+		arena.names = _names
 		var shot: Dictionary = _play.sim.snapshot()
-		for k in 2:  # 血條直接從當時的血量開始，不要從滿血扣下來
+		for k in shot.f.size():  # 血條直接從當時的血量開始，不要從滿血扣下來
 			hud._shown[k] = float(shot.f[k].hp) / Sim.MAX_HP
 			hud._ghost[k] = hud._shown[k]
 		_show(shot)

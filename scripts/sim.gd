@@ -150,7 +150,7 @@ func _fresh(i: int) -> Dictionary:
 		"pick": 0, "buff": "", "buff_t": 0, "bonus": 0, "shot_buff": "",
 		# foe 面對、瞄準的座位；by 最後打中我的人；led 這串連段是誰開始的；struck 這一下已經打中誰（每個座位一個 bit）；
 		# out 這回合倒下多久（0 = 還活著）；gone 整場不會回來了；fell 倒下時還剩多少時間；safe 起身保護還剩幾 tick；lock 連續不能動多久、loose 之後能動多久
-		"foe": 1 - i if not melee() else (i + (1 if right else 2)) % 3, "by": -1, "led": -1, "struck": 0, "out": 0, "gone": false, "fell": 0, "safe": 0, "lock": 0, "loose": 0}
+		"foe": 1 - i if not melee() else (i + (1 if right else 2)) % 3, "by": -1, "led": -1, "struck": 0, "out": 0, "gone": 0, "fell": 0, "safe": 0, "lock": 0, "loose": 0}
 
 static func _no_item(item_seed: int) -> Dictionary:
 	return {"seed": item_seed, "n": 0, "wait": ITEM_FIRST - ITEM_BEAM, "kind": "", "phase": 0, "x": 0, "t": 0}
@@ -421,7 +421,7 @@ func eliminate(i: int) -> void:
 
 func _eliminate(i: int) -> void:
 	var f: Dictionary = fighters[i]
-	f.gone = true
+	f.gone = 1
 	f.hp = 0
 	f.fell = maxi(f.fell, time_left)
 	f.out = OUT_TICKS

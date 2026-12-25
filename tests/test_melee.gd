@@ -286,7 +286,7 @@ func _test_ranking() -> void:
 	check(Sim.ranking(s.fighters, 2) == [2, 3, 1], "勝場相同，晚倒下的在前面")
 	s.fighters[1].fell = 500
 	check(Sim.ranking(s.fighters, 2) == [2, 2, 1], "一起倒下就同名次")
-	s.fighters[0].gone = true
+	s.fighters[0].gone = 1
 	check(Sim.ranking(s.fighters, 2) == [3, 2, 1], "中途離開的墊底")
 
 # ---- 換座位 ----
