@@ -58,7 +58,9 @@ func _go() -> void:
 			await process_frame
 			var name := "%s/%s_%s" % [dir, code, id]
 			root.get_texture().get_image().save_png(name + "_app.png")
-			var look := {"clock": arena._clock, "zoom": arena._zoom, "camX": arena._cam_x, "front": 0 if arena._fighters[0].z_index >= arena._fighters[1].z_index + 1 else 1}
+			var look := {"clock": arena._clock, "zoom": arena._zoom, "camX": arena._cam_x, "front": 0 if arena._fighters[0].z_index >= arena._fighters[1].z_index + 1 else 1,
+				"hurt": arena._hurt_flash, "turn": arena._turn, "land": arena._land, "shown": hud._shown, "ghost": hud._ghost, "hit": hud._hit,
+				"comboShow": hud._combo, "comboT": hud._combo_t, "comboDamage": hud._combo_damage}
 			FileAccess.open(name + ".json", FileAccess.WRITE).store_string('{"look":%s,"msg":%s}' % [JSON.stringify(look), Feed.message(1, ["甲", "乙"], 0, sim, sim.winner)])
 			arena.free()
 			hud.free()

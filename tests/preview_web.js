@@ -25,7 +25,6 @@ const [dir, url = "http://127.0.0.1:7778"] = process.argv.slice(2);
       showState(msg);
       while (msg.s.chars.some((code) => atlasOf(code).still || !image(`${code}_front.png`).complete) || !image(`${STAGES[0]}.jpg`).complete) await new Promise((r) => setTimeout(r, 20));
       Object.assign(view, look);
-      view.shown = view.ghost = msg.s.f.map((f) => f.hp / MAX_HP);
       last = performance.now();
       frame(last);
       return canvas.toDataURL("image/png");

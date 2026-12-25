@@ -130,9 +130,11 @@ function blast(box, heart, reach, col, a, clock) {
   }
   const toward = (p, u) => [lerp(heart[0], p[0], u), lerp(heart[1], p[1], u)];
   for (let k = 0; k < 72; k++) {  // 火球：靠身體的地方透明，角色才看得清楚
-    const s = (seen[k] + seen[k + 1]) / 2, edge = toward(rim[k], 1).map((v, n) => (v + rim[k + 1][n]) / 2);
-    if (s <= 0 || Math.hypot(edge[0] - heart[0], edge[1] - heart[1]) < 1) continue;
-    const g = c.createLinearGradient(heart[0], heart[1], edge[0], edge[1]);
+    const s = (seen[k] + seen[k + 1]) / 2, [p, q] = [rim[k], rim[k + 1]];
+    // 漸層方向垂直於這一段外緣，相鄰兩段才接得起來，不會有鋸齒
+    const nx = q[1] - p[1], ny = p[0] - q[0], far = ((p[0] - heart[0]) * nx + (p[1] - heart[1]) * ny) / (nx * nx + ny * ny || 1);
+    if (s <= 0 || Math.abs(far) * Math.hypot(nx, ny) < 1) continue;
+    const g = c.createLinearGradient(heart[0], heart[1], heart[0] + nx * far, heart[1] + ny * far);
     for (const [at, colour, alpha] of [[0.35, FIRE, 0], [0.7, FIRE, 0.6], [0.9, col, 0.8], [0.96, white, 0.8], [1, col, 0]]) g.addColorStop(at, rgb(colour, alpha * a * s));
     poly([toward(rim[k], 0.35), toward(rim[k + 1], 0.35), rim[k + 1], rim[k]], g);
   }

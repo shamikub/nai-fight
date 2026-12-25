@@ -72,7 +72,12 @@ Godot 網頁版一定要 HTTPS。憑證有三種，由 `play` 服務依序選用
 - **任何連得到 7778 的人都能看到所有對戰和暱稱**；只想給特定人看，用防火牆限制來源 IP。
 - 不想開放就拿掉 `docker-compose.yml` 的 `web` 服務，並把 `NAIJIA_SPECTATE` 設成 `off`。
 - 不用 Docker 時，在同一台主機另外執行 `python3 web/spectate.py`（只需要 Python 3，不用安裝套件）。
-- 只有畫面，沒有音效。畫法在 `web/app.js`，改 `scripts/arena.gd`、`scripts/ui/hud.gd` 的外觀時要一起改。
+- 角色動作圖和 App 用同一份圖集（`assets/chars/<代號>.webp`＋`.json`）。換掉檔案後重新整理網頁就是新圖，不用改程式或重開 `spectate.py`；用 Docker 時要重建 `web` 映像。
+- 聲音預設關閉，按「開啟聲音」才下載和播放，瀏覽器會記住選擇。Safari 太舊不支援 ogg 時只有音效、沒有音樂。
+- 第一次看一場約下載 5.7～7.1 MB（其中字型 3 MB），開聲音再加 1.2～1.8 MB；之後沒換過的檔案不重抓。
+- 畫法：`web/app.js`（場地、HUD）、`web/sprites.js`（選動作圖）、`web/effects.js`（招式特效）、`web/sound.js`（聲音）。
+  改 `scripts/arena.gd`、`scripts/move_fx.gd`、`scripts/ui/hud.gd` 的外觀時要一起改；選圖和聲音由 `tests/test_web_view.js` 逐格比對，外觀不會自動檢查。
+- 改過 `scripts/sfx.gd` 的合成音效後，重跑 `godot --headless --path . --script tools/audio/export_common.gd`。
 
 ## 手機
 
@@ -111,13 +116,18 @@ naiwahub.com 未標示授權，公開散布 APK 有侵權風險。特效由程�
     GODOT=/path/to/godot node tests/web_e2e.js https://localhost:7443/ 127.0.0.1:7777   # 真的瀏覽器對原生客戶端，要先 docker compose up，需要 playwright-core
 
 `run.sh` 包含模擬規則、回滾一致性、大廳邀請、網頁觀戰、模擬延遲與掉包的測試，以及實際走 UDP 打單挑和雙人換角
-（爛網路與網頁觀戰需要 `python3`）。
+（爛網路與網頁觀戰需要 `python3`，網頁觀戰的逐格比對需要 `node`）。
 
 改了角色圖、招式或按鍵後，逐一截圖看過（需要 `xvfb-run`）：
 
     xvfb-run -a godot --path . --rendering-driver opengl3 --audio-driver Dummy --script tests/preview_buttons.gd -- 輸出目錄 [角色,...] [寬x高]
 
 它用觸控事件按過每個鍵和連招，畫格一換就截圖；有動作圖沒出現過、或按鍵出錯招就會失敗。八隻約 1,150 張。
+
+網頁觀戰和手機並排比對（八隻六招，要先開 `web/spectate.py`，需要 playwright-core）：
+
+    xvfb-run -a godot --path . --rendering-driver opengl3 --audio-driver Dummy --script tests/preview_web.gd -- 輸出目錄
+    node tests/preview_web.js 輸出目錄 http://127.0.0.1:7778
 
 效能量測（不在 `run.sh` 裡）：
 

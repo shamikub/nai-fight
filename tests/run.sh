@@ -24,6 +24,15 @@ lobby_log=$(mktemp)
 if command -v python3 >/dev/null; then
 	python3 tests/test_spectate.py
 fi
+# 網頁觀戰選的動作圖和聲音要和 arena.gd 逐格相同
+if command -v node >/dev/null; then
+	view_log=$(mktemp)
+	"$G" --headless --path . --script tests/dump_view.gd -- "$view_log"
+	node tests/test_web_view.js "$view_log"
+	rm -f "$view_log"
+else
+	echo "沒有 node，略過網頁觀戰逐格比對"
+fi
 
 # 一台伺服器 + 兩個客戶端實際走網路打一場
 log=$(mktemp -d)
