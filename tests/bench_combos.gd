@@ -1,5 +1,5 @@
 # 電腦對手的打法：每隻角色各招出手次數、打成的示範連招、困難對簡單勝率、有沒有卡住。
-#   godot --headless --path . --script tests/bench_style.gd -- [每隻幾局] [角色,...]
+#   godot --headless --path . --script tests/bench_combos.gd -- [每隻幾局] [角色,...]
 # 量的那隻左右各半、對手八隻輪流。招式次數分開算：困難（當主角時）、簡單（當主角時，對手是困難）。
 extends SceneTree
 
