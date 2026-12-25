@@ -69,6 +69,7 @@ func _draw_front() -> void:
 	Kit.panel(c, Rect2(460, 136, 784, 548), Kit.CYAN)
 	Kit.heading(c, "排隊名單", Vector2(486, 184), Kit.CYAN, 26)
 	Kit.chip(c, "%d 人" % queue.size(), Vector2(650, 160), Kit.GREEN, 17)
+	Kit.chip(c, "有道具" if ring.items else "無道具", Vector2(730, 160), Kit.GREEN if ring.items else Kit.DIM, 17)
 	Kit.text(c, "贏的留下，輸的回隊尾", Vector2(900, 182), 18, Kit.DIM, 320, HORIZONTAL_ALIGNMENT_RIGHT)
 	for i in queue.size():  # 兩欄，一欄六位
 		var p: Dictionary = queue[i]

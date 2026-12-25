@@ -1,5 +1,5 @@
 // 網頁觀戰。畫法照 scripts/arena.gd 和 scripts/ui/hud.gd：只根據伺服器送來的 snapshot 畫圖。
-// 角色動作圖在 sprites.js、招式特效在 effects.js、聲音在 sound.js；這個檔案最後載入。
+// 角色動作圖在 sprites.js、招式特效在 effects.js、道具在 items.js、聲音在 sound.js；這個檔案最後載入。
 // 暱稱是使用者輸入：一律用 textContent / fillText，不組 HTML。
 "use strict";
 
@@ -155,7 +155,7 @@ function skipped(now) {
 
 function showState(msg) {
   const s = msg.s;
-  if (!s.teams || ![...s.chars, ...s.teams.flat()].every((code) => own(COLORS, code))) return false;
+  if (!s.teams || !s.item || ![...s.chars, ...s.teams.flat()].every((code) => own(COLORS, code))) return false;
   const now = performance.now(), cut = skipped(now), old = view.snap, held = view.hold;
   view.gap = clamp(now - view.at, 16, 100);
   view.at = now;
@@ -210,6 +210,7 @@ function banner(text, time, palette = "gold") {
 
 function events(i, f, p) {
   const s = view.snap, at = [f.x, FLOOR + f.y - 110], foe = s.chars[1 - i];
+  if (f.buff_t > p.buff_t) for (const r of [120, 220]) add("ring", at[0], at[1], ITEM_COLORS[f.buff], r, 0.45);  // 撿到道具
   if (f.slot !== p.slot) {  // 換人上場：血量和招式是另一隻的，不和上一格比
     view.shown[i] = view.ghost[i] = f.hp / MAX_HP;
     view.comboDamage[1 - i] = 0;
@@ -542,6 +543,7 @@ function drawSide(snap, i) {
   avatar(code, left ? 64 : 1216, 66, 52, danger ? HOT : col, !left);
   c.restore();
   drawMeter(f, left);
+  drawHeld(f, left);
   if (snap.teams.length) drawBench(snap, i, f, left);
   if (view.comboT[i] > 0) {
     const age = 1.5 - view.comboT[i], pop = 1 + 0.7 * Math.pow(Math.max(0, 1 - age * 8), 2), a = Math.min(1, view.comboT[i] * 3);
@@ -706,7 +708,9 @@ function smoothed(now) {
     if (old.shot_t > 0 && cur.shot_t > 0 && old.shot_phase === cur.shot_phase) mix("shot_x", "shot_y", "shot_t");
     return out;
   });
-  return { ...s, f };
+  const item = { ...s.item };
+  if (item.phase === p.item.phase && item.kind === p.item.kind) item.t = lerp(p.item.t, item.t, t);
+  return { ...s, f, item };
 }
 
 let last = performance.now();
@@ -756,13 +760,16 @@ function frame(now) {
   drawStage(snap);
   c.globalCompositeOperation = "lighter";
   drawUnder(snap);
+  drawItemUnder(snap, view.clock);
   c.globalCompositeOperation = "source-over";
+  drawItem(snap, view.clock);
   for (const i of [1 - view.front, view.front]) drawFighter(snap, i, view, view.hurt[i]);
   drawSolids(snap, view);
   c.globalCompositeOperation = "lighter";
   drawGlows(snap, view);
   drawParts();
   c.globalCompositeOperation = "source-over";
+  drawItemTop(snap, view.clock);
   c.setTransform(1, 0, 0, 1, 0, 0);
   drawHud(snap);
   drawHold(snap, now);

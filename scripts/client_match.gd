@@ -16,9 +16,10 @@ var go_at := 0            # 恢復倒數結束的時間，0 = 沒在倒數
 var lost_at := 0          # 自己斷線的時間，0 = 連線中
 var _next_try := 0
 
-func _init(new_side: int, chars: Array) -> void:
+# items：道具順序的種子（伺服器給的），0 = 沒有道具
+func _init(new_side: int, chars: Array, items := 0) -> void:
 	side = new_side
-	var sim := Sim.new(chars)
+	var sim := Sim.new(chars, items)
 	sim.freeze = Sim.INTRO_TICKS
 	session = Rollback.new(sim, side)
 

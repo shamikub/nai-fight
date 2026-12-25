@@ -6,6 +6,8 @@ COPY assets/chars assets/chars
 COPY assets/audio assets/audio
 COPY assets/stages assets/stages
 COPY assets/fonts assets/fonts
+COPY assets/items assets/items
+COPY assets/icons assets/icons
 RUN useradd -m web
 USER web
 ENV PYTHONUNBUFFERED=1 SPECTATE_FEED=0.0.0.0:7779

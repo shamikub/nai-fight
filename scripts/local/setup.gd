@@ -7,11 +7,13 @@ const MODES := [["training", "練習模式", "木樁不還手，照畫面提示�
 	["easy", "電腦（簡單）", "三戰兩勝，適合剛上手"], ["hard", "電腦（困難）", "三戰兩勝，會格擋、懲罰、接連招"]]
 
 signal start(mode: String, chars: Array)
+signal items_picked(on: bool)
 
 var mode := "training"
 var me := "wa"
 var foe := "dan"
 var _tabs := {}
+var _switch: Array[Button] = []  # 道具：[開, 關]，練習模式不顯示
 var _paint: Control
 
 func _init() -> void:
@@ -44,12 +46,23 @@ func _ready() -> void:
 					foe = code)
 			add_child(b)
 	button("開始", "hero", Rect2(452, 596, 376, 100), Kit.HOT, "", 56).pressed.connect(func(): start.emit(mode, [me, foe]))
+	for k in 2:
+		var b := button(["開", "關"][k], "tab", Rect2(172 + k * 104, 622, 98, 48), Kit.GOLD, "", 23)
+		b.pressed.connect(func(): items_picked.emit(k == 0))
+		_switch.append(b)
+	set_items(true)
 	choose(mode)
+
+func set_items(on: bool) -> void:
+	for k in _switch.size():
+		_switch[k].on = (k == 0) == on
 
 func choose(key: String) -> void:
 	mode = key
 	for k in _tabs:
 		_tabs[k].on = k == key
+	for b in _switch:
+		b.visible = key != "training"
 
 func _cell(side: int, k: int) -> Vector2:
 	return Vector2((112 if side == 0 else 736) + (k % 4) * 144, 310 + (k / 4) * 150)
@@ -74,6 +87,8 @@ func _draw_page() -> void:
 			var at := _cell(side, k)
 			Kit.avatar(c, code, at, 48 if on else 40, Kit.COLORS[code] if on else Color(0.32, 0.42, 0.58), side == 1)
 			Kit.text(c, Kit.NAMES[code], at + Vector2(-60, 74), 18, Kit.COLORS[code] if on else Kit.DIM, 120, HORIZONTAL_ALIGNMENT_CENTER, 900 if on else 500)
+	if mode != "training":
+		Kit.text(c, "對戰道具", Vector2(48, 654), 23, Kit.TEXT, 120, HORIZONTAL_ALIGNMENT_LEFT, 900)
 	for m in MODES:  # 模式說明放在標題列右邊
 		if m[0] == mode:
 			Kit.text(c, m[2], Vector2(640, 68), 21, Kit.DIM, 600, HORIZONTAL_ALIGNMENT_RIGHT, 700)

@@ -9,7 +9,7 @@ const HURT_MS = 150;
 const VOLUME = 0.8;    // App「設定」的預設值
 const MUSIC_LEVEL = Math.pow(10, -6 / 20), MUSIC_FADE = 0.4;
 const VOICE_KINDS = ["swing_l", "swing_h", "hit_l", "hit_h", "hurt", "cast", "ult", "win", "lose"];
-const COMMON = ["block", "jump", "charge", "ko", "go"];  // web/sfx/，由 tools/audio/export_common.gd 從 sfx.gd 匯出
+const COMMON = ["block", "jump", "charge", "ko", "go", "item", "pickup"];  // web/sfx/，由 tools/audio/export_common.gd 從 sfx.gd 匯出
 const TRACKS = ["hangar", "reactor", "rooftop"];         // 和 STAGES 同順序
 
 // ---- 這兩個快照之間該播哪些聲音：回傳 [名稱, 不重複間隔 ms] ----
@@ -33,8 +33,10 @@ function hitSound(s, p, i) {
 
 function soundsOf(s, p) {
   const out = [], say = (key, gap = REPEAT_MS) => out.push([key, gap]);
+  if (s.item.phase === 1 && p.item.phase !== 1) say("item");  // 道具預告
   for (let i = 0; i < 2; i++) {
     const f = s.f[i], q = p.f[i], code = s.chars[i];
+    if (f.buff_t > q.buff_t) say("pickup");
     if (f.slot !== q.slot) { say("jump"); continue; }
     const mv = f.move === "" ? null : moveOf(code, f.move);
     // 出招聲在第一個命中格播。快照每 2 tick 一次，同一招接同一招時可能沒看到起手，所以另外看 started
