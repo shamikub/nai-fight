@@ -5,6 +5,7 @@ const Sim := preload("res://scripts/sim.gd")
 const Audio := preload("res://scripts/audio.gd")
 const Pad := preload("res://scripts/pad.gd")
 const PadSkin := preload("res://scripts/ui/pad_skin.gd")
+const WebInput := preload("res://scripts/ui/web_input.gd")
 
 signal saved(nickname: String, avatar: String, address: String)
 signal volume_changed(bus: String, value: float)
@@ -35,6 +36,7 @@ func _ready() -> void:
 	name_field.placeholder_text = "最多 12 個字"
 	name_field.max_length = 12
 	_place(name_field, Rect2(76, 232, 500, 64))
+	WebInput.attach(name_field, "暱稱")
 	address_field.placeholder_text = "IP 或網域，例如 203.0.113.5"
 	address_field.virtual_keyboard_type = LineEdit.KEYBOARD_TYPE_URL
 	_place(address_field, Rect2(704, 232, 500, 64))

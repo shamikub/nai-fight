@@ -1,6 +1,8 @@
 # 伺服器密碼：第一次加入有設密碼的伺服器時輸入，註冊後就不會再問。
 extends "res://scripts/ui/screen.gd"
 
+const WebInput := preload("res://scripts/ui/web_input.gd")
+
 signal submitted(text: String)
 
 var field := LineEdit.new()
@@ -29,6 +31,7 @@ func _ready() -> void:
 	field.text_submitted.connect(func(_t): _submit())
 	field.text_changed.connect(func(_t): _refresh())
 	add_child(field)
+	WebInput.attach(field, "伺服器密碼")
 	_peek = button("顯示", "ghost", Rect2(828, 226, 136, 64), Kit.CYAN, "", 24)
 	_peek.pressed.connect(func():
 		field.secret = not field.secret
