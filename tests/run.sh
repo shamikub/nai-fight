@@ -20,6 +20,7 @@ rm -r "$ui_home"
 "$G" --headless --path . --script tests/test_net.gd
 "$G" --headless --path . --script tests/test_sprites.gd
 "$G" --headless --path . --script tests/test_local.gd
+"$G" --headless --path . --script tests/test_style.gd
 "$G" --headless --path . --script tests/test_result.gd
 "$G" --headless --path . --script tests/test_images.gd
 "$G" --headless --path . --script tests/test_audio.gd
