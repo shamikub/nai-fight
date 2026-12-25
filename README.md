@@ -90,6 +90,11 @@ Godot 網頁版一定要 HTTPS。憑證有三種，由 `play` 服務依序選用
 「設定」可以開「流暢度顯示」：畫面下方顯示最近一秒的每秒格數和最慢一格的時間。
 手機、網頁與伺服器的版本要一致（目前協定版本 10）。
 
+## 練習模式與電腦對手
+
+首頁的「練習模式」「電腦對戰」在手機或瀏覽器本機跑 `scripts/sim.gd`，不用伺服器（程式在 `scripts/local/`）。
+電腦對手只送和玩家一樣的輸入位元；啟動時加 `-- --seed N` 可以讓它每場走一樣的招。
+
 ## 素材
 
 `assets/chars` 是奶家 3D 模型擺姿勢算圖（模型取自 naiwahub.com，做法見 `tools/sprites/README.md`），`assets/stages` 是本機 FLUX 生成的場景。
@@ -122,6 +127,8 @@ naiwahub.com 未標示授權，公開散布 APK 有侵權風險。特效由程�
 效能量測（不在 `run.sh` 裡）：
 
     xvfb-run -a godot --path . --rendering-driver opengl3 --audio-driver Dummy --script tests/bench_images.gd   # 打 10 場的貼圖記憶體與讀圖時間
+    godot --headless --path . --script tests/bench_bot.gd -- 40                  # 困難對簡單的勝率、電腦每 tick 耗時
+    godot --path . --script tests/preview_local.gd -- 輸出目錄                  # 單機對戰走一輪並截圖（要有畫面）
     godot --headless --path . --script tests/bench_sim.gd                      # 單步、回滾 8 frame 耗時
     GODOT=/path/to/godot tests/bench_load.py 20 10                               # 20 場的 CPU、記憶體、封包量、轉發延遲
     GODOT=/path/to/godot tests/bench_spectate.py                                 # 觀戰對對戰延遲的影響
