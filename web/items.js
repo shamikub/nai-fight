@@ -92,7 +92,7 @@ function drawItemTop(snap, clock) {
     text(`${ITEM_NAMES[it.kind]} ${Math.ceil(it.t / TICKS)}`, it.x, FLOOR - 242, 24, rgb(mixColor(col, WHITE, 0.5)), { align: "center", outline: 7 });
     return;
   }
-  if (snap.f.every((f) => f.y === 0 && f.down === 0 && Math.abs(f.x - it.x) <= ITEM_R)) {  // 兩人都在圈內：誰都撿不到
+  if (snap.f.filter((f) => f.y === 0 && f.down === 0 && f.out === 0 && Math.abs(f.x - it.x) <= ITEM_R).length > 1) {  // 兩人以上在圈內：誰都撿不到
     text("搶奪中！", it.x, FLOOR - 290 + Math.sin(clock * 14) * 3, 32, rgb(mixColor(HOT, WHITE, 0.4)), { align: "center", italic: true, outline: 8 });
   }
   for (const f of snap.f) {

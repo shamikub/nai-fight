@@ -21,9 +21,12 @@ function heavyHit(mv, moveT) {  // 多段招：只有最後一下是重的
 const started = (f, p) => f.move !== "" && (p.move !== f.move || f.move_t < p.move_t);
 
 // 命中聲是打人那隻的：飛行道具算丟的人（換人後仍是原本那隻）
+// 打中 i 的人（arena.gd 的 _attacker）
+const attacker = (s, i) => (s.f.length < 3 ? 1 - i : s.f[i].by >= 0 ? s.f[i].by : s.f[i].foe);
+
 function hitSound(s, p, i) {
-  const a = s.f[1 - i], pa = p.f[1 - i];
-  let code = s.chars[1 - i], id = a.move !== "" ? a.move : pa.move, moveT = a.move !== "" ? a.move_t : pa.move_t;
+  const by = attacker(s, i), a = s.f[by], pa = p.f[by];
+  let code = s.chars[by], id = a.move !== "" ? a.move : pa.move, moveT = a.move !== "" ? a.move_t : pa.move_t;
   if (pa.shot_t > 0 && (a.shot_t === 0 || a.shot_mask !== pa.shot_mask)) {
     code = pa.shot_by; id = pa.shot; moveT = 0;
   }
@@ -34,7 +37,7 @@ function hitSound(s, p, i) {
 function soundsOf(s, p) {
   const out = [], say = (key, gap = REPEAT_MS) => out.push([key, gap]);
   if (s.item.phase === 1 && p.item.phase !== 1) say("item");  // 道具預告
-  for (let i = 0; i < 2; i++) {
+  for (let i = 0; i < s.f.length; i++) {
     const f = s.f[i], q = p.f[i], code = s.chars[i];
     if (f.buff_t > q.buff_t) say("pickup");
     if (f.slot !== q.slot) { say("jump"); continue; }
@@ -49,7 +52,8 @@ function soundsOf(s, p) {
       say(hitSound(s, p, i));
       say(`${code}_hurt`, HURT_MS);
     }
-    if (f.act === "broken" && q.act !== "broken") say(`${s.chars[1 - i]}_hit_h`);
+    if (f.out > 0 && q.out === 0) say("ko");  // 大亂鬥有人倒下
+    if (f.act === "broken" && q.act !== "broken") say(`${s.chars[attacker(s, i)]}_hit_h`);
     if (f.move === "ult" && started(f, q)) say("charge");
     if (q.y === 0 && f.y < 0) say("jump");
     if (Math.floor(f.meter / METER_STOCK) > Math.floor(q.meter / METER_STOCK)) say("go");

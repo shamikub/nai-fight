@@ -161,26 +161,26 @@ func consistent(r: Dictionary) -> bool:
 	return r.done and r.clients.all(func(c): return c.sim.checksum() == want) \
 		and server_sum == want
 
-# 觀戰訊息是用範本拼的：八隻角色、單挑和雙人，每個欄位都要和 snapshot() 一樣
+# 觀戰訊息是用範本拼的：八隻角色、單挑、雙人和三人，每個欄位都要和 snapshot() 一樣
 func check_feed() -> void:
 	var names := ['引"號\\', "換\n行"]
 	var wrong := 0
 	var seen := {}
 	var phases := {}
 	rng.seed = 21
-	for i in 16:
+	for i in 24:
 		var a: String = Sim.CHARS[i % 8]
 		var b: String = Sim.CHARS[(i + 3) % 8]
-		var sim := Sim.new([[a, b], [b, a]] if i >= 8 else [a, b], i)
+		var sim := Sim.new([a, b] if i < 8 else ([[a, b], [b, a]] if i < 16 else [a, b, Sim.CHARS[(i + 5) % 8]]), i)
 		for t in 1500:
-			sim.step([rng.randi_range(0, 255) if t % 5 == 0 else 0, rng.randi_range(0, 255) if t % 7 == 0 else 0])
+			sim.step(range(sim.fighters.size()).map(func(k): return rng.randi_range(0, 255) if t % (5 + k * 2) == 0 else 0))
 			if t % 9 != 0:
 				continue
 			var want: Dictionary = sim.snapshot()
 			for key in ["seed", "n", "wait"]:  # 之後會掉什麼不外流
 				want.item.erase(key)
 			phases[want.item.phase] = true
-			for k in 2:
+			for k in want.f.size():
 				seen[want.f[k].move] = true
 				for key in want.f[k].keys():
 					if not key in Feed.INTS + Feed.PIXELS + Feed.CODES + ["move_t"]:

@@ -40,7 +40,7 @@ run("moves = testMoves; play = (key) => heard.push(key); atlasOf = (code) => atl
 // 畫圖指令每 8 格才真的跑一次（抓程式錯誤用），其他格略過，測試才不會太久
 run("var painters = { drawStage, drawUnder, drawFighter, drawSolids, drawGlows, drawParts, drawHud, drawItemUnder, drawItem, drawItemTop }, none = () => {};");
 const paint = (on) => run(`drawStage = ${on} ? painters.drawStage : none; ${["drawUnder", "drawFighter", "drawSolids", "drawGlows", "drawParts", "drawHud", "drawItemUnder", "drawItem", "drawItemTop"].map((n) => `${n} = ${on} ? painters.${n} : none;`).join(" ")}`);
-run("var probe = () => [0, 1].map((i) => { const a = atlasOf(view.snap.chars[i]), n = frameOf(view.snap, i, a, view), o = poseOf(view.snap, i, a, view, view.snap.f[i].move !== '' && n.startsWith(view.snap.f[i].move + '_')); return [n, o.x, o.y, own(a.frames, n)]; });");
+run("var probe = () => view.snap.f.map((_, i) => { const a = atlasOf(view.snap.chars[i]), n = frameOf(view.snap, i, a, view), o = poseOf(view.snap, i, a, view, view.snap.f[i].move !== '' && n.startsWith(view.snap.f[i].move + '_')); return [n, o.x, o.y, own(a.frames, n)]; });");
 const stream = () => sources[sources.length - 1];
 const send = (msg, kind = "state") => stream().on[kind]({ data: JSON.stringify(msg) });
 const heard = () => { const out = [...new Set(page.heard)].sort(); page.heard.length = 0; return out; };
@@ -167,6 +167,18 @@ const duo = games.findIndex((g) => g[0].msg.s.teams.length);
 enter(3);
 send(games[duo][0].msg);
 check(run("Object.keys(atlases).length") === 4 && run("sound.wanted.length") === 4 * 9 + 7, "雙人換角先載四隻");
+
+const three = games.findIndex((g) => g[0].msg.s.f.length === 3), brawl = games[three];
+const fallen = brawl.findIndex((r, t) => t > 0 && r.msg.s.f.some((f) => f.out > 0) && r.msg.s.winner === -2);
+enter(4);
+send(brawl[fallen - 1].msg); heard();
+now += 34; send(brawl[fallen].msg);
+paint(true);
+run("last = 0; frame(20)");
+check(run("view.banner").endsWith("倒下") && heard().includes("ko") && run("ends(view.snap)[1] - ends(view.snap)[0] <= 1280"), "三人大亂鬥：有人倒下看得到、聽得到");
+send({ ...brawl[fallen].msg, hold: [0b110, 5000] });
+run("frame(40)");
+check(run("view.hold.away") === 6, "三人大亂鬥：兩人斷線的暫停畫面畫得出來");
 
 console.log(`web view test ${bad ? "FAILED" : "OK"}`);
 process.exit(bad ? 1 : 0);

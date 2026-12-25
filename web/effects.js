@@ -183,7 +183,7 @@ function bodyAlpha(code, move, ph) {
 // ---- 專屬特效（move_fx.gd） ----
 
 function shotInfo(snap, i, look) {
-  const f = snap.f[i], o = snap.f[1 - i], code = snap.chars[i], mv = moveOf(code, f.move), b = reachBox(mv.hitbox, f.buff);
+  const f = snap.f[i], o = snap.f[snap.f.length > 2 ? f.foe : 1 - i], code = snap.chars[i], mv = moveOf(code, f.move), b = reachBox(mv.hitbox, f.buff);
   const [part, u] = phase(f, mv), d = f.face, foot = [f.x, FLOOR + f.y], aim = f.aim / 100;
   const atlas = atlasOf(code), mouth = atlas.part(frameOf(snap, i, atlas, look)).mouth;
   const x = mv.at_foe ? aim : f.x + d * (mv.sweep || 0) * Math.max(0, f.move_t - mv.startup);
