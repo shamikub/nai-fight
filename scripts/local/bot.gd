@@ -549,7 +549,7 @@ func _trim(me: Dictionary, r: PackedStringArray) -> Array:
 	return out
 
 static func _ready(me: Dictionary, mv: Dictionary) -> bool:
-	if me.meter < mv.cost or (mv.cooldown > 0 and me.cd > 0):
+	if me.meter < mv.cost or (mv.cooldown > 0 and me[Sim.cooldown_key(mv)] > 0):
 		return false
 	return mv.speed == 0 or me.shot_t == 0
 

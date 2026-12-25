@@ -91,7 +91,7 @@ const BODY := {"xiao": [120, 170], "wa": [96, 228], "dan": [140, 190], "shu": [1
 	"ba": [140, 215], "shi": [160, 160], "gema": [140, 190], "dou": [130, 155]}
 const FIGHTER_KEYS := ["x", "y", "vx", "vy", "push", "recoil", "hp", "face", "act", "t", "stun", "hit",
 	"air_used", "prev", "buf", "age", "combo", "meter", "wins", "guard", "cd", "shot", "shot_by", "shot_x", "shot_t", "shot_dir",
-	"slot", "bench_hp", "bench_guard", "bench_cd", "swap_cd", "down",
+	"sk_cd", "slot", "bench_hp", "bench_guard", "bench_cd", "bench_sk_cd", "swap_cd", "down",
 	"shot_y", "shot_vy", "shot_phase", "shot_mask",
 	"slow", "frozen", "shield", "armor", "aim", "airjump", "bounce", "rep",
 	"pick", "buff", "buff_t", "bonus", "shot_buff"]
@@ -143,8 +143,8 @@ func _fresh(i: int) -> Dictionary:
 	return {"x": x * SUB, "y": 0, "vx": 0, "vy": 0, "push": 0,
 		"hp": MAX_HP, "face": 1 if right else -1, "act": "idle", "t": 0, "stun": 0, "hit": false,
 		"air_used": false, "recoil": false, "prev": 0, "buf": 0, "age": 0, "combo": 0, "meter": 0, "wins": 0,
-		"guard": GUARD_MAX, "cd": 0, "shot": "", "shot_by": "", "shot_x": 0, "shot_t": 0, "shot_dir": 1,
-		"slot": 0, "bench_hp": MAX_HP if duo() else 0, "bench_guard": GUARD_MAX, "bench_cd": 0, "swap_cd": 0, "down": 0,
+		"guard": GUARD_MAX, "cd": 0, "sk_cd": 0, "shot": "", "shot_by": "", "shot_x": 0, "shot_t": 0, "shot_dir": 1,
+		"slot": 0, "bench_hp": MAX_HP if duo() else 0, "bench_guard": GUARD_MAX, "bench_cd": 0, "bench_sk_cd": 0, "swap_cd": 0, "down": 0,
 		"shot_y": 0, "shot_vy": 0, "shot_phase": 0, "shot_mask": 0,
 		"slow": 0, "frozen": 0, "shield": 0, "armor": 0, "aim": 0, "airjump": 0, "bounce": 0, "rep": 0,
 		"pick": 0, "buff": "", "buff_t": 0, "bonus": 0, "shot_buff": "",
@@ -511,8 +511,10 @@ func _control(i: int, input: int, other_x: int) -> void:
 		pressed = input & BUTTON_MASK
 	f.prev = input
 	f.cd = maxi(f.cd - 1, 0)
+	f.sk_cd = maxi(f.sk_cd - 1, 0)
 	f.swap_cd = maxi(f.swap_cd - 1, 0)
 	f.bench_cd = maxi(f.bench_cd - 1, 0)
+	f.bench_sk_cd = maxi(f.bench_sk_cd - 1, 0)
 	f.bench_guard = mini(f.bench_guard + GUARD_REGEN, GUARD_MAX)
 	f.slow = maxi(f.slow - 1, 0)
 	f.shield = maxi(f.shield - 1, 0)
@@ -542,7 +544,7 @@ func _control(i: int, input: int, other_x: int) -> void:
 			var mv := move(i, id)
 			f.meter -= mv.cost
 			if mv.cooldown > 0:
-				f.cd = mv.cooldown
+				f[cooldown_key(mv)] = mv.cooldown
 			if f.y == 0:
 				f.face = 1 if other_x >= f.x else -1
 			f.aim = other_x  # 出招當下對手的位置
@@ -589,7 +591,7 @@ func _change_fighter(i: int) -> void:
 	var f: Dictionary = fighters[i]
 	f.slot = 1 - f.slot
 	chars[i] = teams[i][f.slot]
-	for key in ["hp", "guard", "cd"]:
+	for key in ["hp", "guard", "cd", "sk_cd"]:
 		var keep: int = f[key]
 		f[key] = f["bench_" + key]
 		f["bench_" + key] = keep
@@ -739,9 +741,18 @@ func _pick(i: int) -> String:
 				return mv.id
 	return ""
 
+# 遠程和技能的冷卻分開算，放技能不會鎖住遠程。目前有技能冷卻的只有奶蛋的震地
+static func cooldown_key(mv: Dictionary) -> String:
+	return "cd" if mv.button == SHOT else "sk_cd"
+
+# 這顆鍵剩下的冷卻比例（0 = 可用），畫按鍵用
+static func cooldown_left(code: String, f: Dictionary, id: String) -> float:
+	var mv: Dictionary = character(code).moves[id]
+	return float(f[cooldown_key(mv)]) / mv.cooldown if mv.cooldown > 0 else 0.0
+
 # 怒氣、冷卻、飛行道具（同時只能有一顆）
 func _ready_to_use(f: Dictionary, mv: Dictionary) -> bool:
-	if f.meter < mv.cost or (mv.cooldown > 0 and f.cd > 0):
+	if f.meter < mv.cost or (mv.cooldown > 0 and f[cooldown_key(mv)] > 0):
 		return false
 	return mv.speed == 0 or f.shot_t == 0
 
