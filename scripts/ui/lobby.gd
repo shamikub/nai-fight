@@ -8,6 +8,8 @@ signal team_picked(code: String)       # 雙人換角：點了哪一隻
 signal invite_requested(peer: int, mode: String, items: bool)
 signal quick_match(on: bool, mode: String, items: bool)
 signal items_picked(on: bool)
+signal ring_opened(items: bool)
+signal ring_joined(ring: int)
 
 const MODES := [["solo", "單挑", "一對一，三戰兩勝", "swords"], ["duo", "雙人換角", "各帶兩隻，輪流上場", "team"]]
 
@@ -27,6 +29,12 @@ var _waiting := false
 var _notice := ""
 var _notice_t := 0.0
 var ping_ms := -1
+var _tab := 0                # 右邊：0 線上玩家、1 擂台
+var _tabs: Array[Button] = []
+var _rings := []             # 伺服器的 me.rings
+var _ring_rows := {}         # 擂台編號 -> RingRow
+var _ring_list := VBoxContainer.new()
+var _pages: Array[ScrollContainer] = []
 
 class Row extends Control:
 	const Kit := preload("res://scripts/ui/kit.gd")
@@ -34,6 +42,7 @@ class Row extends Control:
 	var who := ""
 	var tag := ""
 	var busy := false
+	var in_ring := false
 	var face := ""
 	var record := []
 	var button: Button
@@ -61,10 +70,38 @@ class Row extends Control:
 			Kit.text(self, who.left(1), Vector2(26, 55), 30, Color.WHITE, 60, HORIZONTAL_ALIGNMENT_CENTER, 900)
 		Kit.text(self, who, Vector2(102, 41), 25, Kit.TEXT, size.x - 300, HORIZONTAL_ALIGNMENT_LEFT, 900)
 		draw_circle(Vector2(109, 63), 5, col)
-		Kit.text(self, "對戰中" if busy else "可以邀請", Vector2(122, 70), 17, col.lerp(Color.WHITE, 0.3), -1, HORIZONTAL_ALIGNMENT_LEFT, 700)
+		Kit.text(self, ("擂台中" if in_ring else "對戰中") if busy else "可以邀請", Vector2(122, 70), 17, col.lerp(Color.WHITE, 0.3), -1, HORIZONTAL_ALIGNMENT_LEFT, 700)
 		Kit.text(self, "#" + tag, Vector2(208, 70), 17, Kit.DIM)
 		if record.size() == 3:
 			Kit.text(self, Kit.record_text(record), Vector2(310, 70), 17, Kit.GOLD, -1, HORIZONTAL_ALIGNMENT_LEFT, 700)
+
+class RingRow extends Control:
+	const Kit := preload("res://scripts/ui/kit.gd")
+	const FancyButton := preload("res://scripts/ui/fancy_button.gd")
+	var ring := {}
+	var button: Button
+	func _init() -> void:
+		custom_minimum_size = Vector2(0, 88)
+		mouse_filter = MOUSE_FILTER_PASS
+		button = FancyButton.new("加入", "solid", Kit.HOT, "swords", 24)
+		button.mouse_filter = MOUSE_FILTER_PASS
+		add_child(button)
+		resized.connect(func():
+			button.position = Vector2(size.x - 172, 13)
+			button.size = Vector2(156, 62))
+	func _draw() -> void:
+		if ring.is_empty():
+			return
+		var r := Rect2(0, 2, size.x, 84)
+		Kit.gradient(self, Kit.cut(r, 16), Color(0.1, 0.18, 0.3, 0.92), Color(0.03, 0.06, 0.12, 0.94))
+		Kit.outline(self, Kit.cut(r, 16), Color(Kit.GOLD, 0.4), 1.5)
+		Kit.icon(self, "team", Vector2(52, 44), 22, Kit.GOLD)
+		Kit.chip(self, "有道具" if ring.items else "無道具", Vector2(size.x - 264, 32), Kit.GREEN if ring.items else Kit.DIM, 17)
+		Kit.text(self, "%s 的擂台" % ring.first, Vector2(102, 41), 25, Kit.TEXT, size.x - 380, HORIZONTAL_ALIGNMENT_LEFT, 900)
+		var note := "%d 人　%s" % [ring.size, "對戰中" if ring.fighting else "等待中"]
+		if ring.streak > 0:
+			note += "　擂主 %d 連勝" % ring.streak
+		Kit.text(self, note, Vector2(102, 70), 17, Kit.DIM, size.x - 300, HORIZONTAL_ALIGNMENT_LEFT, 700)
 
 func _init() -> void:
 	super("線上大廳", "bg_hangar")
@@ -113,6 +150,37 @@ func _ready() -> void:
 	_list.size_flags_horizontal = SIZE_EXPAND_FILL
 	_list.add_theme_constant_override("separation", 10)
 	scroll.add_child(_list)
+	var rings := ScrollContainer.new()
+	rings.position = scroll.position
+	rings.size = scroll.size
+	rings.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	add_child(rings)
+	_ring_list.size_flags_horizontal = SIZE_EXPAND_FILL
+	_ring_list.add_theme_constant_override("separation", 10)
+	rings.add_child(_ring_list)
+	var open := FancyButton.new("開擂台", "solid", Kit.GOLD.darkened(0.35), "swords", 28)
+	open.custom_minimum_size = Vector2(0, 76)
+	open.mouse_filter = MOUSE_FILTER_PASS
+	open.pressed.connect(func(): ring_opened.emit(items))
+	_ring_list.add_child(open)
+	_pages = [scroll, rings]
+	for k in 2:
+		var tab := button("", "tab", Rect2(456 + k * 176, 148, 168, 50), Kit.CYAN, "", 22)
+		tab.pressed.connect(show_tab.bind(k))
+		_tabs.append(tab)
+	show_tab(_tab)
+	_label_tabs()
+
+func show_tab(which: int) -> void:
+	_tab = which
+	for k in _tabs.size():
+		_tabs[k].on = k == which
+		_pages[k].visible = k == which
+
+func _label_tabs() -> void:
+	if _tabs.size() == 2:
+		_tabs[0].label = "玩家 %d" % _players
+		_tabs[1].label = "擂台 %d" % _rings.size()
 
 func set_items(on: bool) -> void:
 	items = on
@@ -138,6 +206,7 @@ func _pick_mode(which: String) -> void:
 
 func reset() -> void:
 	update([], {"id": 0, "char": _char, "partner": _partner, "waiting": false, "invite": {}})
+	show_tab(0)
 	_notice = ""
 
 func show_notice(text: String) -> void:
@@ -164,10 +233,11 @@ func update(players: Array, me: Dictionary) -> void:
 		var row: Row = _rows[id]
 		row.who = str(p[1])
 		row.tag = str(p[2])  # 暱稱可以重複，短碼用來分辨
-		row.busy = p[3]
+		row.busy = p[3] or (p.size() > 6 and p[6])
+		row.in_ring = p.size() > 6 and p[6]
 		row.record = p[5] if p.size() > 5 else []
 		row.face = p[4] if p.size() > 4 and p[4] in Kit.NAMES else ""
-		row.button.disabled = p[3] or not me.invite.is_empty()
+		row.button.disabled = row.busy or not me.invite.is_empty()
 		row.queue_redraw()
 	for id in _rows.keys():
 		if not seen.has(id):
@@ -175,12 +245,36 @@ func update(players: Array, me: Dictionary) -> void:
 			_rows.erase(id)
 	_players = seen.size()
 	_label_rows()
+	_update_rings(me.get("rings", []))
 	_quick.label = "取消配對" if _waiting else "快速配對"
 	_quick.accent = Kit.GOLD.darkened(0.35) if _waiting else Kit.HOT
 
+# 和玩家名單一樣原地更新
+func _update_rings(rings: Array) -> void:
+	_rings = rings
+	var seen := {}
+	for ring in rings:
+		var id: int = ring.id
+		seen[id] = true
+		if not _ring_rows.has(id):
+			var fresh := RingRow.new()
+			fresh.button.pressed.connect(func(): ring_joined.emit(id))
+			_ring_list.add_child(fresh)
+			_ring_rows[id] = fresh
+		var row: RingRow = _ring_rows[id]
+		row.ring = ring
+		row.button.disabled = ring.full
+		row.button.label = "滿了" if ring.full else "加入"
+		row.queue_redraw()
+	for id in _ring_rows.keys():
+		if not seen.has(id):
+			_ring_rows[id].queue_free()
+			_ring_rows.erase(id)
+	_label_tabs()
+
 func _label_rows() -> void:
 	for row in _rows.values():
-		row.button.label = "對戰中" if row.busy else ("換角戰" if mode == "duo" else "單挑")
+		row.button.label = ("擂台中" if row.in_ring else "對戰中") if row.busy else ("換角戰" if mode == "duo" else "單挑")
 
 func _process(delta: float) -> void:
 	super(delta)
@@ -222,14 +316,16 @@ func _draw_frame() -> void:
 		Kit.avatar(c, code, at, 28 if on else 24, Kit.COLORS[code] if on else Color(0.32, 0.42, 0.58))
 		Kit.text(c, Kit.NAMES[code], Vector2(at.x - 43, at.y + 46), 15, Kit.COLORS[code] if on else Kit.DIM, 86, HORIZONTAL_ALIGNMENT_CENTER, 900 if on else 500)
 	Kit.panel(c, Rect2(440, 136, 804, 548), Kit.CYAN)
-	Kit.heading(c, "線上玩家", Vector2(466, 184), Kit.CYAN, 26)
-	Kit.chip(c, "%d 人" % _players, Vector2(620, 160), Kit.GREEN, 17)
 	if ping_ms >= 0:
 		var pc := Kit.GREEN if ping_ms < 80 else (Kit.GOLD if ping_ms < 160 else Kit.HOT)
-		Kit.text(c, "延遲 %d ms" % ping_ms, Vector2(1020, 182), 18, pc, 200, HORIZONTAL_ALIGNMENT_RIGHT, 700)
+		Kit.text(c, "延遲 %d ms" % ping_ms, Vector2(1100, 182), 18, pc, 124, HORIZONTAL_ALIGNMENT_RIGHT, 700)
 	if _record.size() == 3:
-		Kit.text(c, "我的戰績　" + Kit.record_text(_record), Vector2(720, 182), 20, Kit.GOLD, 300, HORIZONTAL_ALIGNMENT_CENTER, 700)
-	if _players == 0:
+		Kit.text(c, "我的戰績　" + Kit.record_text(_record), Vector2(812, 182), 20, Kit.GOLD, 290, HORIZONTAL_ALIGNMENT_CENTER, 700)
+	if _tab == 1:
+		if _rings.is_empty():
+			Kit.text(c, "目前沒有擂台", Vector2(464, 440), 24, Kit.TEXT, 756, HORIZONTAL_ALIGNMENT_CENTER, 700)
+			Kit.text(c, "開一個，贏的留在場上，其他人排隊邊看邊等。", Vector2(464, 476), 18, Kit.DIM, 756, HORIZONTAL_ALIGNMENT_CENTER)
+	elif _players == 0:
 		var mid := Vector2(842, 392)
 		for k in 3:  # 雷達波紋
 			var p := fmod(_t * 0.4 + k / 3.0, 1.0)

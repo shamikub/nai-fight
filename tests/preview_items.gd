@@ -118,6 +118,17 @@ func _pages() -> void:
 	main.pages.lobby.set_items(false)
 	await _frames(5)
 	await _save("page_lobby_off")
+	var queue := [{"name": "乙", "tag": "ab12cd", "avatar": "wa", "me": false, "champ": true}, {"name": "甲", "tag": "aa11bb", "avatar": "xiao", "me": true, "champ": false}]
+	main.pages.lobby._update_rings([{"id": 1, "size": 3, "full": false, "first": "乙", "streak": 2, "fighting": true, "items": true},
+		{"id": 2, "size": 1, "full": false, "first": "丙", "streak": 0, "fighting": false, "items": false}])
+	main.pages.lobby.show_tab(1)
+	await _frames(5)
+	await _save("page_rings")
+	main.pages.ring.update({"id": 1, "queue": queue, "streak": 2, "fighting": false, "items": true, "next_ms": 9000})
+	main._open("ring")
+	await _frames(5)
+	await _save("page_ring")
+	main._open("lobby")
 	for on in [true, false]:
 		main.popup.show_invite({"serial": 1, "incoming": true, "name": "朋友", "tag": "abc123", "mode": "solo", "items": on, "avatar": "ba", "left_ms": 30000})
 		await _frames(10)
