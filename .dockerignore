@@ -10,6 +10,7 @@
 !assets/chars
 !assets/audio
 !assets/stages
+!assets/fx
 !assets/fonts
 # 網頁版可玩映像（play/Dockerfile）要匯出整個專案
 !play

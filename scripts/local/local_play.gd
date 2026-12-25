@@ -49,7 +49,7 @@ func open(mode: String) -> void:
 func start(mode: String, chars: Array) -> void:
 	app._open("local")
 	app.arena.sfx.play("go")
-	_stage = (_stage + 1) % 3
+	_stage = (_stage + 1) % app.arena.STAGE_FILES.size()
 	_mode = mode
 	session = Session.new(chars, mode == "training")
 	_new_bot()

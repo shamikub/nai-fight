@@ -10,7 +10,7 @@ const TICKS = 60, ROUND_TICKS = 5940, DUO_TICKS = 9000, SWAP_CD = 300, SWAP_TICK
 const FLOOR = 600, CYAN = [69, 230, 255], WHITE = [255, 255, 255], GOLD = [255, 204, 82], PINK = [255, 77, 148], HOT = [255, 92, 51];
 const CHAR_NAMES = { xiao: "小奶蛙", wa: "奶蛙", dan: "奶蛋", shu: "奶鼠", ba: "奶霸", shi: "奶屎", gema: "奶格瑪", dou: "奶豆" };
 const COLORS = { xiao: [255, 153, 41], wa: [61, 255, 148], dan: [255, 219, 64], shu: [255, 92, 194], ba: [178, 115, 255], shi: [237, 153, 61], gema: [82, 168, 255], dou: [184, 242, 51] };
-const STAGES = ["bg_hangar", "bg_reactor", "bg_rooftop"];
+const STAGES = ["bg_hangar", "bg_reactor", "bg_rooftop", "bg_datacenter", "bg_orbital", "bg_milkplant"];
 const FONT = '"Game", "Noto Sans CJK TC", "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif';
 const TAU = Math.PI * 2;
 
@@ -125,7 +125,7 @@ function resetView() {
   view = {
     snap: null, prev: null, at: 0, gap: 33, names: ["", ""], stage: 0, note: "", cards: "",
     hold: null, ghost: [1, 1], shown: [1, 1], hit: [0, 0], hurt: [0, 0], comboDamage: [0, 0], ult: null, palette: "gold", bannerMax: 1, banner: "", bannerT: 0, comboShow: [0, 0], comboT: [0, 0],
-    shake: 0, clock: 0, cut: true, catching: false, cast: "", front: 1, land: [0, 0], turn: [0, 0], zoom: 1, camX: 640, endT: 0, parts: [],
+    shake: 0, clock: 0, cut: true, catching: false, cast: "", front: 1, land: [0, 0], turn: [0, 0], zoom: 1, camX: 640, endT: 0, parts: [], bursts: [],
   };
 }
 
@@ -169,6 +169,7 @@ function showState(msg) {
   if (view.cast !== cast.join()) {
     view.cast = cast.join();
     keepAtlases(cast);
+    warmFx(cast);
     castSounds(cast, msg.stage);
   }
   for (let i = 0; i < 2; i++) {  // 出招的人畫在前面，拳腳才不會被對手擋住
@@ -179,10 +180,12 @@ function showState(msg) {
     view.comboDamage = [0, 0];
     view.ghost = [1, 1];
     view.parts = [];
+    view.bursts = [];
   }
   const p = view.prev;
   if (!p) {
     view.parts = [];
+    view.bursts = [];
     view.ult = null;
     view.land = [0, 0];
     view.turn = [0, 0];
@@ -196,6 +199,8 @@ function showState(msg) {
     // 離線判勝時兩邊都還有血
     banner(ko ? "K.O." : s.time <= 0 ? "TIME UP" : "勝負已分", 2.2, "pink");
     view.shake = 12;
+    const down = s.f[0].hp <= s.f[1].hp ? 0 : 1;  // 時間到也一樣：閃在輸的那邊
+    burst("ko_flash", s.f[down].x, FLOOR - 110, 720, 0.35);
   }
   if (s.freeze > 0 && s.freeze <= 28 && p.freeze > 28) banner("READY", 0.5, "ice");
   if (s.freeze === 0 && p.freeze > 0) banner("FIGHT!", 0.8);
@@ -223,9 +228,12 @@ function events(i, f, p) {
     const lost = p.hp - f.hp;
     if (f.act === "block") {
       impact(at[0] + f.face * 55, at[1], CYAN, false);
+      burst("block_spark", at[0] + f.face * 55, at[1], 120, 0.18);
       view.shake = Math.max(view.shake, 3);
     } else {
-      impact(at[0] + f.face * 48, at[1] + rand(-14, 14), COLORS[foe], lost >= 10);
+      const heavy = lost >= 10, x = at[0] + f.face * 48, y = at[1] + rand(-14, 14);
+      impact(x, y, COLORS[foe], heavy);
+      burst(heavy ? "hit_heavy" : "hit_light", x, y, heavy ? 130 : 84, heavy ? 0.18 : 0.13);
       add("text", at[0] - 20, at[1] - 90, WHITE, 30 + lost, 0.7, rand(-40, 40), -260, lost);
       view.shake = Math.max(view.shake, Math.min(lost * 0.5, 9));
       view.hurt[i] = 0.16;
@@ -240,10 +248,14 @@ function events(i, f, p) {
   }
   if (f.act === "broken" && p.act !== "broken") {
     impact(at[0] + f.face * 40, at[1], WHITE, true);
+    burst("guard_break", at[0] + f.face * 40, at[1], 200, 0.4);
     banner("破防！", 0.9, "ice");
     view.shake = Math.max(view.shake, 8);
   }
-  if (f.shot_t === 0 && p.shot_t > 0 && f.hp === p.hp) impact(p.shot_x + p.shot_dir * 60, FLOOR - 100, COLORS[s.chars[i]], false);
+  if (f.shot_t === 0 && p.shot_t > 0 && f.hp === p.hp) {
+    impact(p.shot_x + p.shot_dir * 60, FLOOR - 100, COLORS[s.chars[i]], false);
+    burst("hit_light", p.shot_x + p.shot_dir * 60, FLOOR - 100, 90, 0.13);
+  }
   if (started(f, p)) {
     if (f.move === "ult") {
       const mv = moveOf(s.chars[i], "ult");
@@ -255,9 +267,7 @@ function events(i, f, p) {
     }
   }
   if (p.y < 0 && f.y === 0) view.land[i] = LAND_TIME;
-  if ((p.y === 0 && f.y < 0) || (p.y < 0 && f.y === 0)) {
-    for (let k = 0; k < 7; k++) add("dust", f.x + rand(-45, 45), FLOOR - 4, [153, 204, 255], rand(8, 18), 0.35, rand(-90, 90), -30);
-  }
+  if ((p.y === 0 && f.y < 0) || (p.y < 0 && f.y === 0)) burst("dust", f.x, FLOOR - 22, 150, 0.3);
   if (Math.floor(f.meter / METER_STOCK) > Math.floor(p.meter / METER_STOCK)) add("ring", at[0], at[1], CYAN, 200, 0.5);
 }
 
@@ -272,9 +282,19 @@ function impact(x, y, color, heavy) {
     const dir = rand(0, TAU), speed = (heavy ? 520 : 360) * rand(0.3, 1.3), mix = Math.random() * 0.6;
     add("spark", x, y, color.map((v) => Math.round(lerp(v, 255, mix))), rand(2, 6), rand(0.18, 0.48), Math.cos(dir) * speed, Math.sin(dir) * speed);
   }
-  add("flash", x, y, color, heavy ? 34 : 20, 0.1);
   add("ring", x, y, color, heavy ? 66 : 38, 0.2);
-  add("star", x, y, WHITE, heavy ? 50 : 30, 0.13, 0, 0, rand(0, TAU));
+}
+
+// 一次性的特效圖（arena.gd 的 _bursts）
+function burst(name, x, y, width, life) {
+  if (view.bursts.length < 24) view.bursts.push({ name, x, y, width, life, max: life, flip: Math.random() < 0.5 });
+}
+
+function drawBursts() {
+  for (const b of view.bursts) {
+    const k = b.life / b.max;
+    around(b.name, b.x, b.y, b.width * (1.25 - 0.35 * k), Math.min(1, k * 1.8), b.flip);
+  }
 }
 
 // ---- 基本圖形 ----
@@ -402,17 +422,8 @@ function drawParts() {
       let tx = p.vx * 0.035, ty = p.vy * 0.035;
       if (Math.hypot(tx, ty) < 4) { tx = 4; ty = 0; }
       line(p.x, p.y, p.x - tx, p.y - ty, rgb(p.color, k), p.size * k + 1);
-    } else if (p.kind === "flash") {
-      for (let j = 0; j < 4; j++) circle(p.x, p.y, p.size * (1 - j * 0.22), rgb(p.color, k * 0.22));
     } else if (p.kind === "ring") {
       arc(p.x, p.y, p.size * (1.15 - k), 0, TAU, rgb(p.color, k), 5 * k + 1);
-    } else if (p.kind === "star") {
-      for (let j = 0; j < 4; j++) {
-        const a = p.angle + (j * Math.PI) / 4, dx = Math.cos(a) * p.size * k, dy = Math.sin(a) * p.size * k;
-        line(p.x - dx, p.y - dy, p.x + dx, p.y + dy, rgb(p.color, k), 3 * k + 1);
-      }
-    } else if (p.kind === "dust") {
-      circle(p.x, p.y, p.size * (1.6 - k), rgb(p.color, k * 0.35));
     } else {
       c.font = `italic 900 ${Math.round(p.size * 1.25)}px ${FONT}`;
       c.textAlign = "left";
@@ -607,11 +618,30 @@ function drawClock(snap) {
   text(String(seconds), x, y + 17, Math.round(44 * pop), hurry ? "#ffbf99" : "#fff", { align: "center", italic: true, outline: 8 });
 }
 
+const CUTIN_W = 720;  // 必殺插圖在橫幅裡的寬度，原圖是 32:9
+
+// 右緣淡出的必殺插圖；載好才做，做一次就留著
+const cutins = {};
+function cutinFaded(code) {
+  const tex = cutinImage(code);
+  if (cutins[code] || !tex.complete || !tex.naturalWidth) return cutins[code];
+  const off = document.createElement("canvas");
+  off.width = tex.naturalWidth; off.height = tex.naturalHeight;
+  const g = off.getContext("2d"), fade = g.createLinearGradient(off.width * 0.82, 0, off.width, 0);
+  g.drawImage(tex, 0, 0);
+  fade.addColorStop(0, "#000");
+  fade.addColorStop(1, "rgba(0,0,0,0)");
+  g.globalCompositeOperation = "destination-in";
+  g.fillStyle = fade;
+  g.fillRect(0, 0, off.width, off.height);
+  return (cutins[code] = off);
+}
+
 // 必殺：斜向橫幅、角色特寫、招式名
 function drawUlt() {
   if (!view.ult) return;
   const k = view.ult.t / 0.9, open = Math.min(1, k * 7) * Math.min(1, (1 - k) * 6);
-  const col = COLORS[view.ult.code], d = view.ult.side === 0 ? 1 : -1, mid = 218, h = 62 * open;
+  const col = COLORS[view.ult.code], d = view.ult.side === 0 ? 1 : -1, mid = 218, h = 96 * open;
   poly([[0, mid - h + 18 * d], [1280, mid - h - 18 * d], [1280, mid + h - 18 * d], [0, mid + h + 18 * d]], "rgba(3,3,13,.86)");
   for (const s of [-1, 1]) line(0, mid + s * h + 18 * d, 1280, mid + s * h - 18 * d, rgb(col), 5);
   for (let j = 0; j < 16; j++) {
@@ -621,16 +651,21 @@ function drawUlt() {
     line(x, y, x - 190 * d, y + 5, rgb(col, 0.5 * open), 2);
   }
   if (open <= 0.1) return;
-  const slide = Math.pow(1 - Math.min(1, k * 5), 2) * 420, px = d > 0 ? 330 - slide : 950 + slide;
-  glow(px, mid, 190, 110, col, 0.5);
-  const box = head(view.ult.code);
-  if (box) {
-    const sh = box.size * 0.62, w = (h * 2 * box.size) / sh;
+  const slide = Math.pow(1 - Math.min(1, k * 5), 2) * 420;
+  // 插圖貼著出招方的畫面邊、照原比例鋪進橫幅（跟著斜邊），靠中間那一側淡出；出招方在右就左右翻
+  const tex = cutinFaded(view.ult.code);
+  if (tex) {
+    const part = Math.min(1, (h * 2) / (CUTIN_W * 0.28125)), sh = tex.height * part;
+    c.save();
+    c.translate(0, mid + 18 * d);
+    c.transform(1, (-36 * d) / 1280, 0, 1, 0, 0);
+    c.translate((d > 0 ? 0 : 1280) - slide * d, 0);
+    c.scale(d, 1);
     c.globalAlpha = open;
-    c.drawImage(image(`${view.ult.code}_front.png`), box.x, box.y + box.size * 0.06, box.size, sh, px - w / 2, mid - h, w, h * 2);
-    c.globalAlpha = 1;
+    c.drawImage(tex, 0, (tex.height - sh) / 2, tex.width, sh, 0, -h, CUTIN_W, h * 2);
+    c.restore();
   }
-  text(view.ult.name, d > 0 ? 470 + slide * 0.7 : 810 - slide * 0.7, mid + 23, 64, rgb(mixColor(col, WHITE, 0.7), open),
+  text(view.ult.name, d > 0 ? 720 + slide * 0.7 : 560 - slide * 0.7, mid + 23, 64, rgb(mixColor(col, WHITE, 0.7), open),
     { align: d > 0 ? "left" : "right", italic: true, outline: 16, width: 560 });
 }
 
@@ -745,6 +780,8 @@ function frame(now) {
     p.life -= delta; p.x += p.vx * delta; p.y += p.vy * delta; p.vx *= 0.9; p.vy *= 0.9;
   }
   view.parts = view.parts.filter((p) => p.life > 0);
+  for (const b of view.bursts) b.life -= delta;
+  view.bursts = view.bursts.filter((b) => b.life > 0);
 
   const follow = Math.min(1, delta * 6), gap = Math.abs(snap.f[0].x - snap.f[1].x);
   view.zoom = lerp(view.zoom, clamp(1.45 - (gap - 200) / 900, 1, 1.45), follow);
@@ -759,6 +796,7 @@ function frame(now) {
   c.globalCompositeOperation = "source-over";
   for (const i of [1 - view.front, view.front]) drawFighter(snap, i, view, view.hurt[i]);
   drawSolids(snap, view);
+  drawBursts();
   c.globalCompositeOperation = "lighter";
   drawGlows(snap, view);
   drawParts();

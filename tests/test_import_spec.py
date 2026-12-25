@@ -89,5 +89,5 @@ with tempfile.TemporaryDirectory() as tmp:
 if len(sys.argv) > 1:  # 給 spec.md 就核對每個檔名都認得
     text = open(sys.argv[1], encoding="utf-8").read().split("## 4. ")[0]
     names = set(re.findall(r"^\| `(\w+)\.png`", text, re.M))
-    check(names == spec.KNOWN, f"規格 {len(names)} 種檔名和工具一致 {names ^ spec.KNOWN}")
+    check(names == spec.KNOWN - {"lose_1", "lose_2"}, f"規格 {len(names)} 種檔名和工具一致 {names ^ spec.KNOWN}")  # lose_* 在 spec-additions.md
 sys.exit(bad > 0)

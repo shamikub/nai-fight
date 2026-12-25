@@ -1,4 +1,12 @@
-# 勝負動畫算圖
+# 勝負動畫
+
+目前用的是依 `spec.md` 生的圖（每隻勝利、落敗各兩張），重做拼圖：
+
+    python3 tools/result/from_spec.py <素材的 chars 目錄>
+
+下面是舊的 3D 模型算圖流程，跑了會蓋掉現在的圖。
+
+## 算圖
 
 `poses.py` 寫每隻角色的「勝利舞」16 格和「落敗大哭」12 格，`render.py` 用 Blender 模組（`pip install bpy scipy`）算圖，
 `pack.py` 拼成 `assets/result/*.webp` 並產生 `scripts/ui/result_data.gd`。模型檔不放在這裡。

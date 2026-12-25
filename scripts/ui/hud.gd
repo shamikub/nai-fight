@@ -2,6 +2,7 @@
 extends Control
 
 const Kit := preload("res://scripts/ui/kit.gd")
+const FxArt := preload("res://scripts/fx_art.gd")
 const Sim := preload("res://scripts/sim.gd")
 const MetalText := preload("res://scripts/ui/metal_text.gd")
 const BAR_W := 452.0
@@ -269,6 +270,8 @@ func _draw_clock() -> void:
 		Kit.text(self, "%d ms" % ping_ms, Vector2(580, 132), 15, pc, 120, HORIZONTAL_ALIGNMENT_CENTER, 700, false, 5)
 
 # 必殺：斜向橫幅、角色特寫、招式名
+const CUTIN_W := 720.0  # 必殺插圖在橫幅裡的寬度，原圖是 32:9
+
 func _draw_ult(wide: float) -> void:
 	if _ult.is_empty():
 		return
@@ -279,7 +282,7 @@ func _draw_ult(wide: float) -> void:
 	var x0 := 640 - wide / 2
 	var x1 := 640 + wide / 2
 	var mid := 218.0
-	var h := 62.0 * open
+	var h := 96.0 * open
 	draw_colored_polygon(PackedVector2Array([Vector2(x0, mid - h + 18 * d), Vector2(x1, mid - h - 18 * d), Vector2(x1, mid + h - 18 * d), Vector2(x0, mid + h + 18 * d)]), Color(0.01, 0.01, 0.05, 0.86))
 	for s in [-1.0, 1.0]:
 		draw_line(Vector2(x0, mid + s * h + 18 * d), Vector2(x1, mid + s * h - 18 * d), col, 5)
@@ -291,14 +294,22 @@ func _draw_ult(wide: float) -> void:
 	if open <= 0.1:
 		return
 	var slide := pow(1.0 - minf(1.0, k * 5.0), 2.0) * 420.0
-	var tex := Kit.portrait(_ult.code)
-	var src := Kit.head(_ult.code)
-	src = Rect2(src.position.x, src.position.y + src.size.y * 0.06, src.size.x, src.size.y * 0.62)
-	var w := h * 2.0 * src.size.x / src.size.y
-	var px := 330.0 - slide if d > 0 else 950.0 + slide
-	Kit.glow(self, Vector2(px, mid), Vector2(190, 110), Color(col, 0.5))
-	draw_texture_rect_region(tex, Rect2(px - w / 2, mid - h, w, h * 2.0), src, Color(1, 1, 1, open))
-	Kit.text(self, _ult.name, Vector2((470 if d > 0 else 250) + slide * 0.7 * d, mid + 23), 64, Color(col.lerp(Color.WHITE, 0.7), open), 560,
+	# 插圖貼著出招方的畫面邊、照原比例鋪進橫幅（跟著斜邊），靠中間那一側淡出；出招方在右就左右翻
+	var tex := FxArt.cutin(_ult.code)
+	var outer := (x0 if d > 0 else x1) - slide * d
+	var cuts := [0.0, 0.82, 1.0]
+	for j in 2:
+		var pts := PackedVector2Array()
+		var uvs := PackedVector2Array()
+		var cols := PackedColorArray()
+		for c in [[cuts[j], -1.0], [cuts[j + 1], -1.0], [cuts[j + 1], 1.0], [cuts[j], 1.0]]:
+			var u: float = c[0]
+			var x := outer + u * CUTIN_W * d
+			pts.append(Vector2(x, mid + c[1] * h + 18.0 * d * (1.0 - 2.0 * (x - x0) / wide)))
+			uvs.append(Vector2(u, 0.5 + c[1] * minf(0.5, h / (CUTIN_W * 0.28125))))
+			cols.append(Color(1, 1, 1, 0.0 if u >= 1.0 else open))
+		draw_polygon(pts, cols, uvs, tex)
+	Kit.text(self, _ult.name, Vector2((720 if d > 0 else 0) + slide * 0.7 * d, mid + 23), 64, Color(col.lerp(Color.WHITE, 0.7), open), 560,
 		HORIZONTAL_ALIGNMENT_LEFT if d > 0 else HORIZONTAL_ALIGNMENT_RIGHT, 900, true, 16)
 
 func _skew(r: Rect2, lean: float) -> PackedVector2Array:

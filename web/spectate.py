@@ -30,7 +30,10 @@ MAX_BUFFERED = 64 * 1024  # 觀眾收得太慢：超過就跳過畫面
 STUCK_SECONDS = 15.0      # 一直收不動就斷線
 MAX_HEADER = 8 * 1024
 CHARS = ("xiao", "wa", "dan", "shu", "ba", "shi", "gema", "dou")
-STAGES = ("bg_hangar", "bg_reactor", "bg_rooftop")
+STAGES = ("bg_hangar", "bg_reactor", "bg_rooftop", "bg_datacenter", "bg_orbital", "bg_milkplant")
+TRACKS = ("hangar", "reactor", "rooftop")  # 場景音樂只有三首，和 scripts/music.gd 一樣輪著用
+FX = ("hit_light", "hit_heavy", "block_spark", "guard_break", "dust", "ko_flash",
+      *(f"{c}_fx{k}" for c in CHARS for k in range(1, 4 if c in ("shi", "dou") else 3)))
 VOICES = ("swing_l", "swing_h", "hit_l", "hit_h", "hurt", "cast", "ult", "win", "lose")
 COMMON = ("block", "jump", "charge", "ko", "go")
 CHUNK = 64 * 1024
@@ -79,8 +82,12 @@ def load_files():
     files["/assets/font.ttf"] = (ROOT / "assets/fonts/NotoSansTC-game.ttf", "font/ttf")
     for s in STAGES:
         files[f"/assets/{s}.jpg"] = (ROOT / "assets/stages" / f"{s}.jpg", "image/jpeg")
-        track = s.removeprefix("bg_")
+    for track in TRACKS:
         files[f"/assets/music/{track}.ogg"] = (ROOT / "assets/audio/music" / f"{track}.ogg", "audio/ogg")
+    for name in FX:
+        files[f"/assets/fx/{name}.png"] = (ROOT / "assets/fx" / f"{name}.png", "image/png")
+    for c in CHARS:
+        files[f"/assets/fx/ult_{c}.jpg"] = (ROOT / "assets/fx" / f"ult_{c}.jpg", "image/jpeg")
     for key in COMMON:
         files[f"/assets/sfx/common_{key}.wav"] = (WEB / "sfx" / f"common_{key}.wav", "audio/wav")
     out = {path: File(file, kind) for path, (file, kind) in files.items()}  # 內容等有人要才讀，啟動才快

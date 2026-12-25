@@ -8,7 +8,7 @@ const MetalText := preload("res://scripts/ui/metal_text.gd")
 const Data := preload("res://scripts/ui/result_data.gd")
 const FancyButton := preload("res://scripts/ui/fancy_button.gd")
 const REPLAY_SECONDS := 12.0  # 有精彩重播可看時，結算畫面停久一點
-const STAGE_FILES := ["bg_hangar", "bg_reactor", "bg_rooftop"]
+const STAGE_FILES := ["bg_hangar", "bg_reactor", "bg_rooftop", "bg_datacenter", "bg_orbital", "bg_milkplant"]
 const PAPER := [Color(1, 0.83, 0.25), Color(1, 0.36, 0.62), Color(0.3, 0.9, 1), Color(0.55, 1, 0.5), Color(1, 1, 1)]
 const TEAR := Color(0.45, 0.82, 1.0)
 const FLOOR := 628.0
@@ -190,7 +190,7 @@ func _draw_back(c: CanvasItem) -> void:
 	var wide := s.y - s.x
 	var h := maxf(wide * 512.0 / 896.0, 720.0)
 	var tint := Color(0.42, 0.34, 0.5, a) if outcome == "win" else Color(0.16, 0.22, 0.36, a)
-	c.draw_texture_rect(Kit.image("res://assets/stages/%s.jpg" % STAGE_FILES[_stage % 3]), Rect2(s.x, 360 - h * 0.56 - _t * 3.0, wide, h * 1.08), false, tint)
+	c.draw_texture_rect(Kit.image("res://assets/stages/%s.jpg" % STAGE_FILES[_stage % STAGE_FILES.size()]), Rect2(s.x, 360 - h * 0.56 - _t * 3.0, wide, h * 1.08), false, tint)
 	var full := PackedVector2Array([Vector2(s.x, 0), Vector2(s.y, 0), Vector2(s.y, 720), Vector2(s.x, 720)])
 	if outcome == "win":
 		Kit.gradient(c, full, Color(0.2, 0.05, 0.32, 0.72 * a), Color(0.55, 0.16, 0.1, 0.45 * a))
@@ -251,9 +251,9 @@ func _cone(c: CanvasItem, foot: Vector2, half: float, col: Color) -> void:
 
 # ---- 角色 ----
 
-func _frame(who: Dictionary) -> int:
-	var fps := 15.0 if who.kind == "win" else 12.0
-	return int(_t * fps)
+func _frame(d: Dictionary) -> int:
+	var i := int(_t * d.fps)
+	return i % int(d.n) if d.loop else mini(i, int(d.n) - 1)
 
 # 回傳：腳底位置和「拼圖像素 -> 畫面」的比例
 func _place(who: Dictionary, big: bool) -> Array:
@@ -287,7 +287,9 @@ func _draw_one(c: CanvasItem, who: Dictionary, big: bool) -> void:
 		c.draw_set_transform(Vector2.ZERO)
 		return
 	var d: Dictionary = Data.SHEETS[key]
-	var i: int = _frame(who) % int(d.n)
+	var i := _frame(d)
+	if who.kind == "win":  # 圖只有兩張，用小跳補出節奏
+		at.y -= absf(sin(_t * PI * d.fps)) * 34.0 * pl[1]
 	var src := Rect2(Vector2(i % int(d.cols), i / int(d.cols)) * d.cell, d.cell)
 	var s: float = pl[1] / d.unit
 	# 地板倒影
@@ -311,7 +313,7 @@ func _draw_tears(c: CanvasItem, who: Dictionary, big: bool) -> void:
 		return
 	var d: Dictionary = Data.SHEETS[key]
 	var pl := _place(who, big)
-	var eyes: Array = d.eyes[_frame(who) % int(d.n)]
+	var eyes: Array = d.eyes[_frame(d)]
 	var s: float = pl[1] / d.unit
 	var u: float = pl[1]
 	var mid: Vector2 = (eyes[0] + eyes[1]) / 2.0

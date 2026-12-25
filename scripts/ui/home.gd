@@ -2,7 +2,7 @@
 extends "res://scripts/ui/screen.gd"
 
 const Sim := preload("res://scripts/sim.gd")
-const MetalText := preload("res://scripts/ui/metal_text.gd")
+const LOGO := preload("res://assets/app/logo.png")
 
 signal battle
 signal open_settings
@@ -27,9 +27,12 @@ func _init() -> void:
 func _ready() -> void:
 	super()
 	_stage = _layer(_draw_stage)
-	var logo := MetalText.new("奶家大戰", 104, "ice", 16.0)
-	logo.position = Vector2(300, 20)
-	logo.size = Vector2(620, 140)
+	var logo := TextureRect.new()  # 原圖 1024x384，四周是透明邊
+	logo.texture = LOGO
+	logo.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	logo.mouse_filter = MOUSE_FILTER_IGNORE
+	logo.position = Vector2(400, -4)
+	logo.size = Vector2(420, 157.5)
 	add_child(logo)
 	_side = _layer(_draw_side)
 	var profile := button("", "ghost", Rect2(36, 30, 262, 92))
