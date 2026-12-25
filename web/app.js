@@ -1,4 +1,5 @@
 // 網頁觀戰。畫法照 scripts/arena.gd 和 scripts/ui/hud.gd：只根據伺服器送來的 snapshot 畫圖。
+// 角色動作圖在 sprites.js、招式特效在 effects.js、聲音在 sound.js；這個檔案最後載入。
 // 暱稱是使用者輸入：一律用 textContent / fillText，不組 HTML。
 "use strict";
 
@@ -39,7 +40,10 @@ let source = null, watching = null, leaveTimer = 0;
 function connect() {
   if (source) source.close();
   source = new EventSource(watching === null ? "/events" : `/events?match=${watching}`);
-  source.onopen = () => status("即時更新中");
+  source.onopen = () => {
+    status("即時更新中");
+    view.cut = true;  // 重新連上：中間漏掉的不補播
+  };
   source.onerror = () => {
     status("連線中斷，重新連線中…");
     if (source.readyState === EventSource.CLOSED) setTimeout(connect, 3000);
@@ -47,8 +51,11 @@ function connect() {
   const on = (name, fn) => source.addEventListener(name, (e) => fn(JSON.parse(e.data)));
   on("list", showList);
   on("state", showState);
-  on("end", (msg) => { showState(msg); finish(msg.end || "", 4000); });
-  on("gone", () => { view.note = "這場對戰已經結束"; finish("", 2000); });
+  on("end", (msg) => {
+    if (showState(msg)) endSounds(msg.s.chars, msg.s.winner, msg.end);
+    finish(msg.end || "", 4000);
+  });
+  on("gone", () => { quietSounds(); view.note = "這場對戰已經結束"; finish("", 2000); });
   on("full", () => { source.close(); status("觀戰人數已滿，10 秒後再試"); setTimeout(connect, 10000); });
 }
 
@@ -67,6 +74,7 @@ function route() {
   clearTimeout(leaveTimer);
   leaveTimer = 0;
   resetView();
+  quietSounds();
   $("lobby").hidden = watching !== null;
   $("watch").hidden = watching === null;
   $("versus").textContent = "";
@@ -117,7 +125,7 @@ function resetView() {
   view = {
     snap: null, prev: null, at: 0, gap: 33, names: ["", ""], stage: 0, note: "", cards: "",
     hold: null, ghost: [1, 1], shown: [1, 1], hit: [0, 0], hurt: [0, 0], comboDamage: [0, 0], ult: null, palette: "gold", bannerMax: 1, banner: "", bannerT: 0, comboShow: [0, 0], comboT: [0, 0],
-    shake: 0, clock: 0, zoom: 1, camX: 640, endT: 0, parts: [],
+    shake: 0, clock: 0, cut: true, catching: false, cast: "", front: 1, land: [0, 0], turn: [0, 0], zoom: 1, camX: 640, endT: 0, parts: [],
   };
 }
 
@@ -137,37 +145,61 @@ function cards(msg) {
   }));
 }
 
+// 中途進來、斷線重連、分頁剛切回來、網路卡住後一次湧進來：只接上目前畫面，不補播中間的動作和聲音
+function skipped(now) {
+  const cut = view.cut || document.hidden || now - view.at > 400 || (view.catching && now - view.at < 8);
+  view.cut = document.hidden;
+  view.catching = cut;
+  return cut;
+}
+
 function showState(msg) {
   const s = msg.s;
-  if (!s.teams || ![...s.chars, ...s.teams.flat()].every((code) => own(COLORS, code))) return;
-  const now = performance.now();
+  if (!s.teams || ![...s.chars, ...s.teams.flat()].every((code) => own(COLORS, code))) return false;
+  const now = performance.now(), cut = skipped(now), old = view.snap, held = view.hold;
   view.gap = clamp(now - view.at, 16, 100);
   view.at = now;
   view.names = msg.names;
   view.stage = msg.stage;
-  view.prev = view.snap;
+  view.prev = cut ? null : old;
   view.snap = s;
-  view.hold = msg.hold ? { away: msg.hold[0], until: now + msg.hold[1], span: Math.max(msg.hold[1], view.hold && view.hold.away === msg.hold[0] ? view.hold.span : 0) } : null;
+  view.hold = msg.hold ? { away: msg.hold[0], until: now + msg.hold[1], span: Math.max(msg.hold[1], held && held.away === msg.hold[0] ? held.span : 0) } : null;
   cards(msg);
-  if (!view.prev || view.prev.round !== s.round) {
+  const cast = s.teams.length ? s.teams.flat() : s.chars;
+  if (view.cast !== cast.join()) {
+    view.cast = cast.join();
+    keepAtlases(cast);
+    castSounds(cast, msg.stage);
+  }
+  for (let i = 0; i < 2; i++) {  // 出招的人畫在前面，拳腳才不會被對手擋住
+    if (s.f[i].move !== "" && s.f[1 - i].move === "") view.front = i;
+  }
+  if (!old || old.round !== s.round) {
     if (s.freeze > 0) banner(`ROUND ${s.round}`, 1.1, "ice");
     view.comboDamage = [0, 0];
-  }
-  if (!view.prev) return;
-  for (let i = 0; i < 2; i++) events(i, s.f[i], view.prev.f[i]);
-  const p = view.prev;
-  if ((s.round === p.round && s.pause > 0 && p.pause === 0) || (s.winner !== -2 && p.winner === -2)) {
-    const ko = Math.min(...s.f.map((f) => f.hp + f.bench_hp)) <= 0;  // 雙人換角：全隊都倒才算
-    // 離線判勝時兩邊都還有血
-    banner(ko ? "K.O." : s.time <= 0 ? "TIME UP" : "勝負已分", 2.2, "pink");
-    view.shake = 22;
-  }
-  if (s.freeze > 0 && s.freeze <= 28 && p.freeze > 28) banner("READY", 0.5, "ice");
-  if (s.freeze === 0 && p.freeze > 0) banner("FIGHT!", 0.8);
-  if (s.round !== p.round) {
     view.ghost = [1, 1];
     view.parts = [];
   }
+  const p = view.prev;
+  if (!p) {
+    view.parts = [];
+    view.ult = null;
+    view.land = [0, 0];
+    view.turn = [0, 0];
+    return true;
+  }
+  for (let i = 0; i < 2; i++) events(i, s.f[i], p.f[i]);
+  for (const [key, gap] of soundsOf(s, p)) play(key, gap);
+  if (held && !view.hold && s.winner === -2) play("go");  // 暫停結束
+  if (roundOver(s, p)) {
+    const ko = Math.min(...s.f.map((f) => f.hp + f.bench_hp)) <= 0;  // 雙人換角：全隊都倒才算
+    // 離線判勝時兩邊都還有血
+    banner(ko ? "K.O." : s.time <= 0 ? "TIME UP" : "勝負已分", 2.2, "pink");
+    view.shake = 12;
+  }
+  if (s.freeze > 0 && s.freeze <= 28 && p.freeze > 28) banner("READY", 0.5, "ice");
+  if (s.freeze === 0 && p.freeze > 0) banner("FIGHT!", 0.8);
+  return true;
 }
 
 function banner(text, time, palette = "gold") {
@@ -182,8 +214,10 @@ function events(i, f, p) {
     view.shown[i] = view.ghost[i] = f.hp / MAX_HP;
     view.comboDamage[1 - i] = 0;
     add("ring", f.x, FLOOR - 110, COLORS[s.chars[i]], 220, 0.45);
+    view.turn[i] = 0;
     return;
   }
+  if (f.face !== p.face) view.turn[i] = TURN_TIME;
   if (f.down > 0 && p.down === 0) banner("K.O.", 0.8, "pink");
   if (f.hp < p.hp) {
     const lost = p.hp - f.hp;
@@ -191,9 +225,9 @@ function events(i, f, p) {
       impact(at[0] + f.face * 55, at[1], CYAN, false);
       view.shake = Math.max(view.shake, 3);
     } else {
-      impact(at[0] + f.face * 25, at[1] + rand(-30, 30), COLORS[foe], lost >= 10);
+      impact(at[0] + f.face * 48, at[1] + rand(-14, 14), COLORS[foe], lost >= 10);
       add("text", at[0] - 20, at[1] - 90, WHITE, 30 + lost, 0.7, rand(-40, 40), -260, lost);
-      view.shake = Math.max(view.shake, lost * 1.1);
+      view.shake = Math.max(view.shake, Math.min(lost * 0.5, 9));
       view.hurt[i] = 0.16;
     }
     view.hit[i] = 1;
@@ -207,19 +241,20 @@ function events(i, f, p) {
   if (f.act === "broken" && p.act !== "broken") {
     impact(at[0] + f.face * 40, at[1], WHITE, true);
     banner("破防！", 0.9, "ice");
-    view.shake = Math.max(view.shake, 14);
+    view.shake = Math.max(view.shake, 8);
   }
   if (f.shot_t === 0 && p.shot_t > 0 && f.hp === p.hp) impact(p.shot_x + p.shot_dir * 60, FLOOR - 100, COLORS[s.chars[i]], false);
-  if (f.move !== "" && (p.move !== f.move || f.move_t < p.move_t)) {
+  if (started(f, p)) {
     if (f.move === "ult") {
       const mv = moveOf(s.chars[i], "ult");
       view.ult = { code: s.chars[i], name: (mv && mv.name) || "必殺", side: i, t: 0 };
-      view.shake = 10;
-      add("ring", at[0], at[1], COLORS[s.chars[i]], 420, 0.6);
+      view.shake = 4;
+      add("ring", at[0], at[1], COLORS[s.chars[i]], 170, 0.4);
     } else if (["sk1", "sk2", "shot"].includes(f.move)) {
-      add("ring", at[0], at[1], COLORS[s.chars[i]], 140, 0.35);
+      add("ring", at[0], at[1], COLORS[s.chars[i]], 80, 0.25);
     }
   }
+  if (p.y < 0 && f.y === 0) view.land[i] = LAND_TIME;
   if ((p.y === 0 && f.y < 0) || (p.y < 0 && f.y === 0)) {
     for (let k = 0; k < 7; k++) add("dust", f.x + rand(-45, 45), FLOOR - 4, [153, 204, 255], rand(8, 18), 0.35, rand(-90, 90), -30);
   }
@@ -233,13 +268,13 @@ function add(kind, x, y, color, size, life, vx = 0, vy = 0, angle = 0) {
 }
 
 function impact(x, y, color, heavy) {
-  for (let i = 0; i < (heavy ? 34 : 16); i++) {
-    const dir = rand(0, TAU), speed = (heavy ? 900 : 560) * rand(0.3, 1.3), mix = Math.random() * 0.6;
+  for (let i = 0; i < (heavy ? 14 : 7); i++) {
+    const dir = rand(0, TAU), speed = (heavy ? 520 : 360) * rand(0.3, 1.3), mix = Math.random() * 0.6;
     add("spark", x, y, color.map((v) => Math.round(lerp(v, 255, mix))), rand(2, 6), rand(0.18, 0.48), Math.cos(dir) * speed, Math.sin(dir) * speed);
   }
-  add("flash", x, y, color, heavy ? 90 : 52, 0.14);
-  add("ring", x, y, color, heavy ? 170 : 90, 0.3);
-  add("star", x, y, WHITE, heavy ? 120 : 70, 0.16, 0, 0, rand(0, TAU));
+  add("flash", x, y, color, heavy ? 34 : 20, 0.1);
+  add("ring", x, y, color, heavy ? 66 : 38, 0.2);
+  add("star", x, y, WHITE, heavy ? 50 : 30, 0.13, 0, 0, rand(0, TAU));
 }
 
 // ---- 基本圖形 ----
@@ -324,7 +359,9 @@ function drawStage(snap) {
   const tex = image(`${STAGES[view.stage % STAGES.length] || STAGES[0]}.jpg`);
   const drift = clamp((snap.f[0].x + snap.f[1].x) / 2 - 640, -500, 500) * -0.06;
   if (tex.complete && tex.naturalWidth) c.drawImage(tex, -190 + drift, -120, 1660, 949);
-  rect(-260, -200, 1800, 1100, "rgba(0,4,20,.2)");
+  c.globalCompositeOperation = "multiply";
+  rect(-260, -200, 1800, 1100, "rgb(199,204,230)");
+  c.globalCompositeOperation = "source-over";
   rect(-260, FLOOR, 1800, 160, "rgba(5,13,26,.55)");
   line(-260, FLOOR, 1540, FLOOR, rgb(CYAN, 0.9), 3);
   for (let k = 0; k < 6; k++) {
@@ -358,262 +395,6 @@ function drawUnder(snap) {
   });
 }
 
-// ---- 角色：整張圖做位移、縮放、旋轉 ----
-
-const moveOf = (code, id) => (moves[code] && own(moves[code], id) ? moves[code][id] : null);
-
-function phase(f, mv) {
-  const t = f.move_t;
-  if (t < mv.startup) return [0, t / mv.startup];
-  if (t < mv.startup + mv.active) return [1, (t - mv.startup) / mv.active];
-  return [2, (t - mv.startup - mv.active) / Math.max(mv.recovery, 1)];
-}
-
-function pose(snap, i) {
-  const f = snap.f[i], d = f.face, clock = view.clock;
-  const o = { x: 0, y: 0, sx: 1, sy: 1, rot: 0, pivot: 0 };
-  if (f.act === "idle") {
-    const b = Math.sin(clock * 5 + i * 2);
-    o.sx = 1 - 0.018 * b; o.sy = 1 + 0.025 * b;
-  } else if (f.act === "walk") {
-    o.y = -Math.abs(Math.sin(clock * 13)) * 12;
-    o.rot = d * (0.05 + 0.07 * Math.sin(clock * 13));
-  } else if (f.act === "jump") {
-    o.sx = 0.94; o.sy = 1.08; o.rot = d * 0.1;
-  } else if (f.act === "guard" || f.act === "block") {
-    o.rot = -d * 0.1; o.x = -d * 8; o.sx = 1.06; o.sy = 0.94;
-  } else if (f.act === "broken") {
-    o.rot = d * 0.16 * Math.sin(clock * 9); o.sx = 1.08; o.sy = 0.9;
-  } else if (f.act === "hurt") {
-    const k = clamp(1 - f.t / 18, 0, 1);
-    o.rot = -d * (0.1 + 0.3 * k); o.x = Math.sin(f.t * 2.6) * 7 * k; o.sx = 1 + 0.1 * k; o.sy = 1 - 0.1 * k;
-  } else if (f.act === "knockdown") {
-    let k = clamp(f.t / 12, 0, 1);
-    if (snap.winner !== -2) { k = clamp(view.endT * 4, 0, 1); o.y = -f.y * k; }
-    o.rot = -d * 1.5 * k; o.y += -30 * k; o.pivot = 60 * k;
-  } else if (f.act === "swap" || f.act === "enter") {  // 從上方落下，落地壓扁一下
-    const k = clamp(f.t / (SWAP_TICKS * 0.6), 0, 1), squash = clamp(1 - Math.abs(f.t - SWAP_TICKS * 0.6) / 6, 0, 1);
-    o.y = -300 * (1 - k * k);
-    o.sx = k < 1 ? 0.92 : 1 + 0.14 * squash;
-    o.sy = k < 1 ? 1.12 : 1 - 0.14 * squash;
-  } else if (f.act === "win") {
-    o.y = -Math.abs(Math.sin(clock * 7)) * 40; o.rot = 0.1 * Math.sin(clock * 7);
-  }
-  const mv = f.move === "" ? null : moveOf(snap.chars[i], f.move);
-  if (!mv) return o;
-  const ph = phase(f, mv);
-  const wind = ph[0] === 0 ? ph[1] : 0, go = ph[0] === 1 ? 1 : ph[0] === 2 ? 1 - ph[1] : 0;
-  const power = ["punch3", "kick2", "sk1", "sk2", "ult"].includes(f.move) ? 1.6 : 1;
-  const kick = mv.command.endsWith("K") && mv.command !== "SK1" && mv.command !== "SK2";
-  o.sx = 1 - 0.06 * wind + 0.14 * go;
-  o.sy = 1 + 0.05 * wind - 0.09 * go;
-  if (kick) {
-    o.rot = d * (0.12 * wind - 0.38 * power * go);
-    o.x = d * (-10 * wind + 34 * power * go); o.y = -18 * go; o.pivot = 70;
-  } else {
-    o.rot = d * (-0.2 * power * wind + 0.24 * power * go);
-    o.x = d * (-16 * power * wind + 40 * power * go);
-  }
-  if (f.move === "sk2") {
-    o.y = -90 * go; o.rot = d * go * 0.45;
-    o.sx = go > 0 ? 0.9 : 1.1; o.sy = go > 0 ? 1.15 : 0.85;
-  } else if (f.move === "ult") {
-    o.y = -50 * (wind + go);
-    o.sx = o.sy = 1 + 0.22 * Math.max(wind, go);
-  } else if (mv.command.startsWith("j.")) {
-    o.rot = d * (kick ? -0.5 : 0.3) * Math.max(go, wind);
-  }
-  return o;
-}
-
-function drawFighter(snap, i) {
-  const f = snap.f[i], code = snap.chars[i], front = f.act === "win", d = f.face;
-  const tex = image(`${code}_${front ? "front" : "side"}.png`);
-  if (!tex.complete || !tex.naturalWidth) return;
-  const o = pose(snap, i), flip = front ? 1 : d;
-  const x = f.x + o.x, y = FLOOR + f.y - o.pivot + o.y;
-  const draw = (dx, alpha, filter) => {
-    c.save();
-    c.translate(x + dx, y);
-    c.rotate(o.rot);
-    c.scale(o.sx * flip, o.sy);
-    c.globalAlpha = alpha;
-    if (filter) c.filter = filter;  // 不支援 filter 的瀏覽器就只是沒有受傷閃光
-    c.drawImage(tex, -256, -480 + o.pivot, 512, 512);
-    c.restore();
-  };
-  const blink = f.act === "enter" ? 0.55 + 0.45 * (Math.floor(view.clock * 14) % 2) : 1;  // 自動進場中打不到
-  if (["sk1", "ult", "sk2"].includes(f.move)) for (const k of [2, 1]) draw(-d * 30 * k, 0.22 / k);
-  draw(0, blink, view.hurt[i] > 0 ? "brightness(1.6) sepia(.4) hue-rotate(-30deg) saturate(2)" : f.meter >= MAX_METER ? "brightness(1.12)" : "");
-}
-
-// ---- 招式光效：位置取自判定框 ----
-
-// 柔邊光束：中間最亮，往兩側淡掉；w0、w1 是兩端的半寬
-function beam(from, to, w0, w1, col, a) {
-  const dx = to[0] - from[0], dy = to[1] - from[1], len = Math.hypot(dx, dy);
-  if (len < 2) return;
-  const nx = -dy / len, ny = dx / len, w = Math.max(w0, w1);
-  const g = c.createLinearGradient(from[0] - nx * w, from[1] - ny * w, from[0] + nx * w, from[1] + ny * w);
-  g.addColorStop(0, rgb(col, 0));
-  g.addColorStop(0.5, rgb(col, 0.9 * a));
-  g.addColorStop(1, rgb(col, 0));
-  poly([[from[0] + nx * w0, from[1] + ny * w0], [to[0] + nx * w1, to[1] + ny * w1],
-    [to[0] - nx * w1, to[1] - ny * w1], [from[0] - nx * w0, from[1] - ny * w0]], g);
-}
-
-// 月牙刀光：兩端尖、中間厚
-function slash(x, y, r, d, thick, col, a, half = 0.95) {
-  const turn = d > 0 ? 0 : Math.PI;
-  for (const [size, colour, alpha] of [[1, col, 0.8], [0.4, WHITE, 1]]) {
-    const outer = [], inner = [];
-    for (let k = 0; k <= 16; k++) {
-      const u = k / 16, angle = turn + lerp(-half, half, u);
-      const ri = r - Math.max(thick * size * Math.sin(u * Math.PI), 0.4);
-      outer.push([x + Math.cos(angle) * r, y + Math.sin(angle) * r]);
-      inner.unshift([x + Math.cos(angle) * ri, y + Math.sin(angle) * ri]);
-    }
-    poly(outer.concat(inner), rgb(colour, a * alpha * 0.75));
-  }
-}
-
-// 拳的前端：弧形衝擊波
-function impactHead(x, y, d, size, col, a) {
-  glow(x - d * size * 0.4, y, size * 1.7, size * 1.5, col, a);
-  glow(x - d * size * 0.3, y, size * 0.8, size * 0.8, WHITE, a);
-  slash(x - d * size * 1.1, y, size * 1.3, d, size * 0.45, col, a, 1.15);
-}
-
-function bolt(from, to, col, width, jitter, a = 1) {
-  const points = [from];
-  for (let k = 1; k < 9; k++) {
-    points.push([lerp(from[0], to[0], k / 9) + rand(-jitter, jitter), lerp(from[1], to[1], k / 9) + rand(-jitter, jitter)]);
-  }
-  points.push(to);
-  path(points);
-  c.strokeStyle = rgb(col, 0.55 * a); c.lineWidth = width * 2.2; c.stroke();
-  c.strokeStyle = rgb(WHITE, 0.9 * a); c.lineWidth = width; c.stroke();
-}
-
-function drawShot(snap, i, col) {
-  const f = snap.f[i];
-  const mv = f.shot_t > 0 ? moveOf(f.shot_by, f.shot) : null;  // 換人後照原角色的招式飛
-  if (!mv) return;
-  const landed = f.shot_phase === 1 && mv.arc;
-  const box = landed ? mv.burst : mv.hitbox, d = f.shot_dir;
-  const x = f.shot_x + d * (box[0] + box[2] / 2), y = FLOOR + (f.shot_y || 0) + box[1] + box[3] / 2;
-  if (landed && mv.trap > 30) {  // 陷阱：一灘貼在地上
-    c.save();
-    c.translate(x, FLOOR);
-    c.scale(1, 0.25);
-    circle(0, 0, box[2] / 2, rgb(col, 0.7));
-    arc(0, 0, box[2] / 3, 0, TAU, rgb(WHITE, 0.5), 4);
-    c.restore();
-    return;
-  }
-  if (mv.fan) {  // 扇形三顆
-    for (let k = 0; k < 3; k++) {
-      if (f.shot_mask & (1 << k)) continue;
-      const at = y + (k - 1) * mv.fan * (mv.life - f.shot_t);
-      glow(x, at, box[3], box[3], col, 0.8);
-      circle(x, at, box[3] * 0.4, rgb(col, 0.9));
-    }
-    return;
-  }
-  const rx = box[2] / 2, ry = box[3] / 2;
-  glow(x, y, rx * 2.4, ry * 2.4, col, 0.8);
-  for (let k = 0; k < 3; k++) circle(x - d * rx * (k + 1) * 0.7, y, ry * (0.8 - k * 0.2), rgb(col, 0.3 - k * 0.08));
-  c.save();
-  c.translate(x, y);
-  c.scale(rx / ry, 1);
-  circle(0, 0, ry, rgb(col, 0.55));
-  circle(0, 0, ry * 0.55, rgb(WHITE, 0.9));
-  arc(0, 0, ry, view.clock * 12, view.clock * 12 + 4, rgb(col), 4);
-  c.restore();
-}
-
-function drawMove(snap, i) {
-  const f = snap.f[i], col = COLORS[snap.chars[i]], d = f.face, fx = f.x, fy = FLOOR + f.y;
-  drawShot(snap, i, col);
-  if (f.act === "guard" || f.act === "block") {
-    const t = f.guard / GUARD_MAX;
-    const shield = [255, 64, 51].map((v, k) => Math.round(lerp(v, CYAN[k], t)));
-    poly(hexagon(fx + d * 62, fy - 100, 46, 82), rgb(shield, 0.16), rgb(shield, 0.9), 5);
-  }
-  const mv = f.move === "" || f.move === "shot" && !(moveOf(snap.chars[i], "shot") || {}).ranged ? null : moveOf(snap.chars[i], f.move);
-  if (!mv || !mv.damage || mv.counter) return;
-  const ph = phase(f, mv), box = mv.hitbox, special = ["sk1", "sk2", "ult"].includes(f.move);
-  const y = fy + box[1] + box[3] / 2, near = [fx + d * box[0], y], far = [fx + d * (box[0] + box[2]), y];
-  if (mv.ranged || mv.sweep || mv.at_foe) {  // 打擊範圍不在身邊的招：直接畫判定框的位置
-    if (ph[0] !== 1) return;
-    let left = d > 0 ? fx + box[0] : fx - box[0] - box[2];
-    if (mv.at_foe) left = f.aim / 100 + box[0];
-    if (mv.sweep) left += d * mv.sweep * (f.move_t - mv.startup);
-    glow(left + box[2] / 2, y, box[2] / 2, box[3] / 2, col, 0.9);
-    return;
-  }
-  if (ph[0] === 0) {
-    if (special) {
-      const r = (f.move === "ult" ? 90 : 50) * (1.2 - ph[1]);
-      arc(fx + d * 30, fy - 100, r, 0, TAU, rgb(col, ph[1]), 5);
-      glow(fx + d * 30, fy - 100, 70 * ph[1], 70 * ph[1], col, 1);
-    }
-    return;
-  }
-  const a = ph[0] === 1 ? 1 : Math.max(0, 1 - ph[1] * 2.5);
-  if (a <= 0) return;
-  const reach = ph[0] === 1 ? Math.min(1, 0.45 + ph[1] * 2) : 1;
-  const tip = [lerp(near[0], far[0], reach), y];
-  if (f.move === "ult") {
-    const h = (box[3] / 2) * (0.94 + 0.06 * Math.sin(view.clock * 60));
-    glow(tip[0], y, h * 2.1, h * 2.1, col, 0.9 * a);
-    glow(near[0], y, h * 1.3, h * 1.3, WHITE, 0.9 * a);
-    beam(near, tip, h * 0.7, h * 1.15, col, 0.75 * a);
-    beam(near, tip, h * 0.35, h * 0.62, mixColor(col, WHITE, 0.75), a);
-    glow(tip[0], y, h * 0.9, h * 1.2, WHITE, 0.85 * a);
-    for (let k = 0; k < 3; k++) {
-      const u = (view.clock * 3 + k / 3) % 1;
-      c.save();
-      c.translate(lerp(near[0], tip[0], u), y);
-      c.scale(0.3, 1);
-      arc(0, 0, h * (0.7 + 0.5 * u), 0, TAU, rgb(WHITE, (1 - u) * 0.7 * a), 6);
-      c.restore();
-    }
-    for (let k = 0; k < 3; k++) bolt(near, [tip[0], y + rand(-h, h)], col, 2.5, 24, a);
-  } else if (f.move === "sk1") {
-    const h = box[3] / 2;
-    beam([near[0] - d * 60, y], tip, h * 0.15, h * 0.9, col, 0.8 * a);
-    bolt(near, tip, col, 5, 10, a);
-    impactHead(tip[0], y, d, 46, col, a);
-  } else if (f.move === "sk2") {
-    const bx = fx + d * (box[0] + box[2] / 2), top = fy + box[1], w = box[2] * 0.5;
-    beam([bx, FLOOR], [bx, top], w * 1.25, w * 0.5, col, 0.6 * a);
-    beam([bx, FLOOR], [bx, top], w * 0.4, w * 0.16, WHITE, 0.55 * a);
-    const ring = (at, scaleY, r, from, to, style, width) => {
-      c.save();
-      c.translate(bx, at);
-      c.scale(1, scaleY);
-      arc(0, 0, r, from, to, style, width);
-      c.restore();
-    };
-    ring(FLOOR, 0.24, w * 1.5, 0, TAU, rgb(col, a), 9);
-    for (let k = 0; k < 5; k++) {
-      const u = (view.clock * 2.6 + k / 5) % 1, turn = view.clock * 14 + k;
-      ring(lerp(FLOOR, top, u), 0.3, w * (1.2 - 0.6 * u), turn, turn + 3.4, rgb(WHITE, (1 - u) * a), 6);
-    }
-    glow(bx, top, 80, 80, col, a);
-    glow(bx, top, 34, 34, WHITE, a);
-  } else {
-    const size = f.move === "punch3" || f.move === "kick2" ? 30 : 21;
-    if (mv.command.endsWith("K")) {
-      slash(fx, y, Math.abs(tip[0] - fx), d, size * 1.5, col, a);
-    } else {
-      beam([near[0] - d * 20, y], tip, 2, size * 0.8, col, 0.75 * a);
-      impactHead(tip[0], y, d, size * 1.25, col, a);
-    }
-  }
-}
-
 function drawParts() {
   for (const p of view.parts) {
     const k = p.life / p.max;
@@ -624,7 +405,7 @@ function drawParts() {
     } else if (p.kind === "flash") {
       for (let j = 0; j < 4; j++) circle(p.x, p.y, p.size * (1 - j * 0.22), rgb(p.color, k * 0.22));
     } else if (p.kind === "ring") {
-      arc(p.x, p.y, p.size * (1.15 - k), 0, TAU, rgb(p.color, k), 9 * k + 1);
+      arc(p.x, p.y, p.size * (1.15 - k), 0, TAU, rgb(p.color, k), 5 * k + 1);
     } else if (p.kind === "star") {
       for (let j = 0; j < 4; j++) {
         const a = p.angle + (j * Math.PI) / 4, dx = Math.cos(a) * p.size * k, dy = Math.sin(a) * p.size * k;
@@ -917,8 +698,11 @@ function smoothed(now) {
   if (!p || p.round !== s.round) return s;
   const t = clamp((now - view.at) / view.gap, 0, 1);
   const f = s.f.map((cur, i) => {
-    const old = p.f[i], out = { ...cur, x: lerp(old.x, cur.x, t), y: lerp(old.y, cur.y, t) };
-    if (old.shot_t > 0 && cur.shot_t > 0) out.shot_x = lerp(old.shot_x, cur.shot_x, t);
+    const old = p.f[i], out = { ...cur }, mix = (...keys) => keys.forEach((k) => { out[k] = lerp(old[k], cur[k], t); });
+    if (cur.slot !== old.slot) return out;
+    mix("x", "y");
+    if (old.act === cur.act && old.move === cur.move && old.t <= cur.t) mix("t", "move_t", "vy");
+    if (old.shot_t > 0 && cur.shot_t > 0 && old.shot_phase === cur.shot_phase) mix("shot_x", "shot_y", "shot_t");
     return out;
   });
   return { ...s, f };
@@ -948,6 +732,8 @@ function frame(now) {
     view.shown[i] += clamp(part - view.shown[i], -delta * 2.4, delta * 2.4);
     view.ghost[i] = view.ghost[i] > part ? Math.max(part, view.ghost[i] - delta * 0.3) : part;
     view.hit[i] = Math.max(view.hit[i] - delta * 5, 0);
+    view.land[i] = Math.max(view.land[i] - delta, 0);
+    view.turn[i] = Math.max(view.turn[i] - delta, 0);
   }
   if (view.ult) {
     view.ult.t += delta;
@@ -970,11 +756,10 @@ function frame(now) {
   c.globalCompositeOperation = "lighter";
   drawUnder(snap);
   c.globalCompositeOperation = "source-over";
-  drawFighter(snap, 0);
-  drawFighter(snap, 1);
+  for (const i of [1 - view.front, view.front]) drawFighter(snap, i, view, view.hurt[i]);
+  drawSolids(snap, view);
   c.globalCompositeOperation = "lighter";
-  drawMove(snap, 0);
-  drawMove(snap, 1);
+  drawGlows(snap, view);
   drawParts();
   c.globalCompositeOperation = "source-over";
   c.setTransform(1, 0, 0, 1, 0, 0);
@@ -985,5 +770,7 @@ function frame(now) {
 
 $("back").onclick = () => { location.hash = ""; };
 window.addEventListener("hashchange", route);
+document.addEventListener("visibilitychange", () => { view.cut = true; });
+setupSound();
 route();
 requestAnimationFrame(frame);

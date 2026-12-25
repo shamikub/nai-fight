@@ -13,6 +13,7 @@
   SPECTATE_PER_IP  同一個 IP 的上限（預設 8）
 """
 import asyncio
+import hashlib
 import json
 import os
 import re
@@ -30,31 +31,66 @@ STUCK_SECONDS = 15.0      # 一直收不動就斷線
 MAX_HEADER = 8 * 1024
 CHARS = ("xiao", "wa", "dan", "shu", "ba", "shi", "gema", "dou")
 STAGES = ("bg_hangar", "bg_reactor", "bg_rooftop")
+VOICES = ("swing_l", "swing_h", "hit_l", "hit_h", "hurt", "cast", "ult", "win", "lose")
+COMMON = ("block", "jump", "charge", "ko", "go")
+CHUNK = 64 * 1024
+SLOW_SECONDS = 30         # 下載檔案時，這麼久收不完一塊就斷線
 SECURITY = ("X-Content-Type-Options: nosniff\r\n"
             "Content-Security-Policy: default-src 'self'; frame-ancestors 'none'\r\n"
             "Referrer-Policy: no-referrer\r\n")
+
+
+class File:
+    """記住檔案內容；檔案換掉（時間或大小變了）就重讀，不用重開伺服器。"""
+
+    def __init__(self, path, kind):
+        self.path, self.kind = path, kind
+        self.stamp, self.body, self.etag = None, None, ""
+
+    def read(self):
+        """回傳內容；沒有這個檔案就是 None（例如還沒做圖集的角色）。"""
+        try:
+            info = self.path.stat()
+            stamp = info.st_mtime_ns, info.st_size
+            if stamp != self.stamp:
+                self.body = self.path.read_bytes()
+                self.etag = f'"{hashlib.sha256(self.body).hexdigest()[:20]}"'
+                self.stamp = stamp
+        except OSError:
+            self.stamp = self.body = None
+        return self.body
 
 
 def load_files():
     """只服務這張表裡的檔案，請求路徑不會拿去拼檔案路徑。"""
     files = {
         "/": (WEB / "index.html", "text/html; charset=utf-8"),
-        "/app.js": (WEB / "app.js", "text/javascript; charset=utf-8"),
         "/style.css": (WEB / "style.css", "text/css; charset=utf-8"),
     }
+    for script in ("app", "sprites", "effects", "sound"):
+        files[f"/{script}.js"] = (WEB / f"{script}.js", "text/javascript; charset=utf-8")
     for c in CHARS:
+        files[f"/assets/{c}.webp"] = (ROOT / "assets/chars" / f"{c}.webp", "image/webp")
+        files[f"/assets/{c}.json"] = (ROOT / "assets/chars" / f"{c}.json", "application/json")
+        for kind in VOICES:
+            files[f"/assets/sfx/{c}_{kind}.wav"] = (ROOT / "assets/audio/sfx" / f"{c}_{kind}.wav", "audio/wav")
         for view in ("side", "front"):
             files[f"/assets/{c}_{view}.png"] = (ROOT / "assets/chars" / f"{c}_{view}.png", "image/png")
     files["/assets/font.ttf"] = (ROOT / "assets/fonts/NotoSansTC-game.ttf", "font/ttf")
     for s in STAGES:
         files[f"/assets/{s}.jpg"] = (ROOT / "assets/stages" / f"{s}.jpg", "image/jpeg")
-    out = {path: (file.read_bytes(), kind) for path, (file, kind) in files.items()}
+        track = s.removeprefix("bg_")
+        files[f"/assets/music/{track}.ogg"] = (ROOT / "assets/audio/music" / f"{track}.ogg", "audio/ogg")
+    for key in COMMON:
+        files[f"/assets/sfx/common_{key}.wav"] = (WEB / "sfx" / f"common_{key}.wav", "audio/wav")
+    out = {path: File(file, kind) for path, (file, kind) in files.items()}
+    for file in out.values():
+        file.read()
     moves = {}
     for c in CHARS:
         data = json.loads((ROOT / "data/moves" / f"{c}.json").read_text(encoding="utf-8"))
         moves[c] = {m["id"]: m for m in data["moves"]}
-    out["/moves.json"] = (json.dumps(moves, ensure_ascii=False).encode(), "application/json")
-    return out
+    return out, json.dumps(moves, ensure_ascii=False).encode()
 
 
 class Viewer:
@@ -82,7 +118,7 @@ class Viewer:
 
 class Hub(asyncio.DatagramProtocol):
     def __init__(self, max_viewers, per_ip):
-        self.files = load_files()
+        self.files, self.moves = load_files()
         self.max_viewers = max_viewers
         self.per_ip = per_ip
         self.max_connections = max_viewers * 4
@@ -186,15 +222,26 @@ class Hub(asyncio.DatagramProtocol):
             if method == "GET":
                 await self.stream(reader, writer, parse_qs(url.query).get("match", [None])[0])
             return
-        entry = self.files.get(url.path)
-        if entry is None:
+        if url.path == "/moves.json":
+            return self.reply(writer, "200 OK", self.moves, "application/json", "Cache-Control: no-cache\r\n", method == "HEAD")
+        file = self.files.get(url.path)
+        body = file.read() if file else None
+        if body is None:
             return self.reply(writer, "404 Not Found")
-        body, kind = entry
-        cache = "max-age=3600" if url.path.startswith("/assets/") else "no-cache"
-        self.reply(writer, "200 OK", body, kind, f"Cache-Control: {cache}\r\n", method == "HEAD")
+        # 每次都問一下有沒有換，沒換只回 304：換了圖或聲音，重新整理就看得到
+        extra = f"Cache-Control: no-cache\r\nETag: {file.etag}\r\n"
+        asked = re.search(rb"\r\nif-none-match:([^\r]*)", head, re.I)
+        if asked and file.etag.encode() in asked.group(1):
+            return self.reply(writer, "304 Not Modified", b"", file.kind, extra, True)
+        self.reply(writer, "200 OK", body, file.kind, extra, True)
+        if method == "GET":  # 分段送：網路慢的人只要還在收就不會被切斷，也不會整份堆在記憶體
+            for at in range(0, len(body), CHUNK):
+                writer.write(body[at:at + CHUNK])
+                await asyncio.wait_for(writer.drain(), SLOW_SECONDS)
 
     def reply(self, writer, status, body=b"", kind="text/plain", extra="", head_only=False):
-        writer.write((f"HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {len(body)}\r\n"
+        length = "" if status.startswith("304") else f"Content-Length: {len(body)}\r\n"
+        writer.write((f"HTTP/1.1 {status}\r\nContent-Type: {kind}\r\n{length}"
                       f"{SECURITY}{extra}Connection: close\r\n\r\n").encode("latin-1"))
         if not head_only:
             writer.write(body)
