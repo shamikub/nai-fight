@@ -5,7 +5,10 @@ Android 1v1 線上格鬥（Godot 4.8）。使用 rollback netcode：手機立即
 
 ## 架伺服器（雲端 Linux）
 
-需要 Docker。在專案目錄執行：
+**要架給玩家用，請照 [部署指南](docs/deployment.md)**：選版本、設定、憑證、更新、備份和常見問題都在那裡。
+給玩家的伺服器要和他們手上的 APK 同一個 release，`main` 通常比較新。
+
+開發時在自己的電腦跑目前的程式碼，需要 Docker，在專案目錄執行：
 
     docker compose up -d --build
 
