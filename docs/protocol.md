@@ -1,4 +1,4 @@
-# 連線訊息（協定版本 12）
+# 連線訊息（協定版本 13）
 
 手機和瀏覽器連同一台遊戲伺服器、進同一個大廳。**兩種傳輸走同一套訊息、同一套身分驗證**，差別只在最底層。
 程式：`scripts/net.gd`（訊息）、`scripts/auth/gate.gd`（驗證）、`scripts/server_peer.gd`（伺服器同時收兩種傳輸）。
@@ -76,6 +76,9 @@ Godot 用「方法名稱排序後的位置」當 RPC 編號。**`net.gd` 新增�
 | `cancel_invite(serial: int)` | reliable | 取消自己送出的邀請 |
 | `find_match(on: bool, mode: String)` | reliable | 快速配對排隊／取消，只配同一模式 |
 | `rematch(serial: int, yes: bool)` | reliable | 打完後要不要再戰；編號不是目前這次的就忽略 |
+| `ring_open()` | reliable | 開擂台（自己是第一位）。邀請、配對排隊、再戰會一併取消 |
+| `ring_join(ring: int)` | reliable | 加入擂台，排到隊尾；滿了（12 人）或不存在回 `notify_text` |
+| `ring_leave()` | reliable | 離開擂台。正在上場的人忽略 |
 | `send_emote(emote: int)` | reliable | 對戰中嗆聲，送台詞編號。每人 2.5 秒最多一次，太快或編號不存在就忽略 |
 | `send_input(epoch, first, bits, ack, advantage)` | unreliable | 對戰輸入，每 tick 一次（暫停中也要送，代表人還在），見下 |
 | `report_checksum(frame: int, sum: int)` | reliable | 某個 frame 算完的 checksum |
@@ -94,14 +97,17 @@ Godot 用「方法名稱排序後的位置」當 RPC 編號。**`net.gd` 新增�
 | `corrected(frame: int, state: Dictionary)` | reliable | checksum 不一致時，下發該 frame 的完整狀態 |
 | `ended(winner: int, reason: String, state: Dictionary)` | reliable | 結束。`winner` 是 0、1 或 -1（平手）；`reason` 空字串代表正常打完 |
 | `rematch_state(info: Dictionary)` | reliable | 再戰狀態，見第 6 節 |
+| `ring_watch(info: Dictionary)` | reliable | 給排隊的人：目前這場的完整狀態，`{"id", "chars", "stage", "names", "frame", "state"}` |
+| `ring_watch_feed(id, first: int, a: PackedByteArray, b: PackedByteArray, hold: Array)` | reliable | 之後伺服器確定的雙方按鍵（從 `first` 起），每 3 tick 一次；`hold` 同觀戰快照 |
+| `ring_watch_end(id, winner: int, reason: String, state: Dictionary)` | reliable | 這場打完 |
 | `show_emote(side: int, emote: int)` | reliable | 某一方嗆聲，雙方都會收到（含自己） |
 | `pong(sent: int)` | unreliable | 回應 `ping` |
 | `suspend_match(away: int, left_ms: int, chances: Array)` | reliable | 暫停。`away` 的 bit 0/1 是哪一方不在；`chances` 是雙方各還能斷線幾次 |
 | `resume_match(info: Dictionary)` | reliable | 接回。`info`：`side, chars, stage, names, epoch, frame, state, countdown_ms` |
 
-`players`：`[[peer id, 暱稱, 玩家 ID 前 6 碼, 忙線, 頭貼, [勝, 敗, 平]], …]`，包含自己。忙線＝對戰中或在等再戰。
+`players`：`[[peer id, 暱稱, 玩家 ID 前 6 碼, 忙線, 頭貼, [勝, 敗, 平], 在擂台裡], …]`，包含自己。忙線＝對戰中或在等再戰。
 
-`me`：`{"id", "char", "partner", "avatar", "waiting", "invite"}`。`invite` 沒有時是 `{}`，有時是
+`me`：`{"id", "char", "partner", "avatar", "waiting", "invite", "rings", "ring"}`（擂台欄位見第 7 節）。`invite` 沒有時是 `{}`，有時是
 `{"serial", "incoming"（別人邀我）, "name", "tag", "mode", "avatar", "left_ms"}`。
 
 ## 4. 對戰輸入
@@ -139,3 +145,14 @@ Godot 用「方法名稱排序後的位置」當 RPC 編號。**`net.gd` 新增�
 - 雙方都回 `rematch(serial, true)` 就用同樣的座位、模式開下一場。任一方拒絕、離線、去邀別人或排隊、逾時、或場次已滿，
   還在等的人收到 `{"closed": 原因}`。
 - 戰績以玩家 ID 記 `[勝, 敗, 平]`，存在玩家資料旁邊的 `records.json`。斷線判決也算勝敗。
+
+## 7. 擂台
+
+- `me.rings`：`[{"id", "size", "full", "first"（排第一的暱稱）, "streak", "fighting"}, …]`。
+- `me.ring`：不在擂台是 `{}`，否則 `{"id", "queue": [{"name", "tag", "avatar", "me", "champ"}], "streak", "fighting", "next_ms"}`。
+  `queue` 前兩位是這一場（或下一場）的人。
+- 單挑三戰兩勝。贏的留在最前面，輸的回隊尾；平手兩人都回隊尾，換下兩位。
+- 湊到兩人 3 秒後開打；打完隔 12 秒開下一場（`Rings.FIRST_MS`、`GAP_MS`）。開打走一般的 `started`，擂主（排第一的人）是 side 0；沒有再戰。
+- 排隊中離線立刻移出；上場的人照第 5 節的斷線重連，超時判輸並移出。
+- 觀看：手機拿 `ring_watch` 的狀態建 `Sim`，再用 `ring_watch_feed` 的按鍵重算。暫停接回後伺服器會重送一次 `ring_watch`。
+- 擂台只在記憶體裡，伺服器重開就沒了。

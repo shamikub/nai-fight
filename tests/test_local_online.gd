@@ -64,6 +64,12 @@ func _go() -> void:
 	check(main.screen == "replay" and main.local.session != null, "看重播時斷線也不會被踢出")
 	main._leave_replay()
 	check(main.screen == "local_setup" and main.local.session == null and main.local.recorder == null, "重播看完回選角頁")
+	var ring := {"id": 1, "owner": "朋友", "queue": [], "streak": 0}
+	main._open("home")
+	main.screen = "replay"  # 擂台打完在看重播，名單更新不能把它切掉
+	main._apply_ring(ring)
+	check(main.screen == "replay", "看重播時不會被擂台名單切走")
+	main._drop_ring()
 	main._server = ""
 	main.net.leave()
 	print("failures=%d" % failures)
