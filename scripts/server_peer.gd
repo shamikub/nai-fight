@@ -71,6 +71,18 @@ func _on_gone(id: int, ids: Dictionary, refused: Dictionary) -> void:
 func is_enet(id: int) -> bool:
 	return _enet_ids.has(id)
 
+# 連線的來源 IP。瀏覽器都經過 play/ 的代理，真正的來源由代理寫在網址的 ip 參數；
+# 沒有就用連線本身的位址（7780 不對外開，參數只會來自代理）
+func address_of(id: int) -> String:
+	if _enet_ids.has(id):
+		return enet.get_peer(id).get_remote_address()
+	if not _ws_ids.has(id):
+		return ""
+	for pair in ws.get_peer(id).get_requested_url().get_slice("?", 1).split("&"):
+		if pair.begins_with("ip=") and pair.trim_prefix("ip=").uri_decode().is_valid_ip_address():
+			return pair.trim_prefix("ip=").uri_decode()
+	return ws.get_peer_address(id)
+
 func reachable(id: int) -> bool:
 	if _enet_ids.has(id):
 		return enet.get_peer(id).get_state() == ENetPacketPeer.STATE_CONNECTED

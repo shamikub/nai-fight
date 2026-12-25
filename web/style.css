@@ -26,6 +26,8 @@ button:hover, button:focus-visible { border-color: var(--cyan); background: line
 .bar { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
 .bar button { padding: 8px 14px; flex: none; }
 #versus { color: var(--dim); }
+#sound { margin-left: auto; }
+#sound.off { color: #2a1a00; background: linear-gradient(#ffe07a, #ffb02e); border-color: var(--gold); }
 canvas { display: block; width: min(100%, (100vh - 190px) * 16 / 9); margin: 0 auto; aspect-ratio: 16 / 9; background: #000; border: 2px solid rgba(69, 230, 255, .4); }
 #cards { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 8px 0 16px; }
 #cards div { padding: 8px 10px; background: var(--panel); border: 2px solid; clip-path: var(--cut); min-width: 0; overflow-wrap: anywhere; }
