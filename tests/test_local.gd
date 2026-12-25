@@ -138,8 +138,10 @@ func _test_styles() -> void:
 		check(named.all(func(id): return moves.has(id)), "%s 打法裡的招式都存在" % code)
 		for level in ["easy", "hard"]:
 			var used := {}
-			for k in 6:
-				var s := Session.new([code, Sim.CHARS[k]], false)
+			for k in 24:  # 簡單很少放必殺：用齊了就停
+				if ["shot", "sk1", "sk2", "ult"].all(func(id): return used.has(id)):
+					break
+				var s := Session.new([code, Sim.CHARS[k % Sim.CHARS.size()]], false)
 				var mine := Bot.new(level, k + 1, 0)
 				s.bot = Bot.new("easy" if level == "hard" else "hard", k + 100)
 				for t in 6 * 99 * 60:
