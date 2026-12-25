@@ -19,6 +19,7 @@ var session: RefCounted     # session.gd；null = 不顯示
 var pad: Control            # 用來在按鍵上圈出下一顆
 var _bar: Control           # 上方那排按鈕
 var _menu: Control          # 暫停選單
+var _back: Button          # 練習模式：直接回選角頁
 var _pause: Button
 var _reset: Button
 var _dummy: Button
@@ -40,6 +41,8 @@ func _ready() -> void:
 	_bar = Control.new()
 	_bar.mouse_filter = MOUSE_FILTER_IGNORE
 	add_child(_bar)
+	_back = _button(_bar, "返回", "ghost", Kit.GOLD, setup_pressed.emit)
+	_back.icon_kind = "back"
 	_pause = _button(_bar, "暫停", "ghost", Kit.CYAN, pause_pressed.emit)
 	_reset = _button(_bar, "重置位置", "ghost", Kit.CYAN, reset_pressed.emit)
 	_dummy = _button(_bar, "", "tab", Kit.GOLD, func():
@@ -53,8 +56,8 @@ func _ready() -> void:
 	for k in Sim.ITEMS.size():
 		var kind: String = Sim.ITEMS[k]
 		var b := _button(_bar, "＋" + ItemArt.NAMES[kind], "ghost", ItemArt.COLORS[kind], func(): item_pressed.emit(kind))
-		b.position = Vector2(24 + k * 102, 148)
-		b.size = Vector2(96, 46)
+		b.position = Vector2(24 + k * 90, 148)
+		b.size = Vector2(84, 46)
 		_items.append(b)
 	_menu = Control.new()
 	_menu.size = size
@@ -82,10 +85,11 @@ func open(new_session: RefCounted) -> void:
 	session = new_session
 	visible = true
 	_menu.visible = false
+	_bar.visible = true  # 上次是從暫停選單離開的話，menu(true) 把它關掉了
 	var training: bool = session.training
-	for b in [_reset, _dummy, _meter, _prev, _next] + _items:
+	for b in [_back, _reset, _dummy, _meter, _prev, _next] + _items:
 		b.visible = training
-	var row := [[_pause, 100], [_reset, 140], [_dummy, 170], [_meter, 170]] if training else [[_pause, 120]]
+	var row := [[_back, 100], [_pause, 90], [_reset, 130], [_dummy, 168], [_meter, 150]] if training else [[_pause, 120]]
 	var total := -10.0
 	for item in row:
 		total += item[1] + 10

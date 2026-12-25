@@ -21,8 +21,52 @@ func _init() -> void:
 	_test_items()
 	_test_styles()
 	_test_replay()
+	_test_screen.call_deferred()  # 要等視窗就緒才能掛畫面
+
+# 用真的 main.gd 按按鈕：從暫停選單離開再進來，上面那排按鈕和道具列要還在
+func _test_screen() -> void:
+	var main: Node = load("res://main.tscn").instantiate()
+	root.add_child(main)
+	await process_frame
+	var local: Node = main.local
+	var bar: Control = local.overlay._bar
+	for mode in ["training", "easy"]:
+		var names := ["暫停"]
+		if mode == "training":
+			names += ["返回", "重置位置", "＋範圍", "＋攻擊", "＋無敵"]
+		local.open(mode)
+		local.page.start.emit(mode, ["wa", "dan"])
+		for way in ["重選角色", "回首頁", "重新開始"]:
+			press(bar, "暫停")
+			press(local.overlay._menu, way)
+			if way != "重新開始":
+				if way == "回首頁":
+					local.open(mode)
+				local.page.start.emit(mode, ["dan", "wa"])
+			var gone := names.filter(func(n): return not button(bar, n).is_visible_in_tree())
+			check(gone.is_empty(), "%s：暫停 → %s 之後按鈕都在 %s" % [mode, way, gone])
+		if mode == "training":
+			press(bar, "返回")
+			check(main.screen == "local_setup" and local.session == null, "練習模式按返回鍵直接回選角頁")
+		else:
+			check(not button(bar, "返回").is_visible_in_tree(), "電腦對戰畫面上沒有返回鍵")
+			main._open("home")
+	main._open("dojo")
+	press(main.pages.dojo, "")
+	check(main.screen == "home", "招式示範的返回鍵回首頁")
+	main.queue_free()
+	await process_frame
 	print("failures=%d" % failures)
 	quit(1 if failures else 0)
+
+func button(parent: Control, label: String) -> Button:
+	for b in parent.find_children("*", "Button", true, false):
+		if b.get("label") == label:
+			return b
+	return null
+
+func press(parent: Control, label: String) -> void:
+	button(parent, label).pressed.emit()
 
 func gap(s: Session) -> int:
 	return (s.sim.fighters[1].x - s.sim.fighters[0].x) / Sim.SUB
