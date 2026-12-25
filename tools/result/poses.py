@@ -81,6 +81,54 @@ def dan():
     return win, lose
 
 
+def shi():
+    # 霜淇淋舞：壓低、扭著拉高，左右各一次，尖尖晚半拍甩過去
+    def win(a):
+        s = sin(a)
+        up = 0.5 - 0.5 * cos(2 * a)
+        return {"yaw": 4 + 8 * s, "squash": 0.72 + 0.46 * up, "widen": 0.9, "lift": 0.24 * max(0.0, up - 0.45) / 0.55, "root": (0, 0, 7 * s),
+                "chest": (-3, 16 * s, 17 * s), "head": (-6, -14 * s, 20 * sin(a - 0.9))}
+    # 難過到化掉：塌成一攤，一抽一抽地哭
+    def lose(a):
+        s = sin(2 * a)
+        return {"yaw": 20, "squash": 0.60 + 0.06 * s, "widen": 0.8, "chest": (7 + 4 * s, 0, 0), "head": (8 + 5 * cos(2 * a), 0, 15 * sin(a - 0.7))}
+    return win, lose
+
+
+def gema():
+    # 原地轉一圈，停下來往後一仰、托著下巴點頭
+    def win(a):
+        u = a / (2 * pi)
+        k = min(1.0, u / 0.56)
+        e = k * k * (3 - 2 * k)
+        air = sin(pi * k) if k < 1 else 0.0
+        v = max(0.0, (u - 0.56) / 0.44)
+        pose = sin(pi * v)
+        nod = sin(2 * pi * v) * pose
+        return {"yaw": 14 - 360 * e, "lift": 0.3 * air, "root": (0, 0, -7 * pose), "chest": (6 * air - 13 * pose + 5 * nod, 0, -5 * pose)}
+    # 手本來就摀在嘴邊：整個人垮下去、肩膀抽動，像掩面大哭
+    def lose(a):
+        s = sin(2 * a)
+        return {"yaw": 22, "root": (12, 0, 5 * sin(a)), "chest": (24 + 8 * s, 0, 7 * sin(a))}
+    return win, lose
+
+
+def dou():
+    # 左右腳輪流踢的彈跳：落地壓扁，跳起時歪向一邊
+    def win(a):
+        s = sin(a)
+        hop = abs(s)
+        kick = 22 * hop
+        return {"yaw": 14 * s, "lift": 0.46 * hop, "squash": 0.76 + 0.32 * min(1.0, hop * 1.5), "root": (-5 * hop, 0, 17 * s),
+                "leg_near": (0, kick if s < 0 else 4), "leg_far": (0, kick if s > 0 else 4)}
+    # 賭氣跺腳：整顆扁下去，左右腳輪流跺地
+    def lose(a):
+        s = sin(2 * a)
+        return {"yaw": 24, "squash": 0.80 + 0.04 * cos(4 * a), "root": (13 + 3 * cos(2 * a), 0, 11 * s),
+                "leg_near": (16 * max(0.0, s), 8), "leg_far": (16 * max(0.0, -s), 8)}
+    return win, lose
+
+
 def frames(code):
-    win, lose = {"xiao": xiao, "wa": wa, "shu": shu, "dan": dan}[code]()
+    win, lose = {"xiao": xiao, "wa": wa, "shu": shu, "dan": dan, "shi": shi, "gema": gema, "dou": dou}[code]()
     return cycle("win", WIN, win) | cycle("lose", LOSE, lose)
