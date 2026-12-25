@@ -6,8 +6,8 @@ const Kit := preload("res://scripts/ui/kit.gd")
 const SHADER := preload("res://scripts/ui/pad_button.gdshader")
 const EXTENT := 1.6
 
-# 每顆鍵一個底，第一次畫到時建立。offset 是 pad.gd 目前的左右位移
-static func _base(c: CanvasItem, key: String, at: Vector2, r: float, offset: float, values: Dictionary) -> void:
+# 每顆鍵一個底，第一次畫到時建立
+static func _base(c: CanvasItem, key: String, at: Vector2, r: float, opacity: float, values: Dictionary) -> void:
 	var node: ColorRect = c.get_node_or_null(NodePath(key))
 	if node == null:
 		node = ColorRect.new()
@@ -19,7 +19,8 @@ static func _base(c: CanvasItem, key: String, at: Vector2, r: float, offset: flo
 		node.material.set_shader_parameter("extent", EXTENT)
 		c.add_child(node)
 	node.size = Vector2.ONE * r * EXTENT * 2.0
-	node.position = at + Vector2(offset, 0) - node.size / 2.0
+	node.position = at - node.size / 2.0
+	node.material.set_shader_parameter("opacity", opacity)
 	for k in values:
 		node.material.set_shader_parameter(k, values[k])
 
@@ -29,19 +30,20 @@ static func shown(c: CanvasItem, icon: String, on: bool) -> void:
 	if node != null:
 		node.visible = on
 
-static func stick(c: CanvasItem, at: Vector2, r: float, dirs: int, offset := 0.0) -> void:
+static func stick(c: CanvasItem, at: Vector2, r: float, dirs: int, opacity := 1.0) -> void:
 	var dir := Vector2(int(dirs & 2 != 0) - int(dirs & 1 != 0), int(dirs & 8 != 0) - int(dirs & 4 != 0))
-	_base(c, "stick_base", at, r + 6, offset, {"kind": 1, "tint": Kit.CYAN})
+	var z := r / 130.0  # 自訂大小：箭頭和字跟著縮放
+	_base(c, "stick_base", at, r + 6 * z, opacity, {"kind": 1, "tint": Kit.CYAN})
 	for k in 4:
 		var v := Vector2.from_angle(k * PI / 2)
 		var lit := dir.dot(v) > 0.5
-		var tip := at + v * (r - 27)
+		var tip := at + v * (r - 27 * z)
 		var n := v.orthogonal()
 		if lit:
-			Kit.glow(c, tip, Vector2(40, 40), Color(Kit.CYAN, 0.8))
-		c.draw_polyline(PackedVector2Array([tip - v * 13 + n * 17, tip, tip - v * 13 - n * 17]), Color.WHITE if lit else Color(Kit.CYAN, 0.8), 5.0, true)
-	Kit.text(c, "格擋", at + Vector2(-40, r - 50), 17, Color.WHITE if dir.y > 0 else Color(Kit.CYAN, 0.9), 80, HORIZONTAL_ALIGNMENT_CENTER, 900, false, 5)
-	_base(c, "stick_knob", at + dir.normalized() * r * 0.42, 54, offset, {"kind": 2, "tint": Kit.CYAN, "pressed": 0.6 if dir != Vector2.ZERO else 0.0})
+			Kit.glow(c, tip, Vector2(40, 40) * z, Color(Kit.CYAN, 0.8))
+		c.draw_polyline(PackedVector2Array([tip - (v * 13 - n * 17) * z, tip, tip - (v * 13 + n * 17) * z]), Color.WHITE if lit else Color(Kit.CYAN, 0.8), 5.0 * z, true)
+	Kit.text(c, "格擋", at + Vector2(-60, r - 50 * z), roundi(17 * z), Color.WHITE if dir.y > 0 else Color(Kit.CYAN, 0.9), 120, HORIZONTAL_ALIGNMENT_CENTER, 900, false, 5)
+	_base(c, "stick_knob", at + dir.normalized() * r * 0.42, 54 * z, opacity, {"kind": 2, "tint": Kit.CYAN, "pressed": 0.6 if dir != Vector2.ZERO else 0.0})
 
 # 鍵帽：電腦上標出每顆鍵對應的鍵盤按鍵
 static func keycap(c: CanvasItem, key: String, at: Vector2, pressed := false) -> void:
@@ -64,11 +66,11 @@ static func _cap(col: Color) -> StyleBoxFlat:
 	return _caps[col]
 
 # ready_part：0 = 不能用，1 = 可用，中間 = 冷卻進度。stocks >= 0 時畫怒氣格
-static func button(c: CanvasItem, at: Vector2, r: float, label: String, icon: String, col: Color, pressed: bool, ready_part: float, stocks := -1, offset := 0.0) -> void:
+static func button(c: CanvasItem, at: Vector2, r: float, label: String, icon: String, col: Color, pressed: bool, ready_part: float, stocks := -1, opacity := 1.0) -> void:
 	var usable := ready_part >= 1.0
 	if pressed:
 		r *= 0.94
-	_base(c, "key_" + icon, at, r + 3, offset, {"kind": 0, "tint": col, "usable": float(usable), "pressed": float(pressed),
+	_base(c, "key_" + icon, at, r + 3, opacity, {"kind": 0, "tint": col, "usable": float(usable), "pressed": float(pressed),
 		"charged": float(stocks > 0), "ready_part": ready_part if stocks < 0 else 1.0})
 	var ink := Color.WHITE if usable else Color(1, 1, 1, 0.5)
 	Kit.icon(c, icon, at + Vector2(0, -r * 0.22 + 2.5), r * 0.4, Color(0, 0, 0.03, 0.6 * ink.a))

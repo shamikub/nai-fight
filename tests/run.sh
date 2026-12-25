@@ -9,6 +9,7 @@ export NAIJIA_SPECTATE=localhost:$((PORT + 2))  # 用主機名稱，和 docker c
 "$G" --headless --path . --import >/dev/null 2>&1
 "$G" --headless --path . --script tests/test_sim.gd
 "$G" --headless --path . --script tests/test_rejoin.gd
+"$G" --headless --path . --script tests/test_pad.gd
 "$G" --headless --path . --script tests/test_net.gd
 "$G" --headless --path . --script tests/test_sprites.gd
 "$G" --headless --path . --script tests/test_result.gd

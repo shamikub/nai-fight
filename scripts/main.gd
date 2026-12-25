@@ -10,6 +10,8 @@ const Identity := preload("res://scripts/auth/identity.gd")
 const Kit := preload("res://scripts/ui/kit.gd")
 const Home := preload("res://scripts/ui/home.gd")
 const Settings := preload("res://scripts/ui/settings.gd")
+const Controls := preload("res://scripts/ui/controls.gd")
+const Haptics := preload("res://scripts/haptics.gd")
 const Dojo := preload("res://scripts/ui/dojo.gd")
 const Lobby := preload("res://scripts/ui/lobby.gd")
 const Invite := preload("res://scripts/ui/invite.gd")
@@ -28,7 +30,7 @@ var net: Node
 var arena: Node2D
 var hud: Control
 var pad: Control
-var pages := {}       # home、settings、dojo、lobby
+var pages := {}       # home、settings、controls、dojo、lobby
 var popup: Control
 var result: Control   # 勝負演出
 var hold: Control     # 斷線暫停畫面
@@ -44,6 +46,8 @@ var avatar := "wa"
 var music_volume := 0.8
 var sfx_volume := 0.8
 var music: Node
+var vibration := 1       # 震動強度，見 haptics.gd
+var _saved_pad: ConfigFile  # 讀設定時 pad 還沒建立，先留著
 var _round := 0           # 第幾場：結算畫面的計時器用來確認自己沒過期
 var _want_lobby := false  # 按了「戰鬥」，連上後進大廳
 var _server := ""         # 已儲存的伺服器位址
@@ -127,6 +131,9 @@ func _load_settings() -> void:
 	music_volume = clampf(float(cfg.get_value("ui", "music", old)), 0.0, 1.0)
 	sfx_volume = clampf(float(cfg.get_value("ui", "sfx", old)), 0.0, 1.0)
 	show_fps = bool(cfg.get_value("ui", "fps", false))
+	var buzz: Variant = cfg.get_value("ui", "vibration", 1)
+	vibration = clampi(buzz, 0, 2) if buzz is int else 1
+	_saved_pad = cfg
 
 # 舊版存的角色可能已經換掉
 func _known(code: Variant) -> String:
@@ -144,6 +151,8 @@ func _store() -> void:
 	cfg.set_value("ui", "music", music_volume)
 	cfg.set_value("ui", "sfx", sfx_volume)
 	cfg.set_value("ui", "fps", show_fps)
+	cfg.set_value("ui", "vibration", vibration)
+	pad.save_layout(cfg)
 	cfg.save(SETTINGS)
 
 func _set_volume(bus: String, value: float) -> void:
@@ -192,14 +201,16 @@ func _build_ui() -> void:
 	hud = Hud.new()
 	add_child(hud)
 	pad = Pad.new()
+	if _saved_pad != null:
+		pad.load_layout(_saved_pad)
 	add_child(pad)
 	hold = Hold.new()
 	add_child(hold)
-	pages = {"home": Home.new(), "settings": Settings.new(), "dojo": Dojo.new(), "lobby": Lobby.new()}
+	pages = {"home": Home.new(), "settings": Settings.new(), "controls": Controls.new(), "dojo": Dojo.new(), "lobby": Lobby.new()}
 	for key in pages:
 		pages[key].visible = false
 		add_child(pages[key])
-		pages[key].back.connect(_open.bind("home"))
+		pages[key].back.connect(_open.bind(_parent(key)))
 	result = Result.new()
 	add_child(result)
 	popup = Invite.new()
@@ -225,6 +236,13 @@ func _build_ui() -> void:
 		show_fps = on
 		meter.visible = on
 		_store())
+	pages.settings.open_controls.connect(func():
+		pages.controls.open(pad, vibration)
+		_open("controls"))
+	pages.controls.changed.connect(func(level):
+		vibration = level
+		_store())
+	arena.struck.connect(func(target, kind): Haptics.play(vibration, kind, target == side))
 	var lobby: Control = pages.lobby
 	lobby.open_modes = Net.OPEN_MODES
 	lobby.character_picked.connect(_pick)
@@ -251,6 +269,11 @@ func _fit() -> void:
 	var extra := maxf(get_viewport_rect().size.x - Kit.W, 0.0) / 2.0
 	position.x = extra
 	pad.margin = minf(extra * 0.75, 170.0)
+	pages.controls.set_margin(pad.margin)
+
+# 返回鍵回到哪一頁
+func _parent(page: String) -> String:
+	return "settings" if page == "controls" else "home"
 
 func _open(page: String) -> void:
 	if screen == "lobby" and page != "lobby" and net.online:
@@ -298,7 +321,7 @@ func _notification(what: int) -> void:
 		if screen == "home":
 			get_tree().quit()
 		else:
-			_open("home")
+			_open(_parent(screen))
 
 func _pick(code: String) -> void:
 	if code == partner:  # 兩隻不能重複：原本的先發改當接替
@@ -418,12 +441,12 @@ func _on_refused(text: String) -> void:
 	popup.show_invite({})
 	_offline(text)
 
-# 設定和招式示範離線也能用，不用趕人；其他頁面回首頁
+# 設定、按鍵和招式示範離線也能用，不用趕人；其他頁面回首頁
 func _offline(text: String) -> void:
 	if bot:
 		printerr("test: " + text)
 		get_tree().quit(1)
-	if not screen in ["settings", "dojo"]:
+	if not screen in ["settings", "controls", "dojo"]:
 		_open("home")
 	_refresh_home(text)
 
