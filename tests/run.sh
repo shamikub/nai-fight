@@ -32,6 +32,21 @@ for mixed in "" --mixed; do
 	"$G" --headless --path . --script tests/test_ring.gd -- $mixed 2>&1 | tee "$lobby_log"
 	! grep -E 'SCRIPT ERROR' "$lobby_log"
 done
+# 對戰房間和三人對戰：各用各的埠和資料夾，一起跑
+room_logs=$(mktemp -d)
+room_jobs=()
+for job in test_room "test_room --mixed" "test_melee_net three" "test_melee_net cpu" "test_melee_net drop"; do
+	set -- $job
+	mkdir "$room_logs/$1${2:-}"
+	XDG_DATA_HOME="$room_logs/$1${2:-}" "$G" --headless --path . --script "tests/$1.gd" -- ${2:-} >"$room_logs/$1${2:-}.log" 2>&1 &
+	room_jobs+=($!)
+done
+room_bad=0
+for job in "${room_jobs[@]}"; do wait "$job" || room_bad=1; done
+cat "$room_logs"/*.log
+! grep -E 'SCRIPT ERROR' "$room_logs"/*.log
+[ $room_bad = 0 ]
+rm -r "$room_logs"
 # 同樣的情境，手機（UDP）和瀏覽器（WebSocket）混在同一個大廳
 "$G" --headless --path . --script tests/test_lobby.gd -- --mixed 2>&1 | tee "$lobby_log"
 ! grep -E 'SCRIPT ERROR' "$lobby_log"
@@ -188,6 +203,58 @@ for f in b c; do  # 觀看端重算出來的結果和上場的人一樣
 	grep -q -F "test: ended winner=0 hp=$seen" "$log/a"
 done
 ! grep -E 'SCRIPT ERROR|^ERROR' "$log/server" "$log/a" "$log/b" "$log/c"
+
+# 三人大亂鬥走完整畫面流程：開房、加入、準備、開打、看名次、回到同一間房再打。
+# 用法：room 代號 真人數 場數 客戶端要連的埠 [開房的人多帶的參數...]；紀錄在 $log/代號a、代號b…
+room() {
+	local id=$1 people=$2 rounds=$3 to=$4; shift 4
+	local pids=() f p how more
+	for f in $(echo a b c | cut -d' ' -f1-"$people"); do
+		how=join more=(--host "${id}a")
+		[ $f = a ] && { how=open; more=("$@"); }
+		timeout 300 "$G" --headless --path . -- --test-client "127.0.0.1:$to" --name "$id$f" --room $how --people "$people" --rounds "$rounds" ${more[@]+"${more[@]}"} >"$log/$id$f" 2>&1 &
+		pids+=($!)
+		sleep 1
+	done
+	for p in "${pids[@]}"; do wait "$p" || return 1; done
+}
+room_check() {  # 用法：room_check 說明 代號 場數
+	local f
+	echo "== $1"
+	grep -h -E '^test: (ended|ranks|back|out|side|items)' "$log/$2"[abc]
+	for f in "$log/$2"[abc]; do
+		[ "$(grep -c '^test: ranks ' "$f")" = "$3" ]
+		[ "$(grep -c '^test: back in room' "$f")" = "$3" ]
+		# 每支手機每一場的勝方和血量都相同
+		[ "$(grep -c '^test: ended winner=' "$f")" = "$3" ]
+		[ "$(grep '^test: ended winner=' "$f")" = "$(grep '^test: ended winner=' "$log/$2a")" ]
+		! grep -E 'SCRIPT ERROR|^ERROR' "$f"
+	done
+	! grep -E 'SCRIPT ERROR|^ERROR' "$log/server"
+}
+to=$PORT
+if command -v python3 >/dev/null; then
+	kill $proxy 2>/dev/null || true
+	python3 tests/lossy_udp.py $((PORT + 1)) "$PORT" 40 20 0.05 &
+	proxy=$!
+	to=$((PORT + 1))
+	SPECTATE_PORT=$((PORT + 3)) SPECTATE_BIND=127.0.0.1 SPECTATE_FEED=127.0.0.1:$((PORT + 2)) python3 web/spectate.py >"$log/web" 2>&1 &
+	web=$!
+	sleep 0.5
+	timeout 300 python3 tests/test_spectate.py watch $((PORT + 3)) melee >"$log/watch" 2>&1 &
+	watcher=$!
+fi
+room 三 3 1 "$to" &  # 兩間房同時打
+three=$!
+room 電 2 2 "$to" --cpu hard
+wait $three
+room_check "三人大亂鬥，單程 40ms、抖動 20ms、掉包 5%" 三 1
+room_check "兩人加一台電腦，同樣的爛網路，回到房間再來一場" 電 2
+if command -v python3 >/dev/null; then
+	wait $watcher || { cat "$log/watch" "$log/web"; exit 1; }
+	echo "== 網頁觀戰三人"; cat "$log/watch"
+	kill $web
+fi
 
 # 練習中收到真的邀請（拒絕、接受），斷線不影響單機對戰
 timeout 100 "$G" --headless --path . --script tests/test_local_online.gd -- "127.0.0.1:$PORT" >"$log/a" 2>&1 &
