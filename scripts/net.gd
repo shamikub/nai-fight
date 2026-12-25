@@ -16,7 +16,7 @@ const SpectateFeed := preload("res://scripts/spectate_feed.gd")
 const Emote := preload("res://scripts/ui/emote.gd")
 const ServerStats := preload("res://scripts/server_stats.gd")
 const DEFAULT_PORT := 7777
-const PROTOCOL := 16
+const PROTOCOL := 17
 const STAGES := 6
 # 斷線重連：對戰中斷線先暫停、保留座位給同一把金鑰，超時才判輸
 const SILENCE_PAUSE_MS := 2000  # 對戰中這麼久沒送輸入就暫停
@@ -36,6 +36,7 @@ const POLL_USEC := 500          # 伺服器主迴圈每圈睡多久：有人對�
 const IDLE_POLL_USEC := 6900    # 沒人對戰（引擎的預設值）
 const SPECTATE_EVERY := 2       # 每幾個 physics tick 送一次觀戰快照（30 Hz）
 const REMATCH_TIMEOUT_MS := 25000  # 含結束後約 8 秒的 K.O. 和勝負演出
+const PICK_MS := 20000            # 選角頁：時間到就用目前的角色自動鎖定
 const LOBBY_EVERY_MS := 50  # 大廳狀態最多多久廣播一次
 const MODES := ["solo", "duo"]   # 單挑、雙人換角
 const OPEN_MODES := ["solo", "duo"]
@@ -65,6 +66,9 @@ signal notice(text: String)
 # 打完後的再戰：{"serial", "mine", "theirs", "left_ms", "records": [自己, 對手]} 或 {"closed": 原因}
 # 回覆用 rematch.rpc_id(1, serial, 要不要)。players 第 6 欄是戰績 [勝, 敗, 平]。
 signal rematch_changed(info: Dictionary)
+# 湊到對手後的選角頁：{"serial", "side", "mode", "items", "left_ms", 依 side 排的 "chars": [[先發, 接替], …], "locked", "names", "records"}，
+# 或 {"closed": 原因} = 不打了，回大廳。用 select_char、select_lock、select_leave 回覆；都鎖定後照常收到 match_started
+signal select_changed(info: Dictionary)
 # 擂台：名單在 me.rings（大廳列表）和 me.ring（自己在的那個，沒有是 {}）；排隊中看別人打用下面三個
 # 對戰房間：大廳列表在 me.rooms、自己在的那間在 me.room（沒有是 {}），內容見 _room_summary、_room_detail
 signal ring_watch_started(info: Dictionary)
@@ -80,6 +84,8 @@ var invites := {}         # 伺服器：邀請編號 -> {"from", "to", "mode", "
 var invite_ms := INVITE_TIMEOUT_MS
 var rematches := {}       # 伺服器：剛打完、可以再戰的人，peer id -> {"serial", "peers", "mode", "items", "yes", "until"}
 var rematch_ms := REMATCH_TIMEOUT_MS
+var selects := {}         # 伺服器：正在選角的人，peer id -> {"serial", "peers", "mode", "items", "locked", "until"}（兩人共用同一個）
+var pick_ms := PICK_MS    # 0 = 不選角，湊到就開打（不測選角的測試用）
 var records := Records.new()  # 伺服器：戰績
 var melee_records := Records.new()  # 大亂鬥分開記
 var rings := Rings.new()      # 伺服器：擂台
@@ -270,12 +276,12 @@ func _seat_of(player: String) -> Array:
 			return [m, side]
 	return []
 
-# 回傳送出 RPC 的大廳玩家；不在大廳或正在對戰回傳 0
+# 回傳送出 RPC 的大廳玩家；不在大廳、正在對戰或選角回傳 0
 func _idle_sender() -> int:
 	if not multiplayer.is_server():
 		return 0
 	var id := multiplayer.get_remote_sender_id()
-	return id if lobby.has(id) and not matches.has(id) else 0
+	return id if lobby.has(id) and not matches.has(id) and not selects.has(id) else 0
 
 @rpc("any_peer", "call_remote", "reliable")
 func set_character(choice: String) -> void:
@@ -322,7 +328,7 @@ func find_match(on: bool, mode := "solo", items := true) -> void:
 	if not on:
 		_stop_waiting(id)
 	elif other != 0 and other != id:
-		_start([other, id], mode, items)
+		_pair([other, id], mode, items)
 		return
 	elif _invite_of(id) == 0:
 		_stop_waiting(id)
@@ -352,11 +358,11 @@ func invite_player(target: int, mode: String, items := true) -> void:
 	var mine := _invite_of(id)
 	if mine != 0:
 		if invites[mine].from == target and invites[mine].mode == mode and invites[mine].items == items:  # 同時互邀、選的都一樣：直接開始
-			_start([target, id], mode, items)
+			_pair([target, id], mode, items)
 		else:
 			_say(id, "請先回覆或取消目前的邀請")
 		return
-	if matches.has(target) or rematches.has(target) or _invite_of(target) != 0 or not _ring_of(target).is_empty() or not rooms.of(_player(target)).is_empty():
+	if matches.has(target) or selects.has(target) or rematches.has(target) or _invite_of(target) != 0 or not _ring_of(target).is_empty() or not rooms.of(_player(target)).is_empty():
 		_say(id, "對方忙線中")
 		return
 	_stop_waiting(id)
@@ -375,7 +381,7 @@ func answer_invite(serial: int, yes: bool) -> void:
 		return
 	var from: int = invites[serial].from
 	if yes:
-		_start([from, id], invites[serial].mode, invites[serial].items)
+		_pair([from, id], invites[serial].mode, invites[serial].items)
 		return
 	invites.erase(serial)
 	_say(from, "%s 拒絕了邀請" % gate.players[id].name)
@@ -404,7 +410,7 @@ func _tied_up(id: int) -> bool:
 	_say(id, why)
 	return true
 
-# peers 依座位順序（邀請者是 0 號位），各用自己在大廳選的角色。0 = 電腦，等級和角色看 cpu
+# peers 依座位順序（邀請者是 0 號位），各用自己選的角色。0 = 電腦，等級和角色看 cpu
 func _start(peers: Array, mode := "solo", items := true, ring := 0, room := 0, cpu := {}) -> Dictionary:
 	var people := peers.filter(func(id): return id != 0)
 	for id in people:
@@ -413,11 +419,8 @@ func _start(peers: Array, mode := "solo", items := true, ring := 0, room := 0, c
 	if games.size() >= max_matches:
 		for id in people:
 			_say(id, "目前對戰場次已滿（%d 場），請稍後再試" % max_matches)
-		_close_rematch(people[0], "目前對戰場次已滿")
 		_push_lobby()
 		return {}
-	for id in people:
-		rematches.erase(id)
 	var chars := []
 	var names := []
 	var who := []
@@ -479,7 +482,7 @@ func _send_lobby() -> void:
 	for id in lobby:
 		if gate.players.has(id):
 			var p: Dictionary = gate.players[id]
-			list.append([id, p.name, p.id.left(6), matches.has(id) or rematches.has(id), lobby[id].avatar, records.of(p.id),
+			list.append([id, p.name, p.id.left(6), matches.has(id) or selects.has(id) or rematches.has(id), lobby[id].avatar, records.of(p.id),
 				not rings.of(p.id).is_empty(), not rooms.of(p.id).is_empty()])
 	var peers := _peers_by_player()
 	var open_rings: Array = rings.rings.values().map(_ring_summary.bind(peers))
@@ -629,6 +632,8 @@ func _process(delta: float) -> void:
 			_simulate()
 		if not invites.is_empty():
 			_expire_invites()
+		if not selects.is_empty():
+			_expire_selects()
 		if not rematches.is_empty():
 			_expire_rematches()
 		if feed != null:
@@ -872,6 +877,7 @@ func _on_peer_left(id: int) -> void:
 		rooms.leave(player)
 	_stop_waiting(id)
 	_close_rematch(id, "對方已離線", id)
+	_close_select(id, "對方已離線", id)
 	var serial := _invite_of(id)
 	if serial != 0:
 		var v: Dictionary = invites[serial]
@@ -884,6 +890,102 @@ func _on_peer_left(id: int) -> void:
 		m.peers[side] = 0
 		_drop(m, side)
 	_push_lobby()
+
+# ---- 選角 ----
+
+# 湊到兩個人了：先選角，都鎖定才開打
+func _pair(peers: Array, mode: String, items: bool) -> void:
+	for id in peers:
+		invites.erase(_invite_of(id))
+		_stop_waiting(id)
+	_push_lobby()
+	if games.size() + selects.size() / 2 >= max_matches:
+		for id in peers:
+			_say(id, "目前對戰場次已滿（%d 場），請稍後再試" % max_matches)
+		_close_rematch(peers[0], "目前對戰場次已滿")
+		return
+	for id in peers:
+		rematches.erase(id)
+	if pick_ms <= 0:
+		_start(peers, mode, items)
+		return
+	_serial += 1
+	var pick := {"serial": _serial, "peers": peers, "mode": mode, "items": items, "locked": [false, false], "until": Time.get_ticks_msec() + pick_ms}
+	for id in peers:
+		selects[id] = pick
+	_send_select(pick)
+
+func _send_select(pick: Dictionary) -> void:
+	var people: Array = pick.peers.map(func(id): return gate.players.get(id, {"name": "", "id": ""}))
+	for side in 2:
+		if _reachable(pick.peers[side]):
+			select_state.rpc_id(pick.peers[side], {"serial": pick.serial, "side": side, "mode": pick.mode, "items": pick.items,
+				"left_ms": maxi(0, pick.until - Time.get_ticks_msec()), "locked": pick.locked,
+				"chars": pick.peers.map(func(id): return [lobby[id].char, lobby[id].partner]),
+				"names": people.map(func(p): return p.name), "records": people.map(func(p): return records.of(p.id))})
+
+# 送出者正在進行的選角；編號不對（晚到的訊息）回傳 {}
+func _select_of_sender(serial: int) -> Dictionary:
+	if not multiplayer.is_server():
+		return {}
+	var pick: Dictionary = selects.get(multiplayer.get_remote_sender_id(), {})
+	return pick if pick.get("serial") == serial else {}
+
+# 換角色；單挑也帶接替，之後回大廳兩隻都記得
+@rpc("any_peer", "call_remote", "reliable")
+func select_char(serial: int, lead: String, second: String) -> void:
+	var pick := _select_of_sender(serial)
+	if pick.is_empty() or not lead in Sim.CHARS or not second in Sim.CHARS or lead == second:
+		return
+	var id := multiplayer.get_remote_sender_id()
+	if pick.locked[pick.peers.find(id)] or lobby[id].char == lead and lobby[id].partner == second:
+		return
+	lobby[id].char = lead
+	lobby[id].partner = second
+	_send_select(pick)
+	_push_lobby()
+
+# 鎖定後不能反悔
+@rpc("any_peer", "call_remote", "reliable")
+func select_lock(serial: int) -> void:
+	var pick := _select_of_sender(serial)
+	if pick.is_empty():
+		return
+	pick.locked[pick.peers.find(multiplayer.get_remote_sender_id())] = true
+	if false in pick.locked:
+		_send_select(pick)
+	else:
+		_begin(pick)
+
+@rpc("any_peer", "call_remote", "reliable")
+func select_leave(serial: int) -> void:
+	if not _select_of_sender(serial).is_empty():
+		var id := multiplayer.get_remote_sender_id()
+		_close_select(id, "%s 離開了，這場取消" % gate.players[id].name, id)
+
+func _begin(pick: Dictionary) -> void:
+	for id in pick.peers:
+		selects.erase(id)
+	if _start(pick.peers, pick.mode, pick.items).is_empty():  # 選角時場次被擂台或房間占滿
+		for id in pick.peers:
+			if _reachable(id):
+				select_state.rpc_id(id, {"closed": "目前對戰場次已滿，請稍後再試"})
+
+# 取消 id 正在進行的選角，不算勝負；skip 是不用通知的人
+func _close_select(id: int, text: String, skip := 0) -> void:
+	if not selects.has(id):
+		return
+	for other in selects[id].peers:
+		selects.erase(other)
+		if other != skip and _reachable(other):
+			select_state.rpc_id(other, {"closed": text})
+	_push_lobby()
+
+func _expire_selects() -> void:
+	var now := Time.get_ticks_msec()
+	for id in selects.keys():
+		if selects.has(id) and now >= selects[id].until:
+			_begin(selects[id])
 
 # ---- 再戰 ----
 
@@ -906,7 +1008,7 @@ func _send_rematch(offer: Dictionary) -> void:
 		rematch_state.rpc_id(id, {"serial": offer.serial, "mine": offer.yes[side], "theirs": offer.yes[1 - side],
 			"left_ms": maxi(0, offer.until - Time.get_ticks_msec()), "records": [mine, foe]})
 
-# 兩邊都按了才開打；座位、模式、道具開關、角色和上一場一樣
+# 兩邊都按了就去選角；座位、模式、道具開關和上一場一樣
 @rpc("any_peer", "call_remote", "reliable")
 func rematch(serial: int, yes: bool) -> void:
 	var id := _idle_sender()
@@ -921,7 +1023,7 @@ func rematch(serial: int, yes: bool) -> void:
 		return  # 重複按不再回送
 	offer.yes[offer.peers.find(id)] = true
 	if offer.yes[0] and offer.yes[1]:
-		_start(offer.peers, offer.mode, offer.items)
+		_pair(offer.peers, offer.mode, offer.items)
 	else:
 		_send_rematch(offer)
 
@@ -1251,6 +1353,10 @@ func resume_match(info: Dictionary) -> void:
 @rpc("authority", "call_remote", "reliable")
 func show_emote(side: int, emote: int) -> void:
 	emote_received.emit(side, emote)
+
+@rpc("authority", "call_remote", "reliable")
+func select_state(info: Dictionary) -> void:
+	select_changed.emit(info)
 
 func _live() -> void:
 	match_live = true

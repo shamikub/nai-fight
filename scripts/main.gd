@@ -31,6 +31,7 @@ const Emote := preload("res://scripts/ui/emote.gd")
 const Rematch := preload("res://scripts/ui/rematch.gd")
 const RingPage := preload("res://scripts/ui/ring.gd")
 const RoomPage := preload("res://scripts/ui/room.gd")
+const PickPage := preload("res://scripts/ui/pick.gd")
 const Bot := preload("res://scripts/local/bot.gd")
 const RingBar := preload("res://scripts/ui/ring_bar.gd")
 const RingWatch := preload("res://scripts/ring_watch.gd")
@@ -133,6 +134,7 @@ func _ready() -> void:
 	net.lobby_changed.connect(_on_lobby)
 	net.notice.connect(pages.lobby.show_notice)
 	net.rematch_changed.connect(_on_rematch)
+	net.select_changed.connect(_on_select)
 	net.ring_watch_started.connect(_on_watch)
 	net.ring_watch_fed.connect(func(id, first, a, b, paused):
 		if _watch != null and _watch.id == id:
@@ -315,6 +317,19 @@ func _build_ui() -> void:
 	pages.room.cpu_picked.connect(func(level, code): net.room_cpu.rpc_id(1, level, code))
 	pages.room.start_pressed.connect(func(): net.room_start.rpc_id(1))
 	net.notice.connect(pages.room.show_notice)
+	pages.pick = PickPage.new()
+	pages.pick.visible = false
+	add_child(pages.pick)
+	move_child(pages.pick, ring_bar.get_index())
+	pages.pick.back.connect(_leave_pick)
+	pages.pick.picked.connect(func(code):
+		if pages.pick.info.mode == "duo":
+			_pick_team(code)
+		else:
+			_pick(code))
+	pages.pick.locked.connect(func():
+		arena.sfx.play("go")
+		net.select_lock.rpc_id(1, pages.pick.info.serial))
 	rematch_panel.watch.connect(func(): _open_replay(recorder.clips(), ""))
 	popup = Invite.new()
 	popup.z_index = 10  # 蓋過對戰畫面和單機對戰的按鈕
@@ -364,7 +379,6 @@ func _build_ui() -> void:
 	lobby.ring_joined.connect(func(id): net.ring_join.rpc_id(1, id))
 	lobby.room_opened.connect(func(mode, items): net.room_open.rpc_id(1, mode, items))
 	lobby.room_joined.connect(func(id): net.room_join.rpc_id(1, id))
-	popup.team_picked.connect(_pick_team)
 	popup.answered.connect(func(serial, yes): net.answer_invite.rpc_id(1, serial, yes))
 	popup.cancelled.connect(func(serial): net.cancel_invite.rpc_id(1, serial))
 	_set_volume(Audio.MUSIC, music_volume)
@@ -400,7 +414,7 @@ func _open(page: String) -> void:
 	net.match_live = false
 	hold.reset()
 	if page != "match" and page != "local":  # 對戰的曲子等知道場景再放（_on_started）
-		music.play("lobby" if page in ["lobby", "ring", "room"] else "home")
+		music.play("lobby" if page in ["lobby", "ring", "room", "pick"] else "home")
 	if page != "lobby":
 		_want_lobby = false
 	for key in pages:
@@ -428,8 +442,6 @@ func _refresh_home(problem := "") -> void:
 	home.online = "online" if net.online else ("connecting" if _linked != "" else "offline")
 	home.status_text = problem
 	popup.my_avatar = avatar
-	popup.my_lead = character
-	popup.my_partner = partner
 
 func _notification(what: int) -> void:
 	# 切到背景時聲音停住，回來接著播
@@ -448,6 +460,8 @@ func _notification(what: int) -> void:
 			_leave_ring()
 		elif screen == "room":
 			_leave_room()
+		elif screen == "pick":
+			_leave_pick()
 		elif screen == "replay":
 			_leave_replay()
 		elif screen == "local":
@@ -488,9 +502,10 @@ func _send_team() -> void:
 	pages.home.select(character)
 	arena.sfx.play("select")
 	net.character = character
-	popup.my_lead = character
-	popup.my_partner = partner
-	if net.online:
+	if screen == "pick":
+		pages.pick.choose(character, partner)
+		net.select_char.rpc_id(1, pages.pick.info.serial, character, partner)
+	elif net.online:
 		net.set_character.rpc_id(1, character)
 		net.set_partner.rpc_id(1, partner)
 	_store()
@@ -718,6 +733,35 @@ func _leave_room() -> void:
 	else:
 		_drop_ring()
 		_open("home")
+
+# ---- 選角 ----
+
+# 快速配對、邀請、再戰湊到人之後，開打前的那一頁
+func _on_select(info: Dictionary) -> void:
+	if info.has("closed"):
+		if bot:
+			print("test: pick closed")
+		if screen == "pick":
+			_open("lobby")
+			pages.lobby.show_notice(info.closed)
+		return
+	var fresh: bool = screen != "pick" or pages.pick.info.get("serial") != info.serial
+	if fresh:
+		_rematch = {}
+		popup.show_invite({})
+		character = info.chars[info.side][0]
+		partner = info.chars[info.side][1]
+		_open("pick")
+		arena.sfx.play("go")
+	pages.pick.update(info)
+	if bot and fresh:
+		print("test: pick side=%d mode=%s" % [info.side, info.mode])
+		net.select_lock.rpc_id(1, info.serial)
+
+func _leave_pick() -> void:
+	if net.online:
+		net.select_leave.rpc_id(1, pages.pick.info.serial)
+	_open("lobby" if net.online else "home")
 
 # ---- 對戰 ----
 

@@ -60,6 +60,7 @@ func run() -> void:
 		DirAccess.remove_absolute("user://" + file)
 	server = node("srv")
 	check(server.start_server(port, port + 1 if mixed else 0, "127.0.0.1") == OK, "伺服器啟動")
+	server.pick_ms = 0  # 湊到就開打；選角在 test_pick.gd
 	var a := await connect_client("甲", "xiao")
 	var b := await connect_client("乙", "wa")
 	var c := await connect_client("丙", "dan")

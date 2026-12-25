@@ -12,6 +12,7 @@ export NAIJIA_SPECTATE=localhost:$((PORT + 2))  # 用主機名稱，和 docker c
 "$G" --headless --path . --script tests/test_items.gd
 "$G" --headless --path . --script tests/test_melee.gd
 "$G" --headless --path . --script tests/test_rejoin.gd
+"$G" --headless --path . --script tests/test_pick.gd
 "$G" --headless --path . --script tests/test_replay.gd
 "$G" --headless --path . --script tests/test_password.gd
 ui_home=$(mktemp -d)  # 這個測試會改設定，不要動到自己的
@@ -86,6 +87,7 @@ fight() {
 	grep -h -E '^test:' "$log/a" "$log/b"
 	grep -q 'test: ended winner=0' "$log/a"
 	grep -q 'test: ended winner=0' "$log/b"
+	for c in a b; do [ "$(grep -c '^test: pick side=' "$log/$c")" = 1 ]; done  # 開打前都經過選角頁
 	# 有道具的整場看得到道具，沒有的整場都不能出現
 	for c in a b; do grep -q "^test: items $want\$" "$log/$c"; done
 	# 雙方開局狂按嗆聲：每支手機對每一方都只該收到一次

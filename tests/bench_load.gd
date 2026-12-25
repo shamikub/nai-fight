@@ -57,6 +57,9 @@ func add(i: int, args: PackedStringArray) -> Player:
 	p.mode = "duo" if (i / 2) % 4 == 3 else "solo"     # 四場有一場雙人換角
 	p.net.lobby_changed.connect(func(_list, me): p.me = me)
 	p.net.match_started.connect(func(_side, _chars, _stage, _items): _begin(p))
+	p.net.select_changed.connect(func(info):
+		if info.has("serial") and not info.locked[info.side]:
+			p.net.select_lock.rpc_id(1, info.serial))
 	p.net.match_ended.connect(func(_w, _r, _s):
 		p.fighting = false
 		if running:

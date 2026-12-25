@@ -79,6 +79,7 @@ func run() -> void:
 	DirAccess.remove_absolute("user://records.json")
 	server = node("srv")
 	check(server.start_server(port, port + 1 if mixed else 0, "127.0.0.1") == OK, "伺服器啟動")
+	server.pick_ms = 0  # 湊到就開打；選角在 test_pick.gd
 	server.rings.gap_ms = 300
 	server.rings.first_ms = 300
 	var a := await connect_ringer("甲", "xiao")

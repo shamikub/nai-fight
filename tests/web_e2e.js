@@ -53,7 +53,10 @@ const need = (ok, what) => { console.log((ok ? 'PASS ' : 'FAIL ') + what); if (!
     await click(92, 535);                       // 換成第二排第一隻（奶霸）
     await shot('lobby');
     for (let i = 0; i < 10 && !log.includes('started'); i++) {
-      await click(1140, 252);                   // 邀請名單第一位
+      if (log.includes('test: pick')) {
+        await shot('pick');
+        await click(1094, 580);                 // 選角頁：鎖定
+      } else await click(1140, 252);            // 邀請名單第一位
       await sleep(1000);
     }
     need(log.includes('test: names=web01,手機'), '網頁邀請、手機在首頁接受，雙方暱稱正確');
