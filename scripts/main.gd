@@ -21,6 +21,7 @@ const PerfMeter := preload("res://scripts/ui/perf_meter.gd")
 const SpriteAtlas := preload("res://scripts/sprite_atlas.gd")
 const Audio := preload("res://scripts/audio.gd")
 const Music := preload("res://scripts/music.gd")
+const LocalPlay := preload("res://scripts/local/local_play.gd")
 const SETTINGS := "user://settings.cfg"
 const RETRY_MS := 5000
 
@@ -33,6 +34,7 @@ var popup: Control
 var result: Control   # 勝負演出
 var hold: Control     # 斷線暫停畫面
 var meter: Control    # 流暢度顯示
+var local: Node       # 單機對戰（練習、電腦對手），見 local/local_play.gd
 var show_fps := false
 var screen := ""      # pages 的其中一頁，或 match、result
 var live: RefCounted     # 對戰中的 ClientMatch；null 代表不在對戰
@@ -195,7 +197,10 @@ func _build_ui() -> void:
 	add_child(pad)
 	hold = Hold.new()
 	add_child(hold)
-	pages = {"home": Home.new(), "settings": Settings.new(), "dojo": Dojo.new(), "lobby": Lobby.new()}
+	local = LocalPlay.new(self)
+	add_child(local)
+	add_child(local.overlay)
+	pages = {"home": Home.new(), "settings": Settings.new(), "dojo": Dojo.new(), "lobby": Lobby.new(), "local_setup": local.page}
 	for key in pages:
 		pages[key].visible = false
 		add_child(pages[key])
@@ -214,6 +219,7 @@ func _build_ui() -> void:
 		pages.dojo.show_character(character)
 		_open("dojo"))
 	home.picked.connect(_pick)
+	home.open_local.connect(local.open)
 	pages.settings.saved.connect(_save_settings)
 	pages.settings.volume_changed.connect(func(bus, v):
 		_set_volume(bus, v)
@@ -255,11 +261,13 @@ func _fit() -> void:
 func _open(page: String) -> void:
 	if screen == "lobby" and page != "lobby" and net.online:
 		net.find_match.rpc_id(1, false, "solo")  # 離開大廳就取消排隊，但保持上線
+	if page != "local":
+		local.stop()
 	screen = page
 	live = null
 	net.match_live = false
 	hold.reset()
-	if page != "match":  # 對戰的曲子等知道場景再放（_on_started）
+	if page != "match" and page != "local":  # 對戰的曲子等知道場景再放（_on_started）
 		music.play("lobby" if page == "lobby" else "home")
 	if page != "lobby":
 		_want_lobby = false
@@ -295,7 +303,9 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST:  # Android 返回鍵
 		if popup != null and popup.visible or screen in ["match", "result"]:
 			return
-		if screen == "home":
+		if screen == "local":
+			local.back()
+		elif screen == "home":
 			get_tree().quit()
 		else:
 			_open("home")
@@ -418,12 +428,12 @@ func _on_refused(text: String) -> void:
 	popup.show_invite({})
 	_offline(text)
 
-# 設定和招式示範離線也能用，不用趕人；其他頁面回首頁
+# 設定、招式示範和單機對戰離線也能用，不用趕人；其他頁面回首頁
 func _offline(text: String) -> void:
 	if bot:
 		printerr("test: " + text)
 		get_tree().quit(1)
-	if not screen in ["settings", "dojo"]:
+	if not screen in ["settings", "dojo", "local_setup", "local"]:  # 單機對戰不受斷線影響
 		_open("home")
 	_refresh_home(text)
 
@@ -553,7 +563,7 @@ func _physics_process(_delta: float) -> void:
 	if Time.get_ticks_msec() >= _retry_at:
 		_retry_at = Time.get_ticks_msec() + 500
 		_stay_online()
-	hud.ping_ms = net.ping_ms
+	hud.ping_ms = -1 if screen == "local" else net.ping_ms
 	pages.lobby.ping_ms = net.ping_ms
 	if live == null:
 		return

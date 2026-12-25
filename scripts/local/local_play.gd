@@ -1,0 +1,154 @@
+# 單機對戰的流程：選擇頁、開打、暫停、結算。main.gd 只負責掛上來和切頁面。
+extends Node
+
+const Sim := preload("res://scripts/sim.gd")
+const Kit := preload("res://scripts/ui/kit.gd")
+const Session := preload("res://scripts/local/session.gd")
+const Setup := preload("res://scripts/local/setup.gd")
+const Overlay := preload("res://scripts/local/overlay.gd")
+const Result := preload("res://scripts/ui/result.gd")
+const Music := preload("res://scripts/music.gd")
+const END_TICKS := 100   # 分出勝負後先看完 K.O. 再進結算
+
+var app: Node2D          # main.gd
+var page: Control
+var overlay: Control
+var session: RefCounted  # null = 沒在單機對戰
+var paused := false
+var _stage := 0
+var _end := 0            # 分出勝負後經過幾 tick
+var _done := false       # 結算演出中
+
+func _init(main: Node2D) -> void:
+	app = main
+	page = Setup.new()
+	overlay = Overlay.new()
+	page.start.connect(start)
+	overlay.pause_pressed.connect(func(): pause(true))
+	overlay.resume_pressed.connect(func(): pause(false))
+	overlay.restart_pressed.connect(_restart)
+	overlay.reset_pressed.connect(_restart)
+	overlay.setup_pressed.connect(func(): app._open("local_setup"))
+	overlay.home_pressed.connect(func(): app._open("home"))
+
+# 從首頁進來
+func open(mode: String) -> void:
+	page.me = app.character
+	page.choose(mode)
+	app._open("local_setup")
+
+func start(mode: String, chars: Array) -> void:
+	app._open("local")
+	app.arena.sfx.play("go")
+	_stage = (_stage + 1) % 3
+	session = Session.new(chars, mode == "training")
+	Kit.keep_portraits(chars)
+	overlay.pad = app.pad
+	overlay.open(session)
+	app.arena.side = 0
+	app.arena.stage = _stage
+	app.arena.visible = true
+	app.music.play(Music.STAGES[_stage % Music.STAGES.size()])
+	app.pad.duo = false
+	app.hud.side = 0
+	app.hud.endless = session.training
+	app.hud.ping_ms = -1
+	_fresh()
+
+# 畫面從頭接手現在這個 sim
+func _fresh() -> void:
+	paused = false
+	_end = 0
+	_done = false
+	app.arena.reset()
+	app.hud.reset()
+	var other := "木樁" if session.training else "電腦"
+	app.hud.names = ["你", other]
+	app.hud.visible = true
+	app.pad.visible = true
+	app.pad.clear()
+	_show()
+
+func _restart() -> void:
+	session.restart()
+	overlay.menu(false)
+	_fresh()
+
+func stop() -> void:
+	if app.result.finished.is_connected(_after_result):
+		app.result.finished.disconnect(_after_result)
+	session = null
+	paused = false
+	overlay.close()
+	app.hud.endless = false
+
+func pause(on: bool) -> void:
+	if session == null or _done:
+		return
+	paused = on
+	overlay.menu(on)
+	app.pad.clear()
+	app.pad.visible = not on
+
+# Android 返回鍵、Esc
+func back() -> void:
+	pause(not paused)
+
+func _unhandled_key_input(event: InputEvent) -> void:
+	if session == null or not event.pressed or event.echo:
+		return
+	if event.physical_keycode == KEY_ESCAPE:
+		back()
+	elif event.physical_keycode == KEY_R and session.training and not paused:
+		_restart()
+
+# 切到背景就暫停
+func _notification(what: int) -> void:
+	if what in [NOTIFICATION_APPLICATION_PAUSED, NOTIFICATION_APPLICATION_FOCUS_OUT]:
+		pause(true)
+
+func _physics_process(_delta: float) -> void:
+	if session == null or _done or paused:
+		return
+	if app.popup.visible:  # 線上有人邀請：停住，接受就換成線上對戰，拒絕或逾時就繼續
+		app.pad.clear()
+		return
+	session.tick(app.pad.bits())
+	app.pad.queue_redraw()
+	_show()
+	if session.sim.winner != -2:
+		if _end == 0:
+			app.pad.visible = false
+			app.pad.clear()
+			app.music.play("")
+			for i in 2:
+				Result.warm(session.sim.chars[i], "win" if i == session.sim.winner else "lose")
+		_end += 1
+		if _end >= END_TICKS:
+			_finish()
+
+func _show() -> void:
+	var shot: Dictionary = session.sim.snapshot()
+	app.arena.show_state(shot)
+	app.hud.show_state(shot)
+	app.pad.stocks = Sim.stocks(shot.f[0].meter)
+	var cd: int = Sim.character(shot.chars[0]).moves.shot.cooldown
+	app.pad.cooldown = float(shot.f[0].cd) / cd
+
+func _finish() -> void:
+	_done = true
+	overlay.hide_all()
+	var shot: Dictionary = app.hud.snap
+	var winner: int = session.sim.winner
+	var outcome := "draw" if winner == -1 else ("win" if winner == 0 else "lose")
+	var who := func(i: int) -> Dictionary:
+		var code: String = shot.chars[i]
+		return {"code": code, "name": app.hud.names[i]}
+	app.result.finished.connect(_after_result, CONNECT_ONE_SHOT)
+	app.result.play(outcome, who.call(0), who.call(1), "%d : %d" % [shot.f[0].wins, shot.f[1].wins], app.arena.stage, 6.5)
+	app.arena.sfx.voice(shot.chars[0], "win" if outcome == "win" else "lose")
+	app.arena.visible = false
+	app.hud.visible = false
+
+func _after_result() -> void:
+	app._open("local_setup")
