@@ -5,6 +5,7 @@ extends SceneTree
 const Sim := preload("res://scripts/sim.gd")
 const Rollback := preload("res://scripts/rollback.gd")
 const Match := preload("res://scripts/match.gd")
+const Bot := preload("res://scripts/local/bot.gd")
 const Feed := preload("res://scripts/spectate_feed.gd")
 const TICK := 1000.0 / 60.0
 const FRAMES := 3600  # 每個情境打 60 秒
@@ -37,7 +38,7 @@ func check(ok: bool, what: String) -> void:
 	if not ok:
 		failures += 1
 
-# net: {delay: [每支手機的單程毫秒]（有幾個就是幾人）, jitter, loss, outage: [開始, 結束] 毫秒}
+# net: {delay: [每支手機的單程毫秒]（有幾個就是幾人）, bot: 哪個座位是伺服器上的電腦, jitter, loss, outage: [開始, 結束] 毫秒}
 func post(net: Dictionary, client: int, reliable: bool, action: Callable) -> void:
 	var delay: float = net.delay[client] + rng.randf_range(0.0, net.jitter)
 	var out: Array = net.get("outage", [0, 0])
@@ -61,14 +62,16 @@ func simulate(net: Dictionary, seed_value: int, make: Callable, corrupt_at := -1
 	queue.clear()
 	now = 0.0
 	var seats: int = net.delay.size()
-	var server := Match.new(make.call(), seats)
+	var cpu: int = net.get("bot", -1)
+	var server := Match.new(make.call(), seats, {cpu: Bot.new("hard", seed_value, cpu)} if cpu >= 0 else {})
+	var people := range(seats).filter(func(i): return i != cpu)
 	var clients := []
 	var next := []
 	var period := []
 	var held := []
 	var hold := []
 	for i in seats:
-		clients.append(Rollback.new(make.call(), i, 0, seats))
+		clients.append(Rollback.new(make.call(), i, 0, seats, [], [cpu] if cpu >= 0 else []) if i != cpu else null)
 		next.append(net.get("late", 0.0) + 7.0 * i if i > 0 else 0.0)
 		period.append(TICK * net.get("drift", 1.0) if i > 0 else TICK)
 		held.append(0)
@@ -76,7 +79,7 @@ func simulate(net: Dictionary, seed_value: int, make: Callable, corrupt_at := -1
 	var done := false
 	while not done and now < FRAMES * TICK * 2.0:
 		deliver()
-		for i in seats:
+		for i in people:
 			if now < next[i]:
 				continue
 			next[i] += period[i]
@@ -93,12 +96,16 @@ func simulate(net: Dictionary, seed_value: int, make: Callable, corrupt_at := -1
 			var out: Array = c.outgoing()
 			post(net, i, false, func():
 				server.receive(i, out[0], out[1], out[2])
-				for to in seats:
+				for to in people:
 					if to != i:
 						var relay: Array = server.packet(i, to)
 						post(net, to, false, func(): clients[to].receive(i, relay[0], relay[1], relay[2], out[3][to]))
 				server.advance()
-				for side in seats:
+				if cpu >= 0:
+					for to in people:
+						var pressed: Array = server.packet(cpu, to)
+						post(net, to, false, func(): clients[to].receive(cpu, pressed[0], pressed[1], pressed[2], 0))
+				for side in people:
 					_correct(net, server, clients, side))
 			var report: Array = c.checksum_report()
 			if not report.is_empty():
@@ -106,7 +113,7 @@ func simulate(net: Dictionary, seed_value: int, make: Callable, corrupt_at := -1
 					server.report(i, report[0], report[1])
 					_correct(net, server, clients, i))
 		now += 1.0
-		var settled: bool = clients.all(func(c): return c.frame == FRAMES and c.confirmed() >= FRAMES)
+		var settled: bool = people.all(func(i): return clients[i].frame == FRAMES and clients[i].confirmed() >= FRAMES)
 		done = settled \
 			and (server.frame >= FRAMES or server.sim.winner != -2) and queue.all(func(e): return e[0] > now + 1000.0)
 		# 封包一直在送，所以佇列不會空；收齊輸入後再多跑 2 秒讓修正送達
@@ -115,16 +122,16 @@ func simulate(net: Dictionary, seed_value: int, make: Callable, corrupt_at := -1
 				net._drain = now + 2000.0
 			done = now >= net._drain
 	net.erase("_drain")
-	for c in clients:
-		c.settle()
+	for i in people:
+		clients[i].settle()
 	# 對照組：不經過網路，直接把雙方的輸入照 frame 餵進一份全新的模擬
 	var reference = make.call()
 	for f in FRAMES:
 		var all: Array[int] = []
-		for c in clients:
-			all.append(c.local[f])
+		for i in seats:
+			all.append(clients[i].local[f] if i != cpu else (server.inputs[i][f] if f < server.inputs[i].size() else 0))
 		reference.step(all)
-	return {"clients": clients, "server": server, "reference": reference, "done": done}
+	return {"clients": people.map(func(i): return clients[i]), "server": server, "reference": reference, "done": done}
 
 func _corrupt(sim) -> void:
 	var d: Dictionary = sim.save_state()
@@ -227,6 +234,20 @@ func _init() -> void:
 		for f in r.reference.fighters:
 			swaps += int(f.slot == 1 or f.swap_cd > 0 or f.bench_hp < Sim.MAX_HP)
 	check(swaps > 0, "雙人換角的局裡真的換過人")
+
+	# 三人大亂鬥：道具開和關、三個真人或補一台電腦，都要和伺服器一致
+	var grabbed := 0
+	var cases3 := [["行動網路", 0, -1], ["行動網路", 9, -1], ["很差", 5, -1], ["補電腦", 0, 1], ["補電腦", 9, 2]]
+	for k in cases3.size():
+		var c: Array = cases3[k]
+		var bad: bool = c[0] == "很差"
+		r = simulate({"delay": [90.0, 90.0, 90.0] if bad else [40.0, 40.0, 40.0], "jitter": 40.0 if bad else 25.0, "loss": 0.15 if bad else 0.05, "bot": c[2]},
+			50 + k, func(): return Sim.new(["shu", "wa", "dan"], c[1]))
+		var title := "三人大亂鬥 %s，道具%s" % [c[0], "開" if c[1] else "關"]
+		report(title, r)
+		check(consistent(r) and resyncs(r) == 0, title + "：每支手機和伺服器一致")
+		grabbed += int(r.reference.item.n > 0)
+	check(grabbed == 3, "開道具的三場都真的掉過道具")
 
 	var m := Match.new(HashSim.new())
 	m.receive(0, 2, PackedByteArray([5, 5]), PackedInt32Array([2, 2]))
