@@ -98,7 +98,15 @@ func _go() -> void:
 		check(taken and main.local._done, "%s 打到分出勝負" % level)
 		await create_timer(2.0).timeout
 		await shot("10_result_%s" % level)
-		await click(Vector2(640, 500), "local_setup")
+		if level == "easy":  # 精彩重播：看一段再返回
+			await click(Vector2(1160, 658), "replay")
+			await wait(60)
+			check(main.replay.playing() and main.arena.visible and not main.local.overlay.visible, "電腦對戰有精彩重播")
+			await shot("10b_replay")
+			await click(Vector2(1140, 592), "local_setup")
+			check(not main.replay.visible and main.local.session == null and not main.arena.visible, "看完重播收乾淨")
+		else:
+			await click(Vector2(640, 500), "local_setup")
 		await click(Vector2(74, 56), "home")       # 返回鍵
 	await shot("11_home_again")
 	print("失敗：%s" % [bad])

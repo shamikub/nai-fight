@@ -5,6 +5,8 @@ extends SceneTree
 const Sim := preload("res://scripts/sim.gd")
 const Session := preload("res://scripts/local/session.gd")
 const Bot := preload("res://scripts/local/bot.gd")
+const Recorder := preload("res://scripts/replay/recorder.gd")
+const Playback := preload("res://scripts/replay/playback.gd")
 var failures := 0
 
 func check(ok: bool, what: String) -> void:
@@ -16,6 +18,7 @@ func _init() -> void:
 	_test_combos()
 	_test_training()
 	_test_bot()
+	_test_replay()
 	print("failures=%d" % failures)
 	quit(1 if failures else 0)
 
@@ -174,3 +177,27 @@ func _test_bot() -> void:
 				s.sim.step([mine, bits])
 			runs.append(out)
 		check(runs[0].slice(0, 60 + delay) == runs[1].slice(0, 60 + delay), "%s 電腦至少 %d tick 後才看得到對手出招" % [level, delay])
+
+# 電腦對戰打完能剪出精彩片段，重算出來和當場一樣
+func _test_replay() -> void:
+	var s := Session.new(["wa", "dan"], false)
+	s.bot = Bot.new("hard", 7)
+	var mine := Bot.new("easy", 3, 0)
+	var rec := Recorder.new(s.sim.save_state())
+	for t in 60 * 400:
+		if s.sim.winner != -2:
+			break
+		s.tick(mine.bits(s.sim))
+		rec.add(s.inputs)
+	check(s.sim.winner != -2, "錄影的那場打得完")
+	var clips := rec.clips()
+	check(not clips.is_empty() and clips.any(func(c): return c.final), "有決勝片段（%d 段）" % clips.size())
+	var seg: Dictionary = rec.segments[0]
+	check(rec.segments.size() == 1 and Recorder.rebuild(seg, seg.end).checksum() == s.sim.checksum(), "紀錄重算和當場完全一樣")
+	for c in clips:
+		var play := Playback.new(rec.segments[c.seg], c)
+		for t in 2000:
+			if play.done:
+				break
+			play.tick()
+		check(play.done, "片段播得完：%s" % c.title)
