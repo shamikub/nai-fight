@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 用法：GODOT=/path/to/godot tests/run.sh
 # 埠被占用時改用 PORT=xxxx（會用到 PORT 到 PORT+4）。
-set -euo pipefail
+set -euo pipefail  # 不理會「! 指令」的失敗，所以下面的 ! grep 後面都接 || exit 1
 cd "$(dirname "$0")/.."
 G=${GODOT:-godot}
 PORT=${PORT:-7788}
@@ -27,10 +27,10 @@ rm -r "$ui_home"
 "$G" --headless --path . --script tests/test_audio.gd
 lobby_log=$(mktemp)
 "$G" --headless --path . --script tests/test_lobby.gd 2>&1 | tee "$lobby_log"
-! grep -E 'SCRIPT ERROR' "$lobby_log"
+! grep -E 'SCRIPT ERROR' "$lobby_log" || exit 1
 for mixed in "" --mixed; do
 	"$G" --headless --path . --script tests/test_ring.gd -- $mixed 2>&1 | tee "$lobby_log"
-	! grep -E 'SCRIPT ERROR' "$lobby_log"
+	! grep -E 'SCRIPT ERROR' "$lobby_log" || exit 1
 done
 # 對戰房間和三人對戰：各用各的埠和資料夾，一起跑
 room_logs=$(mktemp -d)
@@ -44,12 +44,12 @@ done
 room_bad=0
 for job in "${room_jobs[@]}"; do wait "$job" || room_bad=1; done
 cat "$room_logs"/*.log
-! grep -E 'SCRIPT ERROR' "$room_logs"/*.log
+! grep -E 'SCRIPT ERROR' "$room_logs"/*.log || exit 1
 [ $room_bad = 0 ]
 rm -r "$room_logs"
 # 同樣的情境，手機（UDP）和瀏覽器（WebSocket）混在同一個大廳
 "$G" --headless --path . --script tests/test_lobby.gd -- --mixed 2>&1 | tee "$lobby_log"
-! grep -E 'SCRIPT ERROR' "$lobby_log"
+! grep -E 'SCRIPT ERROR' "$lobby_log" || exit 1
 
 if command -v python3 >/dev/null; then
 	python3 tests/test_spectate.py
@@ -90,7 +90,7 @@ fight() {
 	for c in a b; do grep -q "^test: items $want\$" "$log/$c"; done
 	# 雙方開局狂按嗆聲：每支手機對每一方都只該收到一次
 	for c in a b; do for s in 0 1; do [ "$(grep -c "^test: emote from=$s id=$s\$" "$log/$c")" = 1 ]; done; done
-	! grep -E 'SCRIPT ERROR|^ERROR' "$log/server" "$log/a" "$log/b"
+	! grep -E 'SCRIPT ERROR|^ERROR' "$log/server" "$log/a" "$log/b" || exit 1
 }
 
 if command -v python3 >/dev/null; then
@@ -141,7 +141,7 @@ for f in a b; do
 	grep -q 'test: names=邀請,受邀' "$log/$f"
 	grep -q 'test: back in lobby' "$log/$f"
 done
-! grep -E 'SCRIPT ERROR|^ERROR' "$log/server" "$log/a" "$log/b"
+! grep -E 'SCRIPT ERROR|^ERROR' "$log/server" "$log/a" "$log/b" || exit 1
 
 # 雙人換角走完整流程：邀請、換人、倒一隻自動進場、兩隻都倒才結束
 timeout 200 "$G" --headless --path . -- --test-client "127.0.0.1:$PORT" --name 受邀 --accept --home >"$log/a" 2>&1 &
@@ -168,7 +168,7 @@ for f in a b; do
 	grep -q 'test: back in lobby' "$log/$f"
 done
 grep -q 'test: replay done' "$log/b"
-! grep -E 'SCRIPT ERROR|^ERROR' "$log/server" "$log/a" "$log/b"
+! grep -E 'SCRIPT ERROR|^ERROR' "$log/server" "$log/a" "$log/b" || exit 1
 
 # 打完雙方按再戰，不用重新邀請就開第二場
 timeout 200 "$G" --headless --path . -- --test-client "127.0.0.1:$PORT" --name 受邀 --accept --home --rematch 1 >"$log/a" 2>&1 &
@@ -182,7 +182,7 @@ for f in a b; do
 	grep -q 'test: rematch records=' "$log/$f"
 	grep -q 'test: back in lobby' "$log/$f"
 done
-! grep -E 'SCRIPT ERROR|^ERROR' "$log/server" "$log/a" "$log/b"
+! grep -E 'SCRIPT ERROR|^ERROR' "$log/server" "$log/a" "$log/b" || exit 1
 
 # 擂台走完整畫面流程：三支手機排隊，打兩場，沒上場的那支在手機上重算觀看
 timeout 200 "$G" --headless --path . -- --test-client "127.0.0.1:$PORT" --name 擂主 --ring open >"$log/a" 2>&1 &
@@ -202,7 +202,7 @@ for f in b c; do  # 觀看端重算出來的結果和上場的人一樣
 	seen=$(grep -o 'test: watch ended winner=0 hp=.*' "$log/$f" | sed 's/.*hp=//')
 	grep -q -F "test: ended winner=0 hp=$seen" "$log/a"
 done
-! grep -E 'SCRIPT ERROR|^ERROR' "$log/server" "$log/a" "$log/b" "$log/c"
+! grep -E 'SCRIPT ERROR|^ERROR' "$log/server" "$log/a" "$log/b" "$log/c" || exit 1
 
 # 三人大亂鬥走完整畫面流程：開房、加入、準備、開打、看名次、回到同一間房再打。
 # 用法：room 代號 真人數 場數 客戶端要連的埠 [開房的人多帶的參數...]；紀錄在 $log/代號a、代號b…
@@ -228,9 +228,9 @@ room_check() {  # 用法：room_check 說明 代號 場數
 		# 每支手機每一場的勝方和血量都相同
 		[ "$(grep -c '^test: ended winner=' "$f")" = "$3" ]
 		[ "$(grep '^test: ended winner=' "$f")" = "$(grep '^test: ended winner=' "$log/$2a")" ]
-		! grep -E 'SCRIPT ERROR|^ERROR' "$f"
+		! grep -E 'SCRIPT ERROR|^ERROR' "$f" || exit 1
 	done
-	! grep -E 'SCRIPT ERROR|^ERROR' "$log/server"
+	! grep -E 'SCRIPT ERROR|^ERROR' "$log/server" || exit 1
 }
 to=$PORT
 if command -v python3 >/dev/null; then
@@ -269,8 +269,8 @@ kill $b 2>/dev/null || true
 wait $b || true
 echo "== 單機對戰中收到邀請"
 grep -E '^(PASS|FAIL|failures)' "$log/a"
-! grep -E 'SCRIPT ERROR' "$log/a" "$log/b"
+! grep -E 'SCRIPT ERROR' "$log/a" "$log/b" || exit 1
 
 grep -E '^(match|resync|server)' "$log/server"
-! grep -q '^resync' "$log/server"
+! grep -q '^resync' "$log/server" || exit 1
 echo "network test OK"
