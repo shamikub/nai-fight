@@ -8,9 +8,10 @@ const Match := preload("res://scripts/match.gd")
 const Gate := preload("res://scripts/auth/gate.gd")
 const ServerPeer := preload("res://scripts/server_peer.gd")
 const SpectateFeed := preload("res://scripts/spectate_feed.gd")
+const Emote := preload("res://scripts/ui/emote.gd")
 const ServerStats := preload("res://scripts/server_stats.gd")
 const DEFAULT_PORT := 7777
-const PROTOCOL := 10
+const PROTOCOL := 11
 const STAGES := 3
 # 斷線重連：對戰中斷線先暫停、保留座位給同一把金鑰，超時才判輸
 const SILENCE_PAUSE_MS := 2000  # 對戰中這麼久沒送輸入就暫停
@@ -24,6 +25,7 @@ const MISSED_MS := 60000        # 判決時不在線上的人，這段時間內�
 const MATCH_SILENCE_MS := 3000.0  # 客戶端對戰中這麼久沒收到任何東西就重連（要比伺服器的保留時間短很多）
 const PING_EVERY_MS := 500
 const SILENCE_MS := 8000.0      # WebSocket 在選單時：這麼久沒收到 pong 就當作斷線（ENet 自己會判斷）
+const EMOTE_GAP_MS := 2500    # 伺服器限頻；比手機端冷卻短一點，容許網路抖動
 const INVITE_TIMEOUT_MS := 30000
 const POLL_USEC := 500          # 伺服器主迴圈每圈睡多久：有人對戰
 const IDLE_POLL_USEC := 6900    # 沒人對戰（引擎的預設值）
@@ -39,6 +41,7 @@ signal state_corrected(frame: int, state: Dictionary)
 signal match_ended(winner: int, reason: String, state: Dictionary)
 signal match_suspended(away: int, left_ms: int, chances: Array)
 signal match_resumed(info: Dictionary)
+signal emote_received(side: int, id: int)
 signal connection_lost(text: String)
 # 畫面要用的介面（大廳頁、邀請彈窗只需要這些）：
 # 上線 join(位址, 埠)（位址是 ws:// 或 wss:// 開頭就走 WebSocket）、下線 leave()；連上並通過驗證就列入名單，不必停在大廳頁。
@@ -62,7 +65,7 @@ var character := "xiao"    # 手機端：選的角色
 var _stage := 0
 var matches := {}         # 伺服器：在線上的參賽者，peer id -> 那一場（games 的值）
 var games := {}           # 伺服器：進行中的場（含暫停中），編號 -> {match, peers（斷線的是 0）, who（玩家 ID）,
-                          #   seen, heard, away, until, drops, used, epoch, go_at, chars, names, stage, mode}
+                          #   seen, heard, away, until, drops, used, epoch, go_at, emoted, chars, names, stage, mode}
 var hold_ms := HOLD_MS    # 測試時可以縮短
 var away_limit_ms := MAX_AWAY_MS
 var resume_ms := RESUME_MS
@@ -369,6 +372,7 @@ func _start(first: int, second: int, mode := "solo") -> void:
 	var m := {"match": Match.new(sim), "peers": peers, "mode": mode, "id": _match_serial, "chars": chars,
 		"told": {}, "seen": [now, now], "heard": [false, false], "stage": _stage,
 		"away": [0, 0], "until": [0, 0], "drops": [0, 0], "used": [0, 0], "epoch": 0, "go_at": 0,
+		"emoted": [-EMOTE_GAP_MS, -EMOTE_GAP_MS],
 		"who": peers.map(func(p): return gate.players[p].id if gate.players.has(p) else ""),
 		"names": peers.map(func(p): return gate.players[p].name if gate.players.has(p) else "")}
 	games[m.id] = m
@@ -493,6 +497,28 @@ func _correct(m: Dictionary, side: int) -> void:
 	if not fix.is_empty():
 		print("resync side=%d frame=%d" % [side, fix[0]])
 		corrected.rpc_id(m.peers[side], fix[0], fix[1])
+
+static func emote_allowed(emote: int, last_ms: int, now_ms: int) -> bool:
+	return emote >= 0 and emote < Emote.TEXTS.size() and now_ms - last_ms >= EMOTE_GAP_MS
+
+# 嗆聲不進模擬，只限頻後轉給對戰雙方
+@rpc("any_peer", "call_remote", "reliable")
+func send_emote(emote: int) -> void:
+	if not multiplayer.is_server():
+		return
+	var id := multiplayer.get_remote_sender_id()
+	if not matches.has(id):
+		return
+	var m: Dictionary = matches[id]
+	var side: int = m.peers.find(id)
+	var now := Time.get_ticks_msec()
+	if not emote_allowed(emote, m.emoted[side], now):
+		return
+	m.emoted[side] = now
+	for p in m.peers:
+		if _reachable(p):
+			show_emote.rpc_id(p, side, emote)
+	flush()
 
 @rpc("any_peer", "call_remote", "unreliable")
 func ping(sent: int) -> void:
@@ -737,7 +763,7 @@ func ended(winner: int, reason: String, state: Dictionary) -> void:
 	match_live = false
 	match_ended.emit(winner, reason, state)
 
-# 以下兩個訊息是協定 10 加的。RPC 編號照方法名稱排序：新訊息的名字要排在 refuse 後面，
+# 以下是協定 10 以後加的。RPC 編號照方法名稱排序：新訊息的名字要排在 refuse 後面，
 # 舊版 App 的 enter_lobby / refuse 編號才不會變，連上來看得到「請更新」（tests/test_rejoin.gd 檢查）。
 
 # 有人斷線，暫停。away 的 bit 0/1 是哪一邊不在；chances 是雙方各還能斷線幾次
@@ -751,6 +777,10 @@ func resume_match(info: Dictionary) -> void:
 	epoch = info.epoch
 	_live()
 	match_resumed.emit(info)
+
+@rpc("authority", "call_remote", "reliable")
+func show_emote(side: int, emote: int) -> void:
+	emote_received.emit(side, emote)
 
 func _live() -> void:
 	match_live = true

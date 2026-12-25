@@ -23,6 +23,7 @@ const PerfMeter := preload("res://scripts/ui/perf_meter.gd")
 const SpriteAtlas := preload("res://scripts/sprite_atlas.gd")
 const Audio := preload("res://scripts/audio.gd")
 const Music := preload("res://scripts/music.gd")
+const Emote := preload("res://scripts/ui/emote.gd")
 const SETTINGS := "user://settings.cfg"
 const RETRY_MS := 5000
 
@@ -30,6 +31,7 @@ var net: Node
 var arena: Node2D
 var hud: Control
 var pad: Control
+var emote: Control
 var pages := {}       # home、settings、controls、dojo、lobby
 var popup: Control
 var result: Control   # 勝負演出
@@ -87,6 +89,7 @@ func _ready() -> void:
 	net.match_ended.connect(_on_ended)
 	net.match_suspended.connect(_on_suspended)
 	net.match_resumed.connect(_on_resumed)
+	net.emote_received.connect(_on_emote)
 	net.connection_lost.connect(_on_lost)
 	net.refused.connect(_on_refused)
 	net.lobby_changed.connect(_on_lobby)
@@ -204,6 +207,12 @@ func _build_ui() -> void:
 	if _saved_pad != null:
 		pad.load_layout(_saved_pad)
 	add_child(pad)
+	emote = Emote.new()
+	emote.arena = arena
+	emote.picked.connect(func(id):
+		if live != null and live.lost_at == 0:  # 自己斷線中送不出去
+			net.send_emote.rpc_id(1, id))
+	add_child(emote)
 	hold = Hold.new()
 	add_child(hold)
 	pages = {"home": Home.new(), "settings": Settings.new(), "controls": Controls.new(), "dojo": Dojo.new(), "lobby": Lobby.new()}
@@ -297,6 +306,7 @@ func _open(page: String) -> void:
 	result.close()
 	pad.visible = false
 	pad.clear()
+	emote.reset()
 	_refresh_home()
 
 func _refresh_home(problem := "") -> void:
@@ -475,6 +485,7 @@ func _enter_match(s: int, chars: Array, stage: int, names: Array) -> void:
 	hud.names = names
 	hud.visible = true
 	pad.visible = true
+	emote.visible = true
 
 func _on_suspended(away: int, left_ms: int, chances: Array) -> void:
 	if live == null:
@@ -539,6 +550,7 @@ func _on_ended(winner: int, reason: String, state: Dictionary) -> void:
 	music.play("")  # 讓勝負的聲音聽得清楚
 	pad.visible = false
 	pad.clear()
+	emote.reset()
 	var ended_round := _round
 	var last_shot: Dictionary = hud.snap
 	var outcome := "draw" if winner == -1 else ("win" if winner == side else "lose")
@@ -570,6 +582,14 @@ func _on_ended(winner: int, reason: String, state: Dictionary) -> void:
 		print("test: back in lobby")
 		_quit()
 
+func _on_emote(from: int, id: int) -> void:
+	if live == null:
+		return
+	emote.show_bubble(from, id)
+	arena.sfx.play("select")
+	if bot:
+		print("test: emote from=%d id=%d" % [from, id])
+
 func _physics_process(_delta: float) -> void:
 	if hud == null:
 		return
@@ -592,6 +612,8 @@ func _physics_process(_delta: float) -> void:
 	var bits: int = pad.bits()
 	if bot:
 		bits = _bot_input()
+		if live.session.frame >= 60 and live.session.frame < 90:  # 故意狂按，伺服器只該放行一次
+			net.send_emote.rpc_id(1, side)
 	pad.queue_redraw()
 	var was_paused: bool = live.paused()
 	live.tick(bits, now)
