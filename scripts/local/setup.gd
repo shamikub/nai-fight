@@ -47,7 +47,7 @@ func _ready() -> void:
 			add_child(b)
 	button("開始", "hero", Rect2(452, 596, 376, 100), Kit.HOT, "", 56).pressed.connect(func(): start.emit(mode, [me, foe]))
 	for k in 2:
-		var b := button(["開", "關"][k], "tab", Rect2(172 + k * 118, 622, 112, 48), Kit.GOLD, "", 23)
+		var b := button(["開", "關"][k], "tab", Rect2(172 + k * 104, 622, 98, 48), Kit.GOLD, "", 23)
 		b.pressed.connect(func(): items_picked.emit(k == 0))
 		_switch.append(b)
 	set_items(true)
