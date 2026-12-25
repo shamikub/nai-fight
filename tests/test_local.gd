@@ -4,6 +4,7 @@ extends SceneTree
 
 const Sim := preload("res://scripts/sim.gd")
 const Session := preload("res://scripts/local/session.gd")
+const Bot := preload("res://scripts/local/bot.gd")
 var failures := 0
 
 func check(ok: bool, what: String) -> void:
@@ -14,6 +15,7 @@ func check(ok: bool, what: String) -> void:
 func _init() -> void:
 	_test_combos()
 	_test_training()
+	_test_bot()
 	print("failures=%d" % failures)
 	quit(1 if failures else 0)
 
@@ -117,3 +119,58 @@ func _test_training() -> void:
 	check(s.blocked and s.hits == 0 and s.lit() == 0, "一直格擋的木樁擋得住，連招不算")
 	s.choose_combo(-1)
 	check(s.route().is_empty() and s.next_move() == "", "可以關掉連招提示")
+
+# 打一整場，回傳每個 tick 雙方送出的輸入和最後的 checksum
+func fight(chars: Array, levels: Array, seed_value: int) -> Array:
+	var s := Session.new(chars, false)
+	var left := Bot.new(levels[0], seed_value, 0)
+	s.bot = Bot.new(levels[1], seed_value + 1)
+	var log := PackedByteArray()
+	var legal := true
+	for t in 6 * 99 * 60:
+		if s.sim.winner != -2:
+			break
+		var bits: int = left.bits(s.sim)
+		legal = legal and bits >= 0 and bits <= Sim.INPUT_MASK
+		log.append(bits)
+		s.tick(bits)
+	return [log, s.sim.checksum(), s.sim.winner, legal]
+
+func _test_bot() -> void:
+	var a := fight(["wa", "dan"], ["hard", "easy"], 7)
+	var b := fight(["wa", "dan"], ["hard", "easy"], 7)
+	check(a == b, "同一個種子打出一樣的對局")
+	check(fight(["wa", "dan"], ["hard", "easy"], 8)[0] != a[0], "換種子就不一樣")
+	check(a[2] == 0 and a[3], "困難打贏簡單，只送 1 byte 的輸入")
+	var bad := []
+	for code in Sim.CHARS:  # 八隻都能當電腦（左右都坐過）：三場至少贏兩場
+		var won := 0
+		for k in 3:
+			var side := k % 2
+			var chars := [code, "wa"] if side == 0 else ["wa", code]
+			var levels := ["hard", "easy"] if side == 0 else ["easy", "hard"]
+			var r := fight(chars, levels, 3 + k * 10)
+			won += int(r[2] == side)
+			if r[2] == -2:
+				bad.append("%s 打不完" % code)
+		if won < 2:
+			bad.append("%s 只贏 %d" % [code, won])
+	check(bad.is_empty(), "八隻角色的困難電腦都打得贏簡單 %s" % [bad])
+	# 反應延遲：對手一出手，看得到之前電腦不能有任何不同
+	for level in ["easy", "hard"]:
+		var delay: int = Bot.LEVELS[level].delay
+		var runs := []
+		for press in [0, Sim.KICK]:
+			var s := Session.new(["wa", "dan"], false)
+			s.sim.freeze = 0
+			s.sim.fighters[0].x = 500 * Sim.SUB
+			s.sim.fighters[1].x = 900 * Sim.SUB
+			var bot := Bot.new(level, 5)
+			var out := []
+			for t in 120:
+				var mine: int = press if t == 60 else 0
+				var bits: int = bot.bits(s.sim)
+				out.append(bits)
+				s.sim.step([mine, bits])
+			runs.append(out)
+		check(runs[0].slice(0, 60 + delay) == runs[1].slice(0, 60 + delay), "%s 電腦至少 %d tick 後才看得到對手出招" % [level, delay])

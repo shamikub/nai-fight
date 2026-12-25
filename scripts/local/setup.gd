@@ -3,7 +3,8 @@ extends "res://scripts/ui/screen.gd"
 
 const Sim := preload("res://scripts/sim.gd")
 # [代號, 分頁名稱, 說明]
-const MODES := [["training", "練習模式", "木樁不還手，照畫面提示練連招"]]
+const MODES := [["training", "練習模式", "木樁不還手，照畫面提示練連招"],
+	["easy", "電腦（簡單）", "三戰兩勝，適合剛上手"], ["hard", "電腦（困難）", "三戰兩勝，會格擋、懲罰、接連招"]]
 
 signal start(mode: String, chars: Array)
 

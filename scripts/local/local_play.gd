@@ -4,6 +4,7 @@ extends Node
 const Sim := preload("res://scripts/sim.gd")
 const Kit := preload("res://scripts/ui/kit.gd")
 const Session := preload("res://scripts/local/session.gd")
+const Bot := preload("res://scripts/local/bot.gd")
 const Setup := preload("res://scripts/local/setup.gd")
 const Overlay := preload("res://scripts/local/overlay.gd")
 const Result := preload("res://scripts/ui/result.gd")
@@ -18,9 +19,15 @@ var paused := false
 var _stage := 0
 var _end := 0            # 分出勝負後經過幾 tick
 var _done := false       # 結算演出中
+var _mode := "training"
+var _seed := -1          # 啟動時加 -- --seed N 可以讓電腦每場走一樣的招，重現問題用
 
 func _init(main: Node2D) -> void:
 	app = main
+	var args := OS.get_cmdline_user_args()
+	var at := args.find("--seed")
+	if at >= 0 and at + 1 < args.size():
+		_seed = int(args[at + 1])
 	page = Setup.new()
 	overlay = Overlay.new()
 	page.start.connect(start)
@@ -41,7 +48,9 @@ func start(mode: String, chars: Array) -> void:
 	app._open("local")
 	app.arena.sfx.play("go")
 	_stage = (_stage + 1) % 3
+	_mode = mode
 	session = Session.new(chars, mode == "training")
+	_new_bot()
 	Kit.keep_portraits(chars)
 	overlay.pad = app.pad
 	overlay.open(session)
@@ -62,8 +71,9 @@ func _fresh() -> void:
 	_done = false
 	app.arena.reset()
 	app.hud.reset()
-	var other := "木樁" if session.training else "電腦"
-	app.hud.names = ["你", other]
+	var other: String = {"training": "木樁", "easy": "電腦（簡單）", "hard": "電腦（困難）"}[_mode]
+	app.hud.names = ["", other]  # 自己那邊 HUD 會顯示角色名加「你」
+	app.arena.show_marker = not session.training  # 練習時不需要，免得和連招提示疊在一起
 	app.hud.visible = true
 	app.pad.visible = true
 	app.pad.clear()
@@ -71,8 +81,13 @@ func _fresh() -> void:
 
 func _restart() -> void:
 	session.restart()
+	_new_bot()
 	overlay.menu(false)
 	_fresh()
+
+func _new_bot() -> void:
+	if _mode != "training":
+		session.bot = Bot.new(_mode, _seed if _seed >= 0 else randi())
 
 func stop() -> void:
 	if app.result.finished.is_connected(_after_result):
@@ -81,6 +96,7 @@ func stop() -> void:
 	paused = false
 	overlay.close()
 	app.hud.endless = false
+	app.arena.show_marker = true
 
 func pause(on: bool) -> void:
 	if session == null or _done:
@@ -143,7 +159,7 @@ func _finish() -> void:
 	var outcome := "draw" if winner == -1 else ("win" if winner == 0 else "lose")
 	var who := func(i: int) -> Dictionary:
 		var code: String = shot.chars[i]
-		return {"code": code, "name": app.hud.names[i]}
+		return {"code": code, "name": app.hud.names[i] if i == 1 else "你"}
 	app.result.finished.connect(_after_result, CONNECT_ONE_SHOT)
 	app.result.play(outcome, who.call(0), who.call(1), "%d : %d" % [shot.f[0].wins, shot.f[1].wins], app.arena.stage, 6.5)
 	app.arena.sfx.voice(shot.chars[0], "win" if outcome == "win" else "lose")

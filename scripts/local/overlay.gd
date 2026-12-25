@@ -31,6 +31,7 @@ func _init() -> void:
 	theme = Kit.theme()
 	mouse_filter = MOUSE_FILTER_IGNORE
 	visible = false
+	z_index = 5  # 出招中的角色 z_index 是 1（arena.gd），不能蓋到這裡的按鈕和暫停選單
 
 func _ready() -> void:
 	_bar = Control.new()
@@ -143,11 +144,18 @@ func _draw() -> void:
 	elif session.blocked and session.dummy_guard:
 		note = "被擋住了（木樁在格擋）"
 		colour = Kit.CYAN
-	elif session.hits > 0:
-		note = "%d 連擊　傷害 %d　（最高 %d 連擊／%d）" % [session.hits, session.damage, session.best_hits, session.best_damage]
 	if note != "":
-		Kit.text(self, note, Vector2(340, 298), 34 if session.done > 0 else 22, colour, 600, HORIZONTAL_ALIGNMENT_CENTER, 900, false, 7)
+		Kit.text(self, note, Vector2(340, 296), 34 if session.done > 0 else 20, colour, 600, HORIZONTAL_ALIGNMENT_CENTER, 900, false, 7)
+	_stats()
 	_point()
+
+# 連段數和傷害：放在木樁那一側的血條下面，不擋角色
+func _stats() -> void:
+	var r := Rect2(1028, 160, 228, 92)
+	Kit.gradient(self, Kit.cut(r, 12), Color(0.04, 0.09, 0.17, 0.8), Color(0.01, 0.03, 0.07, 0.86))
+	Kit.outline(self, Kit.cut(r, 12), Color(Kit.GOLD, 0.6), 1.5)
+	Kit.text(self, "%d 連擊　傷害 %d" % [session.hits, session.damage], Vector2(1028, 198), 25, Color.WHITE, 228, HORIZONTAL_ALIGNMENT_CENTER, 900)
+	Kit.text(self, "最高 %d 連擊／傷害 %d" % [session.best_hits, session.best_damage], Vector2(1028, 232), 17, Kit.DIM, 228, HORIZONTAL_ALIGNMENT_CENTER, 700)
 
 # 一顆招式鍵：亮起 = 已經按對，外圈閃爍 = 下一顆
 func _cap(id: String, at: Vector2, lit: bool, next: bool) -> void:

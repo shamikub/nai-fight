@@ -35,6 +35,7 @@ func _ready() -> void:
 	var profile := button("", "ghost", Rect2(36, 30, 262, 92))
 	profile.self_modulate.a = 0.0
 	profile.pressed.connect(func(): open_settings.emit())
+	button("電腦對戰", "ghost", Rect2(36, 282, 236, 76), Kit.HOT, "swords", 27).pressed.connect(func(): open_local.emit("easy"))
 	button("練習模式", "ghost", Rect2(36, 372, 236, 76), Kit.GOLD, "fist", 27).pressed.connect(func(): open_local.emit("training"))
 	button("招式示範", "ghost", Rect2(36, 462, 236, 76), Kit.GREEN, "book", 27).pressed.connect(func(): open_dojo.emit())
 	button("設定", "ghost", Rect2(36, 552, 236, 76), Kit.CYAN, "gear", 27).pressed.connect(func(): open_settings.emit())

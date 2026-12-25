@@ -208,6 +208,7 @@ func _build_ui() -> void:
 	result = Result.new()
 	add_child(result)
 	popup = Invite.new()
+	popup.z_index = 10  # 蓋過對戰畫面和單機對戰的按鈕
 	add_child(popup)
 	meter = PerfMeter.new()
 	meter.visible = show_fps

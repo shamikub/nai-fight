@@ -11,6 +11,7 @@ export NAIJIA_SPECTATE=localhost:$((PORT + 2))  # 用主機名稱，和 docker c
 "$G" --headless --path . --script tests/test_rejoin.gd
 "$G" --headless --path . --script tests/test_net.gd
 "$G" --headless --path . --script tests/test_sprites.gd
+"$G" --headless --path . --script tests/test_local.gd
 "$G" --headless --path . --script tests/test_result.gd
 "$G" --headless --path . --script tests/test_images.gd
 "$G" --headless --path . --script tests/test_audio.gd
@@ -121,6 +122,21 @@ for f in a b; do
 	grep -q 'test: back in lobby' "$log/$f"
 done
 ! grep -E 'SCRIPT ERROR|^ERROR' "$log/server" "$log/a" "$log/b"
+
+# 練習中收到真的邀請（拒絕、接受），斷線不影響單機對戰
+timeout 100 "$G" --headless --path . --script tests/test_local_online.gd -- "127.0.0.1:$PORT" >"$log/a" 2>&1 &
+a=$!
+for i in 1 2; do  # 邀請兩次：第一次被拒絕、第二次打完
+	timeout 60 "$G" --headless --path . -- --test-client "127.0.0.1:$PORT" --name 邀請 --invite 練習生 >"$log/b" 2>&1 &
+	b=$!
+	[ $i = 1 ] && { until grep -q '拒絕後繼續' "$log/a" || ! kill -0 $a 2>/dev/null; do sleep 0.2; done; kill $b 2>/dev/null || true; wait $b || true; }
+done
+wait $a || { cat "$log/a"; exit 1; }
+kill $b 2>/dev/null || true
+wait $b || true
+echo "== 單機對戰中收到邀請"
+grep -E '^(PASS|FAIL|failures)' "$log/a"
+! grep -E 'SCRIPT ERROR' "$log/a" "$log/b"
 
 grep -E '^(match|resync|server)' "$log/server"
 ! grep -q '^resync' "$log/server"
