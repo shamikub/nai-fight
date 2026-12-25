@@ -935,6 +935,8 @@ func _leave_result(note := "") -> void:
 		print("test: back in room")
 		if _bot_games <= 0:
 			_quit()
+		else:  # 大廳狀態在結算時就送來了，不會再送一次
+			_bot_in_room({"room": _room})
 	elif bot and _bot_ring.is_empty():  # 擂台的測試客戶端打完還要排隊
 		print("test: back in lobby")
 		_quit()
