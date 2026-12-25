@@ -71,6 +71,12 @@ class Stream:
 
 
 def watch(port, duo=False):
+    for _ in range(50):  # 機器忙的時候網頁伺服器會晚一點才開好
+        try:
+            socket.create_connection(("127.0.0.1", port), 1).close()
+            break
+        except OSError:
+            time.sleep(0.2)
     lobby = Stream(port)
     _, matches = lobby.until(lambda n, d: n == "list" and d)
     match = matches[0]

@@ -435,7 +435,8 @@ function text(str, x, y, size, style, { align = "left", weight = 900, italic = f
   if (outline) {
     c.lineJoin = "round";
     c.lineWidth = outline;
-    c.strokeStyle = rgb(INK, 0.9);
+    const alpha = /^rgba\((?:[^,]+,){3}([^)]+)\)$/.exec(style);  // 字淡出時黑邊一起淡
+    c.strokeStyle = rgb(INK, 0.9 * (alpha ? Number(alpha[1]) : 1));
     c.strokeText(str, x, y + 2, width);
   }
   c.fillStyle = style;

@@ -83,9 +83,7 @@ def load_files():
         files[f"/assets/music/{track}.ogg"] = (ROOT / "assets/audio/music" / f"{track}.ogg", "audio/ogg")
     for key in COMMON:
         files[f"/assets/sfx/common_{key}.wav"] = (WEB / "sfx" / f"common_{key}.wav", "audio/wav")
-    out = {path: File(file, kind) for path, (file, kind) in files.items()}
-    for file in out.values():
-        file.read()
+    out = {path: File(file, kind) for path, (file, kind) in files.items()}  # 內容等有人要才讀，啟動才快
     moves = {}
     for c in CHARS:
         data = json.loads((ROOT / "data/moves" / f"{c}.json").read_text(encoding="utf-8"))
