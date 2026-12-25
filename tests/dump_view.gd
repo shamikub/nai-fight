@@ -28,7 +28,7 @@ func _run() -> void:
 	for i in range(0, n, 2):
 		games.append([[Sim.CHARS[i], Sim.CHARS[(i + 1) % n]], [Sim.CHARS[(i + 5) % n], Sim.CHARS[(i + 2) % n]]])
 	for g in games.size():
-		_play(out, arena, rng, Sim.new(games[g]), g)
+		_play(out, arena, rng, Sim.new(games[g], g + 1 if g % 4 else 0), g)  # 四場有一場不開道具
 	arena.queue_free()
 	SpriteAtlas.keep([])
 	await create_timer(0.2).timeout  # 讓音訊執行緒放掉剛播過的聲音

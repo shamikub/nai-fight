@@ -8,9 +8,10 @@ const RESOLVE_EVERY_MS := 10000
 # 只送畫面用得到的欄位；按鍵暫存之類的內部狀態不外流
 const INTS := ["hp", "face", "t", "meter", "wins", "guard", "combo", "cd", "shot_t", "shot_dir",
 	"slot", "bench_hp", "swap_cd", "down", "shot_phase", "shot_mask", "aim", "slow", "frozen", "shield",
-	"vx", "vy", "stun"]  # 最後三個用來選動作圖和格擋聲
+	"vx", "vy", "stun",  # 這三個用來選動作圖和格擋聲
+	"pick", "buff_t"]
 const PIXELS := ["x", "y", "shot_x", "shot_y"]  # 換成像素，和 sim.snapshot() 一樣
-const CODES := ["act", "shot", "shot_by", "move"]  # 角色、招式、動作代號，只有英數和底線，不用跳脫
+const CODES := ["act", "shot", "shot_by", "buff", "shot_buff", "move"]  # 角色、招式、動作代號，只有英數和底線，不用跳脫
 
 var _udp := PacketPeerUDP.new()
 var _host := ""
@@ -77,11 +78,12 @@ static func message(id: int, names: Array, stage: int, sim: RefCounted, winner: 
 			values.append(f[key])
 		for key in PIXELS:
 			values.append(f[key] / sim.SUB)
-		values.append_array([0 if mv.is_empty() else f.t, f.act, f.shot, f.shot_by, mv.get("id", "")])
+		values.append_array([0 if mv.is_empty() else f.t, f.act, f.shot, f.shot_by, f.buff, f.shot_buff, mv.get("id", "")])
 		fighters.append(_template % values)
-	return '{"m":%d,"names":%s,"stage":%d,"s":{"chars":%s,"teams":%s,"f":[%s,%s],"time":%d,"winner":%d,"round":%d,"freeze":%d,"pause":%d,"need":%d}%s}' % [
+	return '{"m":%d,"names":%s,"stage":%d,"s":{"chars":%s,"teams":%s,"f":[%s,%s],"time":%d,"winner":%d,"round":%d,"freeze":%d,"pause":%d,"need":%d,"item":{"kind":"%s","phase":%d,"x":%d,"t":%d}}%s}' % [
 		id, JSON.stringify(names), stage, JSON.stringify(sim.chars), JSON.stringify(sim.teams), fighters[0], fighters[1],
 		sim.time_left, winner, sim.round_no, sim.freeze, sim.pause, sim.rounds_to_win,
+		sim.item.kind, sim.item.phase, sim.item.x / sim.SUB, sim.item.t,
 		("" if hold.is_empty() else ',"hold":[%d,%d]' % hold) + ("" if reason == null else ',"end":' + JSON.stringify(reason))]
 
 static var _template := _make_template()

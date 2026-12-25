@@ -11,7 +11,7 @@ func _initialize() -> void:
 func _run() -> void:
 	var sfx := Sfx.new()
 	root.add_child(sfx)
-	for key in ["block", "jump", "charge", "ko", "go"]:
+	for key in ["block", "jump", "charge", "ko", "go", "item", "pickup"]:
 		var err: int = sfx._sounds[key].save_to_wav("res://web/sfx/common_%s.wav" % key)
 		print(key, " ", error_string(err))
 	quit()

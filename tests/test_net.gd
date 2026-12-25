@@ -142,16 +142,20 @@ func check_feed() -> void:
 	var names := ['引"號\\', "換\n行"]
 	var wrong := 0
 	var seen := {}
+	var phases := {}
 	rng.seed = 21
 	for i in 16:
 		var a: String = Sim.CHARS[i % 8]
 		var b: String = Sim.CHARS[(i + 3) % 8]
-		var sim := Sim.new([[a, b], [b, a]] if i >= 8 else [a, b])
-		for t in 900:
+		var sim := Sim.new([[a, b], [b, a]] if i >= 8 else [a, b], i)
+		for t in 1500:
 			sim.step([rng.randi_range(0, 255) if t % 5 == 0 else 0, rng.randi_range(0, 255) if t % 7 == 0 else 0])
 			if t % 9 != 0:
 				continue
 			var want: Dictionary = sim.snapshot()
+			for key in ["seed", "n", "wait"]:  # 之後會掉什麼不外流
+				want.item.erase(key)
+			phases[want.item.phase] = true
 			for k in 2:
 				seen[want.f[k].move] = true
 				for key in want.f[k].keys():
@@ -160,7 +164,7 @@ func check_feed() -> void:
 			var got = JSON.parse_string(Feed.message(7, names, 2, sim, sim.winner))
 			if got != JSON.parse_string(JSON.stringify({"m": 7, "names": names, "stage": 2, "s": want})):
 				wrong += 1
-	check(wrong == 0 and seen.size() > 8, "觀戰訊息和 snapshot() 一致（看過 %d 種招式）" % seen.size())
+	check(wrong == 0 and seen.size() > 8 and phases.size() == 3, "觀戰訊息和 snapshot() 一致（看過 %d 種招式）" % seen.size())
 	var last = JSON.parse_string(Feed.message(7, names, 2, Sim.new(), 1, "對手離線"))
 	check(last.end == "對手離線" and last.s.winner == 1, "結束訊息帶勝方和原因")
 

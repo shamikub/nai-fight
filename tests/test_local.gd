@@ -18,6 +18,7 @@ func _init() -> void:
 	_test_combos()
 	_test_training()
 	_test_bot()
+	_test_items()
 	_test_styles()
 	_test_replay()
 	print("failures=%d" % failures)
@@ -75,6 +76,35 @@ func _test_combos() -> void:
 				if s.done == 0 or not s.completed.has(k) or s.hits < s.route().size():
 					bad.append("%s#%d(打中 %d)" % [foe, k + 1, s.hits])
 		check(bad.is_empty(), "%s 的 %d 套連招都能在練習模式完成（木樁八種）%s" % [c, Sim.COMBOS[c].size(), bad])
+
+# 練習模式：按了才有道具；電腦對戰：照種子掉，關掉就整場沒有
+func _test_items() -> void:
+	var s := Session.new(["wa", "dan"])
+	var came := false
+	for t in 40 * 60:
+		s.tick(0)
+		came = came or s.sim.item.phase != 0
+	check(not came, "練習模式不會自己掉道具")
+	for kind in Sim.ITEMS:
+		s.restart()
+		s.sim.drop_item(kind)
+		var spot: int = s.sim.item.x
+		for t in 400:
+			if s.sim.fighters[0].buff != "":
+				break
+			s.tick(Sim.RIGHT if s.sim.fighters[0].x < spot - 40 * Sim.SUB else 0)
+		check(s.sim.fighters[0].buff == kind, "練習模式選「%s」就撿得到" % kind)
+	for on in [true, false]:
+		var bots := [Bot.new("hard", 3, 0), Bot.new("hard", 4, 1)]
+		var sim := Sim.new(["wa", "shu"], 7 if on else 0)
+		var seen := 0
+		for t in 60 * 300:
+			var both: Array[int] = [bots[0].bits(sim), bots[1].bits(sim)]
+			sim.step(both)
+			seen += int(sim.item.phase != 0)
+			if sim.winner != -2:
+				break
+		check(sim.winner != -2 and (seen > 0) == on, "電腦對打一場，道具%s（有道具的格數 %d）" % ["開" if on else "關：整場沒有", seen])
 
 func _test_training() -> void:
 	var s := Session.new(["wa", "dan"])

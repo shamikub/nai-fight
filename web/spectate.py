@@ -35,7 +35,8 @@ TRACKS = ("hangar", "reactor", "rooftop")  # 場景音樂只有三首，和 scri
 FX = ("hit_light", "hit_heavy", "block_spark", "guard_break", "dust", "ko_flash",
       *(f"{c}_fx{k}" for c in CHARS for k in range(1, 4 if c in ("shi", "dou") else 3)))
 VOICES = ("swing_l", "swing_h", "hit_l", "hit_h", "hurt", "cast", "ult", "win", "lose")
-COMMON = ("block", "jump", "charge", "ko", "go")
+COMMON = ("block", "jump", "charge", "ko", "go", "item", "pickup")
+ITEM_ART = ("range", "power", "invincible", "beam")
 CHUNK = 64 * 1024
 SLOW_SECONDS = 30         # 下載檔案時，這麼久收不完一塊就斷線
 SECURITY = ("X-Content-Type-Options: nosniff\r\n"
@@ -70,7 +71,7 @@ def load_files():
         "/": (WEB / "index.html", "text/html; charset=utf-8"),
         "/style.css": (WEB / "style.css", "text/css; charset=utf-8"),
     }
-    for script in ("app", "sprites", "effects", "sound"):
+    for script in ("app", "sprites", "effects", "items", "sound"):
         files[f"/{script}.js"] = (WEB / f"{script}.js", "text/javascript; charset=utf-8")
     for c in CHARS:
         files[f"/assets/{c}.webp"] = (ROOT / "assets/chars" / f"{c}.webp", "image/webp")
@@ -88,6 +89,9 @@ def load_files():
         files[f"/assets/fx/{name}.png"] = (ROOT / "assets/fx" / f"{name}.png", "image/png")
     for c in CHARS:
         files[f"/assets/fx/ult_{c}.jpg"] = (ROOT / "assets/fx" / f"ult_{c}.jpg", "image/jpeg")
+    for name in ITEM_ART:  # 還沒有圖就是 404，網頁改用程式畫
+        files[f"/assets/items/{name}.png"] = (ROOT / "assets/items" / f"{name}.png", "image/png")
+    files["/assets/icons/fist.svg"] = (ROOT / "assets/icons/fist.svg", "image/svg+xml")
     for key in COMMON:
         files[f"/assets/sfx/common_{key}.wav"] = (WEB / "sfx" / f"common_{key}.wav", "audio/wav")
     out = {path: File(file, kind) for path, (file, kind) in files.items()}  # 內容等有人要才讀，啟動才快

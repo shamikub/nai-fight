@@ -22,6 +22,7 @@ class Client:
 	var ends := []
 	var refusals := []
 	var rematch := {}
+	var items := -1  # 開打時收到的道具種子，0 = 沒有道具
 
 	func id() -> int:
 		return me.get("id", 0)
@@ -67,7 +68,9 @@ func connect_client(nickname: String, character := "xiao", identity: RefCounted 
 		c.players = p
 		c.me = m)
 	c.net.notice.connect(func(t): c.notices.append(t))
-	c.net.match_started.connect(func(side, chars, _stage): c.starts.append([side, chars]))
+	c.net.match_started.connect(func(side, chars, _stage, items):
+		c.starts.append([side, chars])
+		c.items = items)
 	c.net.gate.players_announced.connect(func(n): c.names = n)
 	c.net.match_ended.connect(func(w, reason, _s): c.ends.append([w, reason]))
 	c.net.refused.connect(func(t): c.refusals.append(t))
@@ -285,6 +288,36 @@ func run() -> void:
 	check(c.starts[0][1][0] is Array and server.waiting.is_empty(), "配到雙人換角，排隊清空")
 	await finish_matches()
 
+	# 快速配對只配同樣選有道具或沒道具的
+	c.starts.clear()
+	b.starts.clear()
+	c.net.find_match.rpc_id(1, true, "solo", true)
+	await until(func(): return c.me.waiting)
+	b.net.find_match.rpc_id(1, true, "solo", false)
+	await until(func(): return b.me.waiting)
+	await settle()
+	check(c.starts.is_empty() and b.starts.is_empty() and server.waiting.size() == 2, "道具選擇不同的快速配對不會配在一起")
+	b.net.find_match.rpc_id(1, true, "solo", true)
+	check(await until(func(): return c.starts.size() == 1 and b.starts.size() == 1), "道具選擇相同就配到")
+	check(c.items > 0 and c.items == b.items and server.matches[c.id()].match.sim.item.seed == c.items and server.waiting.is_empty(), "雙方和伺服器拿到同一個道具種子")
+	await finish_matches()
+	for m in 2:
+		[c, b][m].net.find_match.rpc_id(1, true, "solo", false)
+		await until(func(): return c.me.waiting or c.starts.size() == 2)
+	check(await until(func(): return c.starts.size() == 2 and b.starts.size() == 2) and c.items == 0 and b.items == 0
+		and server.matches[c.id()].match.sim.item.seed == 0, "雙方都選沒道具：這一場沒有道具")
+	await finish_matches()
+
+	# 邀請用邀請人的設定，對方看得到
+	for on in [true, false]:
+		b.starts.clear()
+		c.starts.clear()
+		c.net.invite_player.rpc_id(1, b.id(), "solo", on)
+		check(await until(func(): return not b.invite().is_empty()) and b.invite().items == on and c.invite().items == on, "邀請帶著邀請人的道具設定（%s）" % on)
+		b.net.answer_invite.rpc_id(1, b.invite().serial, true)
+		check(await until(func(): return b.starts.size() == 1 and c.starts.size() == 1) and (b.items > 0) == on and b.items == c.items, "照邀請人的設定開打")
+		await finish_matches()
+
 	# 同名不同人分得出來
 	var fake := await connect_client("丙")
 	await until(func(): return b.players.filter(func(p): return p[1] == "丙").size() == 2)
@@ -471,6 +504,7 @@ func rematch_tests() -> void:
 	y.net.rematch.rpc_id(1, serial, true)
 	check(await until(func(): return x.starts.size() == 1 and y.starts.size() == 1), "雙方都按就再戰")
 	check(x.starts[0] == [0, ["xiao", "wa"]] and y.starts[0] == [1, ["xiao", "wa"]] and server.rematches.is_empty(), "再戰座位、角色不變")
+	check(x.items > 0 and x.items == y.items, "再戰沿用有道具")
 
 	await end_match(x, y, -1)
 	check(x.rematch.records == [[1, 0, 1], [0, 1, 1]], "平手另外記")
@@ -481,6 +515,19 @@ func rematch_tests() -> void:
 	check(await until(func(): return x.rematch.get("closed") == "對方回大廳了"), "一方回大廳，另一方收到通知")
 	await settle()
 	check(server.rematches.is_empty() and not z.sees("庚")[3], "之後雙方恢復閒置")
+
+	x.starts.clear()
+	y.starts.clear()
+	x.net.invite_player.rpc_id(1, y.id(), "solo", false)
+	await until(func(): return not y.invite().is_empty())
+	y.net.answer_invite.rpc_id(1, y.invite().serial, true)
+	await until(func(): return x.starts.size() == 1 and y.starts.size() == 1)
+	await end_match(x, y, 0)
+	x.items = -1
+	x.net.rematch.rpc_id(1, x.rematch.serial, true)
+	y.net.rematch.rpc_id(1, y.rematch.serial, true)
+	check(await until(func(): return x.starts.size() == 2 and y.starts.size() == 2) and x.items == 0 and y.items == 0, "再戰沿用沒道具")
+	await end_match(x, y, 0)
 
 	server.rematch_ms = 500
 	await duel(x, y)

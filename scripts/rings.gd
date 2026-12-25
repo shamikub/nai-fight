@@ -7,7 +7,8 @@ const GAP_MS := 12000   # 打完到下一場：要看完 K.O. 和勝負演出，
 const FIRST_MS := 3000  # 湊到兩個人之後的倒數
 
 var rings := {}  # 編號 -> {"id", "queue": [玩家 ID]，前兩位是下一場（或這一場）的人,
-                 #          "champ": 玩家 ID 或 "", "streak", "match": 進行中的場編號或 0, "next_at"}
+                 #          "champ": 玩家 ID 或 "", "streak", "match": 進行中的場編號或 0, "next_at",
+                 #          "items": 有沒有道具，照開的人選的}
 var gap_ms := GAP_MS
 var first_ms := FIRST_MS
 var _serial := 0
@@ -19,11 +20,11 @@ func of(player: String) -> Dictionary:
 			return ring
 	return {}
 
-func open(player: String) -> Dictionary:
+func open(player: String, items := true) -> Dictionary:
 	if not of(player).is_empty():
 		return {}
 	_serial += 1
-	var ring := {"id": _serial, "queue": [player], "champ": "", "streak": 0, "match": 0, "next_at": 0}
+	var ring := {"id": _serial, "queue": [player], "champ": "", "streak": 0, "match": 0, "next_at": 0, "items": items}
 	rings[_serial] = ring
 	return ring
 

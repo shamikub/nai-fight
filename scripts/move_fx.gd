@@ -48,7 +48,7 @@ static func shot(arena: Node2D, i: int, phase: Array, mouth: Vector2) -> Shot:
 	s.aim = f.aim / float(arena.Sim.SUB)
 	s.held = o.frozen > 0
 	var mv: Dictionary = arena.Sim.character(s.code).moves[f.move]
-	var b: Array = mv.hitbox
+	var b: Array = arena.Sim.reach_box(mv.hitbox, f.buff)
 	var x: float = s.aim if mv.at_foe else s.foot.x + s.d * mv.sweep * maxf(0.0, f.move_t - mv.startup)
 	s.box = Rect2(x + (b[0] if s.d > 0 else -b[0] - b[2]), s.foot.y + b[1], b[2], b[3])
 	s.mouth = s.foot + mouth * Vector2(s.d, 1)
@@ -269,6 +269,8 @@ static func projectile(c: CanvasItem, f: Dictionary, mv: Dictionary, at: Rect2, 
 	var mid := at.get_center()
 	var r := at.size / 2.0
 	var d: float = f.shot_dir
+	if f.shot_buff == "range" and f.shot_phase == 0:  # 加長的是前端：彈體畫在打擊框最前面，尾巴拖在後面
+		mid.x += d * (r.x - r.y)
 	if mv.fan > 0:  # 每顆分開飛，打中的那顆不畫
 		for k in 3:
 			if f.shot_mask & (1 << k) == 0:
@@ -278,7 +280,7 @@ static func projectile(c: CanvasItem, f: Dictionary, mv: Dictionary, at: Rect2, 
 	elif f.shot_phase == 1:  # 落地後留在地上，剩不多時變淡
 		puddle(c, Vector2(mid.x, FLOOR), r.x, t, minf(1.0, f.shot_t / float(mv.trap) * 4.0))
 	else:
-		FxArt.around(c, "shi_fx1", mid, r.x * 3.0, 1.0, d < 0, t * 8.0 * d)
+		FxArt.around(c, "shi_fx1", mid, mv.hitbox[2] * 1.5, 1.0, d < 0, t * 8.0 * d)
 
 # ---- 小零件 ----
 

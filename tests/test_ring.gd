@@ -45,7 +45,7 @@ func rules() -> void:
 
 func connect_ringer(nickname: String, character := "xiao") -> Client:
 	var c := await connect_client(nickname, character)
-	c.net.match_started.connect(func(side, _chars, _stage):
+	c.net.match_started.connect(func(side, _chars, _stage, _items):
 		seats[c] = side
 		watches.erase(c))
 	c.net.ring_watch_started.connect(func(info): watches[c] = RingWatch.new(info))
@@ -106,13 +106,15 @@ func run() -> void:
 	await until(func(): return order(a).size() == 2)
 	c.net.ring_join.rpc_id(1, ring)
 	check(await until(func(): return order(c) == ["甲", "乙", "丙"]), "三人排隊，順位一致")
+	check(d.me.rings[0].items and ring_of(c).items, "列表和擂台頁標出有道具")
 	check(ring_of(c).queue[2].me and not ring_of(c).queue[0].me, "標得出自己")
 
 	# 輪替與觀看
 	check(await fighting("甲", "乙"), "前兩位開打")
 	check(await until(func(): return watches.has(c)) and not watches.has(a) and not watches.has(d), "只有排隊的人收到觀看")
 	var m := current()
-	for k in 200:
+	check(m.items and m.match.sim.item.seed > 0, "照開擂台的人的設定：有道具")
+	for k in 900:  # 打到第一個道具出現
 		m.match.inputs[0].append(Sim.RIGHT if k < 60 else (Sim.PUNCH if k % 20 < 3 else 0))
 		m.match.inputs[1].append(Sim.LEFT if k < 30 else 0)
 	m.seen = [Time.get_ticks_msec() + 60000, Time.get_ticks_msec() + 60000]  # 這兩支不送輸入，別判斷線
@@ -123,6 +125,7 @@ func run() -> void:
 		watches[c].tick()
 		return watches[c].frame == m.match.frame
 	check(await until(played) and watches[c].sim.checksum() == m.match.sim.checksum(), "觀看端重算的結果和伺服器一致（frame %d）" % m.match.frame)
+	check(watches[c].sim.item.phase != 0, "觀看端看得到道具")
 
 	# 中途加入的人拿到目前狀態
 	d.net.ring_join.rpc_id(1, ring)
@@ -192,6 +195,12 @@ func run() -> void:
 	b.net.ring_leave.rpc_id(1)
 	c.net.ring_leave.rpc_id(1)
 	check(await until(func(): return server.rings.rings.is_empty() and b.me.rings.is_empty()), "都離開後擂台收掉")
+
+	# 開的人不要道具
+	b.net.ring_open.rpc_id(1, false)
+	check(await until(func(): return c.me.rings.size() == 1 and not c.me.rings[0].items), "列表標出沒有道具")
+	c.net.ring_join.rpc_id(1, c.me.rings[0].id)
+	check(await fighting("乙", "丙") and not current().items and current().match.sim.item.seed == 0, "照開擂台的人的設定：沒有道具")
 
 	print("failures=%d" % failures)
 	quit(1 if failures else 0)
