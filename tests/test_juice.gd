@@ -63,7 +63,8 @@ func _run() -> void:
 	for i in 3:
 		for layer in ["", "far", "mid", "fg"]:
 			var tex: Texture2D = load(Stage.path(i, layer))
-			check(tex != null and tex.get_width() >= 2560, "場景圖解析度不足 " + Stage.path(i, layer))
+			var want: int = {"": 1664, "far": 2560, "mid": 1944, "fg": 512}[layer]
+			check(tex != null and tex.get_width() == want, "場景圖尺寸不對 " + Stage.path(i, layer))
 			var meta := ConfigFile.new()
 			meta.load(Stage.path(i, layer) + ".import")
 			check(meta.get_value("remap", "path.astc", "") != "", "場景圖沒有壓縮 " + Stage.path(i, layer))

@@ -92,7 +92,7 @@ Godot 網頁版一定要 HTTPS。憑證有三種，由 `play` 服務依序選用
 
 ## 素材
 
-`assets/chars` 是奶家 3D 模型擺姿勢算圖（模型取自 naiwahub.com，做法見 `tools/sprites/README.md`），`assets/stages` 是本機 FLUX 生成的場景。
+`assets/chars` 是奶家 3D 模型擺姿勢算圖（模型取自 naiwahub.com，做法見 `tools/sprites/README.md`），`assets/stages` 是本機 FLUX 生成、再放大分層的場景（做法見 `tools/stages/README.md`）。
 `assets/result` 是勝負動畫，用同一批模型擺姿勢算圖（做法見 `tools/result`）。
 naiwahub.com 未標示授權，公開散布 APK 有侵權風險。特效由程式即時產生。
 

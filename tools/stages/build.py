@@ -9,12 +9,18 @@
 import sys
 from pathlib import Path
 
-from PIL import Image, ImageChops, ImageDraw, ImageFilter
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps
 
 OUT = Path(__file__).resolve().parents[2] / "assets/stages"
 SIZE = (2560, 1464)
 K = (SIZE[0] / 896, SIZE[1] / 512)
 BAND = 40  # 中景往外移時最多露出多寬（原圖像素）
+MENU_SIZE = (1664, 952)  # 選單和結算的底圖（有壓暗，不用那麼大）
+# 中景和前景只有左右兩邊有東西，只存這兩條（左右併排），省 APK 和記憶體
+MID_STRIP = (972, 1100)
+FG_STRIP = (256, SIZE[1])
+# 機庫借反應爐那組管線，調成鋼色（有法蘭和閥件，才不會像兩片黑布幕）
+FG_BORROW = {"hangar": ("reactor", (165, 195, 220))}
 
 # 中景物件的輪廓：左右兩側
 MID = {
@@ -121,12 +127,20 @@ def foreground(path):
     w = round(item.width * h / item.height)
     item = item.resize((w, h), Image.LANCZOS).filter(ImageFilter.GaussianBlur(2.5))
     canvas = Image.new("RGBA", SIZE, (0, 0, 0, 0))
-    reach = 460  # 從邊緣伸進來多少
+    reach = 250  # 從邊緣伸進來多少；太多會像兩片布幕
     x = min(reach - w, 0)
     canvas.alpha_composite(item.crop((-x, 0, w, h)), (0, 0))
     other = item.transpose(Image.FLIP_LEFT_RIGHT)
     canvas.alpha_composite(other.crop((0, 0, w + x, h)), (SIZE[0] - (w + x), 0))
     return canvas
+
+
+def sides(img, strip):
+    w, h = strip
+    out = Image.new("RGBA", (w * 2, h))
+    out.paste(img.crop((0, 0, w, h)), (0, 0))
+    out.paste(img.crop((SIZE[0] - w, 0, SIZE[0], h)), (w, 0))
+    return out
 
 
 def main():
@@ -135,13 +149,19 @@ def main():
     for name in MID:
         img = Image.open(up / f"up_{name}.png").convert("RGB").resize(SIZE, Image.LANCZOS)
         img = abstract_screens(img, SCREENS[name])
-        img.save(OUT / f"bg_{name}.jpg", quality=90)
+        img.resize(MENU_SIZE, Image.LANCZOS).save(OUT / f"bg_{name}.jpg", quality=90)
         clean_plate(img, MID[name]).save(OUT / f"bg_{name}_far.jpg", quality=90)
         mid = img.convert("RGBA")
         mid.putalpha(mask_of(MID[name], 3.0))
-        mid.save(OUT / f"bg_{name}_mid.webp", quality=90, method=6)
-        if fg_dir and (fg_dir / f"fg_{name}.png").exists():
-            foreground(fg_dir / f"fg_{name}.png").save(OUT / f"bg_{name}_fg.webp", quality=90, method=6)
+        sides(mid, MID_STRIP).save(OUT / f"bg_{name}_mid.webp", quality=90, method=6)
+        source, tint = FG_BORROW.get(name, (name, None))
+        if fg_dir and (fg_dir / f"fg_{source}.png").exists():
+            front = sides(foreground(fg_dir / f"fg_{source}.png"), FG_STRIP)
+            if tint:
+                steel = ImageOps.colorize(ImageOps.autocontrast(front.convert("L")), (4, 6, 10), tint).convert("RGBA")
+                steel.putalpha(front.getchannel("A"))
+                front = steel
+            front.save(OUT / f"bg_{name}_fg.webp", quality=90, method=6)
         print(name, "ok", flush=True)
 
 
