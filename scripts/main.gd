@@ -970,12 +970,11 @@ func _physics_process(_delta: float) -> void:
 	if live.lost_at != 0:
 		_reconnect(now)
 		return
-	var bits: int = pad.bits()
+	var bits: int = pad.take()
 	if bot:
 		bits = _bot_input()
 		if live.session.frame >= 60 and live.session.frame < 90:  # 故意狂按，伺服器只該放行一次
 			net.send_emote.rpc_id(1, side)
-	pad.queue_redraw()
 	var was_paused: bool = live.paused()
 	live.tick(bits, now)
 	if was_paused and not live.paused():
@@ -991,10 +990,10 @@ func _physics_process(_delta: float) -> void:
 	var shot: Dictionary = session.sim.snapshot()
 	_show(shot)
 	pad.stocks = Sim.stocks(shot.f[side].meter)
-	var cd: int = Sim.character(shot.chars[side]).moves.shot.cooldown
-	pad.cooldown = float(shot.f[side].cd) / cd
+	pad.show_cooldowns(shot.chars[side], shot.f[side])
 	if pad.duo:
 		pad.swap_ready = 0.0 if shot.f[side].bench_hp <= 0 else 1.0 - float(shot.f[side].swap_cd) / Sim.SWAP_CD
+	pad.refresh()
 
 func _reconnect(now: int) -> void:
 	hold.show_state(live)

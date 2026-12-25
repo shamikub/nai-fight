@@ -112,6 +112,17 @@ func _test_touch() -> void:
 	pad.reset_layout()
 	touch(pad, 0, Vector2(1210, 348))
 	check(pad.bits() == 0, "單挑時看不到的換人鍵沒有作用")
+	touch(pad, 0, Vector2.ZERO, false)
+	pad.take()
+	touch(pad, 0, Vector2(1066, 640))
+	touch(pad, 0, Vector2.ZERO, false)
+	check(pad.take() == Sim.PUNCH and pad.take() == 0, "兩個 tick 之間點一下就放開，仍算按一次")
+	for pressed in [true, false]:
+		var key := InputEventKey.new()
+		key.physical_keycode = KEY_I
+		key.pressed = pressed
+		pad._input(key)
+	check(pad.take() == Sim.SK2 and pad.take() == 0, "鍵盤快速點一下也不會漏掉")
 	pad.free()
 
 func _test_save() -> void:

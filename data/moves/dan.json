@@ -9,7 +9,7 @@
     {"id": "j_kick", "name": "蛋砸", "command": "j.K", "startup": 10, "active": 14, "recovery": 8, "damage": 13, "hitstun": 24, "blockstun": 15, "push": 20, "hitbox": [-20, -100, 150, 110], "cancel_into": [], "guard": 300},
     {"id": "shot", "name": "大蛋彈", "command": "S", "startup": 13, "active": 1, "recovery": 19, "damage": 12, "hitstun": 26, "blockstun": 18, "push": 30, "hitbox": [20, -140, 70, 70], "cancel_into": [], "speed": 8, "life": 90, "cooldown": 150, "arc": [-900, 60], "burst": [-70, -110, 210, 110], "trap": 12},
     {"id": "sk1", "name": "蛋殼衝撞", "command": "SK1", "startup": 11, "active": 14, "recovery": 24, "damage": 18, "hitstun": 28, "blockstun": 22, "push": 50, "hitbox": [0, -150, 110, 120], "cancel_into": [], "dash": 12, "knockdown": true, "guard": 450},
-    {"id": "sk2", "name": "震地", "command": "SK2", "startup": 11, "active": 6, "recovery": 24, "damage": 13, "hitstun": 26, "blockstun": 22, "push": 30, "hitbox": [-40, -60, 380, 60], "cancel_into": [], "guard": 600, "chip": 5, "knockdown": true, "low": true},
+    {"id": "sk2", "name": "震地", "command": "SK2", "startup": 11, "active": 6, "recovery": 24, "damage": 13, "hitstun": 26, "blockstun": 22, "push": 30, "hitbox": [-40, -60, 380, 60], "cancel_into": [], "cooldown": 180, "guard": 600, "chip": 5, "knockdown": true, "low": true},
     {"id": "ult", "name": "大爆發", "command": "ULT", "startup": 10, "active": 16, "recovery": 36, "damage": 42, "hitstun": 30, "blockstun": 22, "push": 70, "hitbox": [-40, -240, 330, 240], "cancel_into": [], "cost": 100, "chip": 8, "guard": 550, "knockdown": true, "shield": 110}
   ]
 }
