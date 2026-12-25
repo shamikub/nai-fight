@@ -21,6 +21,8 @@ const PerfMeter := preload("res://scripts/ui/perf_meter.gd")
 const SpriteAtlas := preload("res://scripts/sprite_atlas.gd")
 const Audio := preload("res://scripts/audio.gd")
 const Music := preload("res://scripts/music.gd")
+const Recorder := preload("res://scripts/replay/recorder.gd")
+const ReplayScreen := preload("res://scripts/replay/replay_screen.gd")
 const SETTINGS := "user://settings.cfg"
 const RETRY_MS := 5000
 
@@ -33,8 +35,11 @@ var popup: Control
 var result: Control   # 勝負演出
 var hold: Control     # 斷線暫停畫面
 var meter: Control    # 流暢度顯示
+var replay: Control   # 精彩重播畫面
+var recorder: RefCounted   # 這一場的重播紀錄；開下一場就換掉
+var _after_replay := ""    # 看完重播要顯示的訊息
 var show_fps := false
-var screen := ""      # pages 的其中一頁，或 match、result
+var screen := ""      # pages 的其中一頁，或 match、result、replay
 var live: RefCounted     # 對戰中的 ClientMatch；null 代表不在對戰
 var side := 0
 var character := "wa"
@@ -202,9 +207,15 @@ func _build_ui() -> void:
 		pages[key].back.connect(_open.bind("home"))
 	result = Result.new()
 	add_child(result)
+	replay = ReplayScreen.new(arena, hud)
+	replay.z_index = 3  # 角色和特效的圖層是 1、2，按鈕要在它們上面
+	add_child(replay)
+	replay.leave.connect(_leave_replay)
 	popup = Invite.new()
+	popup.z_index = 4
 	add_child(popup)
 	meter = PerfMeter.new()
+	meter.z_index = 4
 	meter.visible = show_fps
 	add_child(meter)
 	var home: Control = pages.home
@@ -272,6 +283,7 @@ func _open(page: String) -> void:
 	hud.visible = false
 	hud.reset()
 	result.close()
+	replay.close()
 	pad.visible = false
 	pad.clear()
 	_refresh_home()
@@ -294,6 +306,9 @@ func _notification(what: int) -> void:
 		Audio.set_background(get_tree(), false)
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST:  # Android 返回鍵
 		if popup != null and popup.visible or screen in ["match", "result"]:
+			return
+		if screen == "replay":
+			_leave_replay()
 			return
 		if screen == "home":
 			get_tree().quit()
@@ -446,6 +461,7 @@ func _enter_match(s: int, chars: Array, stage: int, names: Array) -> void:
 	arena.visible = true
 	music.play(Music.STAGES[stage % Music.STAGES.size()])
 	live = ClientMatch.new(s, chars)
+	recorder = Recorder.new(live.session.sim.save_state())
 	pad.duo = live.session.sim.duo()
 	pad.swap_ready = 1.0
 	hud.side = s
@@ -468,6 +484,7 @@ func _on_resumed(info: Dictionary) -> void:
 		_enter_match(info.side, info.chars, info.stage, info.names)
 	hud.names = info.names
 	live.resume(info, Time.get_ticks_msec())
+	recorder.restart(info.frame, info.state)
 	pad.clear()
 	_show(live.session.sim.snapshot())
 	hold.names = info.names
@@ -490,6 +507,9 @@ func _on_inputs(first: int, inputs: PackedByteArray, has: int, advantage: int) -
 
 func _on_corrected(at: int, state: Dictionary) -> void:
 	if live != null:
+		recorder.follow(live.session)  # 修正會把一段輸入填 0，先記下確定的部分
+		if at >= 0 and at <= live.session.local.size():  # 和 resync() 接受的範圍一樣
+			recorder.corrected(at, state)
 		live.session.resync(at, state)
 
 func _on_ended(winner: int, reason: String, state: Dictionary) -> void:
@@ -510,6 +530,7 @@ func _on_ended(winner: int, reason: String, state: Dictionary) -> void:
 			return
 	if screen != "match":
 		return
+	recorder.finish(live.session, state, reason.is_empty())
 	screen = "result"
 	live = null
 	hold.reset()
@@ -532,6 +553,11 @@ func _on_ended(winner: int, reason: String, state: Dictionary) -> void:
 			return {"code": code, "name": hud.names[i] if str(hud.names[i]) != "" else Kit.NAMES[code]}
 		result.play(outcome, who.call(side), who.call(1 - side), "%d : %d" % [last_shot.f[side].wins, last_shot.f[1 - side].wins], arena.stage, 2.2 if bot else 6.5)
 		arena.sfx.voice(last_shot.chars[side], "win" if outcome == "win" else "lose")
+		var clips: Array = recorder.clips()
+		if not clips.is_empty():
+			result.offer_replay(_open_replay.bind(clips, reason))
+			if bot and "--test-replay" in OS.get_cmdline_user_args():
+				_open_replay.call_deferred(clips, reason)
 		get_tree().create_timer(0.4).timeout.connect(func():  # 已經被演出蓋住，不用再畫
 			if screen == "result" and _round == ended_round:
 				arena.visible = false
@@ -581,6 +607,7 @@ func _physics_process(_delta: float) -> void:
 	if not report.is_empty():
 		net.report_checksum.rpc_id(1, report[0], report[1])
 	net.flush()
+	recorder.follow(session)
 	var shot: Dictionary = session.sim.snapshot()
 	_show(shot)
 	pad.stocks = Sim.stocks(shot.f[side].meter)
@@ -599,6 +626,39 @@ func _reconnect(now: int) -> void:
 	elif live.should_try(now):
 		net.leave()
 		_join()
+
+# ---- 精彩重播 ----
+
+# 從結算畫面按「精彩重播」
+func _open_replay(clips: Array, reason: String) -> void:
+	if screen != "result":
+		return
+	screen = "replay"
+	_after_replay = reason
+	var names: Array = hud.names
+	result.skip()  # 讓結算流程自己結束
+	result.close()
+	arena.visible = true
+	hud.visible = true
+	music.play(Music.STAGES[arena.stage % Music.STAGES.size()])
+	replay.open(recorder, clips, names)
+	if bot:
+		var titles := PackedStringArray()
+		for c in clips:
+			titles.append(c.title)
+		print("test: replay clips=%d %s bytes=%d" % [clips.size(), ",".join(titles), recorder.memory_bytes()])
+		while replay.playing():
+			await get_tree().process_frame
+		print("test: replay done")
+		_leave_replay()
+		print("test: back in lobby")
+		_quit()
+
+func _leave_replay() -> void:
+	var reason := _after_replay
+	_open("lobby" if net.online else "home")
+	if not reason.is_empty():
+		pages.lobby.show_notice(reason)
 
 # ---- 自動化測試 ----
 
