@@ -13,7 +13,7 @@ class Phone:
 	# 和 main.gd 的掛鉤一樣
 	func wire() -> void:
 		super()
-		net.match_started.connect(func(_s, _c, _st): recorder = load("res://scripts/replay/recorder.gd").new(live.session.sim.save_state()))
+		net.match_started.connect(func(_s, _c, _st, _items): recorder = load("res://scripts/replay/recorder.gd").new(live.session.sim.save_state()))
 		net.match_resumed.connect(func(info): recorder.restart(info.frame, info.state))
 		# 要排在 super 的處理之前拿到 session，所以重接
 		for hook in net.state_corrected.get_connections():
@@ -65,6 +65,7 @@ func connect_phone(nickname: String) -> Client:
 
 var _match: RefCounted   # 伺服器上這一場
 var _initial: Dictionary
+var _items_seen := 0
 
 func begin(a: Client, b: Client, mode := "solo") -> void:
 	await start(a, b, mode, 30)
@@ -73,12 +74,13 @@ func begin(a: Client, b: Client, mode := "solo") -> void:
 
 # 伺服器的每個 frame 的 checksum。用最後的完整輸入重算（frame 0 起的狀態和開場相同）
 func reference(mode_chars: Array) -> Array:
-	var sim := Sim.new(mode_chars)
+	var sim := Sim.new(mode_chars, _initial.item.seed)
 	sim.freeze = Sim.INTRO_TICKS
 	var sums: Array = [sim.checksum()]
 	for f in _match.frame:
 		var both: Array[int] = [_match.inputs[0][f], _match.inputs[1][f]]
 		sim.step(both)
+		_items_seen += int(sim.item.phase == 1 and sim.item.t == Sim.ITEM_BEAM)
 		sums.append(sim.checksum())
 	check(sim.checksum() == _match.sim.checksum(), "對照組和伺服器最後狀態相同")
 	return sums
@@ -152,11 +154,12 @@ func run() -> void:
 
 	print("== 斷線接回")
 	await begin(a, b)
-	await until(func(): return a.live.session.frame > 500, 20000)
+	await until(func(): return a.live.session.sim.item.phase != 0, 20000)  # 道具預告中斷線
 	b.relay.cut = true
 	await wait(3000)
 	b.relay.cut = false
 	check(await until(func(): return not a.resumes.is_empty() and not b.resumes.is_empty(), 12000), "接回")
+	check(a.resumes.back().info.state.item.phase != 0 and a.resumes.back().sum == b.resumes.back().sum, "場上有道具時接回，雙方一致")
 	await finish_match(a, b)
 	sums = reference(["xiao", "xiao"])
 	check(a.recorder.segments.size() == 2 and b.recorder.segments.size() == 2, "紀錄分成兩段")
@@ -208,6 +211,7 @@ func run() -> void:
 	check(await until(func(): return not a.ends.is_empty(), 30000), "斷線判決")
 	check(a.ends[0][1] != "" and a.recorder.clips().is_empty(), "沒打出東西：沒有片段（不顯示按鈕）")
 
+	check(_items_seen > 0, "重播對照的對戰裡掉過 %d 個道具" % _items_seen)
 	print("failures=%d" % failures)
 	quit(1 if failures else 0)
 

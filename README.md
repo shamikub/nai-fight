@@ -5,7 +5,10 @@ Android 1v1 線上格鬥（Godot 4.8）。使用 rollback netcode：手機立即
 
 ## 架伺服器（雲端 Linux）
 
-需要 Docker。在專案目錄執行：
+**要架給玩家用，請照 [部署指南](docs/deployment.md)**：選版本、設定、憑證、更新、備份和常見問題都在那裡。
+給玩家的伺服器要和他們手上的 APK 同一個 release，`main` 通常比較新。
+
+開發時在自己的電腦跑目前的程式碼，需要 Docker，在專案目錄執行：
 
     docker compose up -d --build
 
@@ -121,7 +124,22 @@ Godot 網頁版一定要 HTTPS。憑證有三種，由 `play` 服務依序選用
 `python3 tools/moves/make_doc.py` 會印出完整招式表（按鍵、數值、特性、連招）。介面共用元件在 `scripts/ui/kit.gd`，新頁面請套用。
 「設定」可以分開調音樂和音效的音量；切到背景時聲音停住，回來接著播。
 「設定」可以開「流暢度顯示」：畫面下方顯示最近一秒的每秒格數和最慢一格的時間。
-手機、網頁與伺服器的版本要一致（目前協定版本 13）。
+手機、網頁與伺服器的版本要一致（目前協定版本 14）。
+
+## 對戰道具
+
+大廳的「對戰道具」開關（預設開，會記住）：邀請用邀請人的設定，快速配對只配選擇相同的人，再戰沿用，擂台用開的人的設定（列表上有標）；電腦對戰的選角頁也能切換，
+練習模式按「＋範圍」「＋攻擊」「＋無敵」叫出來。每回合最多三個、三種各一次，第一個在開打 15 秒後落地，前 3 秒有光柱預告；
+在圈裡站著不動 0.5 秒撿到，兩人都在圈裡就誰都撿不到。一人同時只帶一個。
+
+| 道具 | 效果 | 時間 |
+|---|---|---|
+| 範圍 | 打擊框往前加長 50%，最多 90 像素 | 10 秒 |
+| 攻擊 | 傷害 +15%（每一下至少多 1，合計最多多 30），被擋時不加成 | 8 秒 |
+| 無敵 | 不扣血、不硬直，仍會被推開和抓住；自己放必殺就結束 | 1.3 秒 |
+
+規則和數值在 `scripts/sim.gd` 開頭的 `ITEM_`、`REACH_`、`POWER_` 常數（`web/items.js` 有一份，測試會比對），
+改了用 `tests/bench_items.sh` 看勝率。圖放進 `assets/items/` 會自動換上。
 
 ## 練習模式與電腦對手
 
@@ -172,6 +190,8 @@ Godot 網頁版一定要 HTTPS。憑證有三種，由 `play` 服務依序選用
     godot --headless --path . --script tests/bench_bot.gd -- 40                  # 困難對簡單的勝率、電腦每 tick 耗時
     godot --headless --path . --script tests/bench_style.gd -- dou 64 hard easy  # 單一角色的勝率、每場各招次數、打完的連招
     godot --path . --script tests/preview_local.gd -- 輸出目錄                  # 單機對戰走一輪並截圖（要有畫面）
+    GODOT=/path/to/godot tests/bench_items.sh 40                                 # 道具開、關的角色勝率，撿到的人贏多少
+    xvfb-run -a godot --path . --rendering-driver opengl3 --audio-driver Dummy --script tests/preview_items.gd -- 輸出目錄   # 道具畫面和打擊框比對
     godot --headless --path . --script tests/bench_sim.gd                      # 單步、回滾 8 frame 耗時
     GODOT=/path/to/godot tests/bench_load.py 20 10                               # 20 場的 CPU、記憶體、封包量、轉發延遲
     GODOT=/path/to/godot tests/bench_spectate.py                                 # 觀戰對對戰延遲的影響

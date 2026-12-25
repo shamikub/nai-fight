@@ -124,10 +124,11 @@ def unit():
         for path, kind in [("/", "text/html"), ("/app.js", "javascript"), ("/style.css", "text/css"),
                            ("/moves.json", "json"), ("/assets/wa_side.png", "image/png"),
                            ("/assets/bg_reactor.jpg", "image/jpeg"), ("/assets/font.ttf", "font/ttf"),
-                           ("/sprites.js", "javascript"), ("/effects.js", "javascript"), ("/sound.js", "javascript"),
+                           ("/sprites.js", "javascript"), ("/effects.js", "javascript"), ("/items.js", "javascript"), ("/sound.js", "javascript"),
                            *[(f"/assets/{c}.{e}", k) for c in ("xiao", "wa", "dan", "shu", "ba", "shi", "gema", "dou")
                              for e, k in (("webp", "image/webp"), ("json", "json"))],
                            ("/assets/sfx/dou_ult.wav", "audio/wav"), ("/assets/sfx/common_ko.wav", "audio/wav"),
+                           ("/assets/sfx/common_pickup.wav", "audio/wav"), ("/assets/icons/fist.svg", "image/svg+xml"),
                            ("/assets/music/hangar.ogg", "audio/ogg")]:
             status, head, body = get(port, path)
             check(status == 200 and kind in head and body, f"GET {path}")
@@ -186,7 +187,7 @@ def unit():
         check(old[0] == b"old" and file.read() == b"newer" and file.etag != old[1], "換掉圖集後送出新的檔案")
 
     sim = (ROOT / "scripts/sim.gd").read_text(encoding="utf-8")
-    js = "".join((ROOT / "web" / f"{name}.js").read_text(encoding="utf-8") for name in ("app", "sprites", "effects", "sound"))
+    js = "".join((ROOT / "web" / f"{name}.js").read_text(encoding="utf-8") for name in ("app", "sprites", "effects", "items", "sound"))
 
     def value(text, name):
         found = re.search(rf"\b{name}(?: :=| =) ([0-9* A-Z_]+?)(?=[,;\n#])", text)
@@ -195,8 +196,12 @@ def unit():
             expr = expr.replace(ref, str(value(text, ref)))
         return eval(expr, {"__builtins__": {}})
 
-    for name in ["TICKS", "ROUND_TICKS", "DUO_TICKS", "SWAP_CD", "SWAP_TICKS", "MAX_HP", "METER_STOCK", "MAX_METER", "GUARD_MAX"]:
+    for name in ["TICKS", "ROUND_TICKS", "DUO_TICKS", "SWAP_CD", "SWAP_TICKS", "MAX_HP", "METER_STOCK", "MAX_METER", "GUARD_MAX", "ITEM_PICK", "REACH_PERCENT", "REACH_MAX"]:
         check(value(sim, name) == value(js, name), f"常數 {name} 和 sim.gd 一致")
+    check(value(sim, "ITEM_R") == value(js, "ITEM_R") * 100, "道具圈的半徑和 sim.gd 一致")
+    held = [eval(re.search(r"\bITEM_TICKS(?: :=| =) \{(.+?)\}", text).group(1).replace("TICKS", "60").join(["dict(", ")"]).replace('"', "").replace(":", "="))
+            for text in (sim, js)]
+    check(held[0] == held[1], f"道具持續時間和 sim.gd 一致 {held}")
     check("innerHTML" not in js, "頁面不用 innerHTML")
 
     # .dockerignore 先排除全部再放行：兩個映像要 COPY 的東西都要放得進建置內容

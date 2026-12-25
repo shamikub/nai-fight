@@ -31,15 +31,15 @@ const page = vm.createContext({
   addEventListener() {},
 });
 page.window = page;
-for (const file of ["sprites", "effects", "sound", "app"]) vm.runInContext(read(`web/${file}.js`), page, { filename: `web/${file}.js` });
+for (const file of ["sprites", "effects", "items", "sound", "app"]) vm.runInContext(read(`web/${file}.js`), page, { filename: `web/${file}.js` });
 const run = (code) => vm.runInContext(code, page);
 page.heard = [];
 page.testMoves = moves;
 page.testTables = tables;
 run("moves = testMoves; play = (key) => heard.push(key); atlasOf = (code) => atlases[code] || (atlases[code] = new Atlas(code), atlases[code].use(testTables[code], {}), atlases[code]);");
 // 畫圖指令每 8 格才真的跑一次（抓程式錯誤用），其他格略過，測試才不會太久
-run("var painters = { drawStage, drawUnder, drawFighter, drawSolids, drawGlows, drawParts, drawHud }, none = () => {};");
-const paint = (on) => run(`drawStage = ${on} ? painters.drawStage : none; ${["drawUnder", "drawFighter", "drawSolids", "drawGlows", "drawParts", "drawHud"].map((n) => `${n} = ${on} ? painters.${n} : none;`).join(" ")}`);
+run("var painters = { drawStage, drawUnder, drawFighter, drawSolids, drawGlows, drawParts, drawHud, drawItemUnder, drawItem, drawItemTop }, none = () => {};");
+const paint = (on) => run(`drawStage = ${on} ? painters.drawStage : none; ${["drawUnder", "drawFighter", "drawSolids", "drawGlows", "drawParts", "drawHud", "drawItemUnder", "drawItem", "drawItemTop"].map((n) => `${n} = ${on} ? painters.${n} : none;`).join(" ")}`);
 run("var probe = () => [0, 1].map((i) => { const a = atlasOf(view.snap.chars[i]), n = frameOf(view.snap, i, a, view), o = poseOf(view.snap, i, a, view, view.snap.f[i].move !== '' && n.startsWith(view.snap.f[i].move + '_')); return [n, o.x, o.y, own(a.frames, n)]; });");
 const stream = () => sources[sources.length - 1];
 const send = (msg, kind = "state") => stream().on[kind]({ data: JSON.stringify(msg) });
@@ -166,7 +166,7 @@ check(run("Object.keys(atlases).sort().join()") === [...games[1][0].msg.s.chars]
 const duo = games.findIndex((g) => g[0].msg.s.teams.length);
 enter(3);
 send(games[duo][0].msg);
-check(run("Object.keys(atlases).length") === 4 && run("sound.wanted.length") === 4 * 9 + 5, "雙人換角先載四隻");
+check(run("Object.keys(atlases).length") === 4 && run("sound.wanted.length") === 4 * 9 + 7, "雙人換角先載四隻");
 
 console.log(`web view test ${bad ? "FAILED" : "OK"}`);
 process.exit(bad ? 1 : 0);

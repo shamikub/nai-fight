@@ -12,6 +12,8 @@
 !assets/stages
 !assets/fx
 !assets/fonts
+!assets/items
+!assets/icons
 # 網頁版可玩映像（play/Dockerfile）要匯出整個專案
 !play
 !export_presets.cfg

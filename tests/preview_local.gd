@@ -49,11 +49,11 @@ func _go() -> void:
 	check(main.local.session.done > 0, "鍵盤打完第一套連招")
 	await wait(8)
 	await shot("05_combo_done")
-	await click(Vector2(640 + 90, 163))            # 木樁格擋
+	await click(Vector2(680, 171))            # 木樁格擋
 	await click(Vector2(956, 231))                 # 下一套
 	await wait(20)
 	await shot("06_dummy_guard")
-	await click(Vector2(353, 163))                 # 暫停
+	await click(Vector2(385, 171))                 # 暫停
 	await wait(10)
 	check(main.local.paused, "暫停鍵")
 	await shot("07_pause")
@@ -67,7 +67,7 @@ func _go() -> void:
 	main.popup.show_invite({})
 	await wait(20)
 	check(main.local.session.sim.fighters[0].t > clock, "邀請收掉後繼續")
-	await click(Vector2(353, 163))
+	await click(Vector2(385, 171))
 	await click(Vector2(640, 527), "home")         # 回首頁
 	# 電腦對戰：簡單、困難各打到分出勝負
 	for level in ["easy", "hard"]:
