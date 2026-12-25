@@ -510,8 +510,10 @@ func _draw_over(c: CanvasItem) -> void:
 		if MoveFx.has(snap.chars[i]):
 			if MoveFx.glow(c, self, _shot_info(i)):
 				continue
-		elif f.move == "shot" or mv.low and _draw_quake(c, f, mv, ph, col):
+		elif f.move == "shot":
 			continue
+		elif mv.low:
+			_draw_quake(c, f, mv, ph, col)
 		var box: Array = mv.hitbox
 		var y: float = foot.y + box[1] + box[3] / 2.0
 		var near := Vector2(f.x + d * box[0], y)
@@ -530,21 +532,10 @@ func _draw_over(c: CanvasItem) -> void:
 		match f.move:
 			"ult" when snap.chars[i] == "wa":
 				_impact_head(c, tip, d, 26, col, a * 0.7)
+			"ult" when mv.low:
+				_draw_shockwave(c, _box(f, box), foot.x, minf(1.0, reach + 0.25), col, a)
 			"ult":
-				var h: float = box[3] / 2.0 * (0.94 + 0.06 * sin(_clock * 60.0))
-				var mouth := Vector2(f.x + d * 62, y)  # 從身體前緣射出，兩端收尖
-				var neck := mouth.lerp(tip, 0.3)
-				var last := mouth.lerp(tip, 0.86)
-				for w in [[0.4, col, 0.5], [0.16, col.lerp(Color.WHITE, 0.75), 0.8]]:
-					_beam(c, mouth, neck, 1.0, h * w[0], w[1], w[2] * a)
-					_beam(c, neck, last, h * w[0], h * w[0], w[1], w[2] * a)
-					_beam(c, tip, last, 1.0, h * w[0], w[1], w[2] * a)
-				Kit.glow(c, mouth, Vector2(h * 0.4, h * 0.4), Color(col, 0.5 * a))
-				for k in 2:  # 沿著光束往前衝的環
-					var u := fmod(_clock * 3.0 + k / 2.0, 1.0)
-					c.draw_set_transform(mouth.lerp(tip, u), 0, Vector2(0.3, 1.0))
-					c.draw_arc(Vector2.ZERO, h * (0.36 + 0.2 * u), 0, TAU, 32, Color(1, 1, 1, (1.0 - u) * 0.45 * a), 3, true)
-					c.draw_set_transform(Vector2.ZERO)
+				_draw_blast(c, _box(f, box), foot + Vector2(0, -100), minf(1.0, reach + 0.25), col, a)
 			"sk1":
 				var h: float = box[3] / 2.0
 				if snap.chars[i] == "wa":  # 舌頭畫在角色上，這裡只留前端的光
@@ -615,17 +606,85 @@ func _slash(c: CanvasItem, centre: Vector2, r: float, d: float, thick: float, co
 			prev_out = out
 			prev_in = inner
 
-# 貼地的招：地面震波，寬度就是判定框。回傳 true 表示不用再畫一般拳腳的光效
-func _draw_quake(c: CanvasItem, f: Dictionary, mv: Dictionary, ph: Array, col: Color) -> bool:
-	if ph[0] != 1:
-		return false
+# 貼地的招：地面震波，寬度就是判定框
+func _draw_quake(c: CanvasItem, f: Dictionary, mv: Dictionary, ph: Array, col: Color) -> void:
+	if ph[0] != 1 or f.move == "ult":
+		return
 	var half: float = mv.hitbox[2] / 2.0
 	c.draw_set_transform(Vector2(f.x + f.face * (mv.hitbox[0] + half), FLOOR), 0, Vector2(1, 0.2))
 	for k in 3:
 		var u := fmod(_clock * 3.0 + k / 3.0, 1.0)
 		c.draw_arc(Vector2.ZERO, half * u, 0, TAU, 48, Color(col, 1.0 - u), 14, true)
 	c.draw_set_transform(Vector2.ZERO)
-	return f.move == "ult"
+
+# 招式的判定框，畫面座標
+func _box(f: Dictionary, box: Array) -> Rect2:
+	return Rect2(f.x + (box[0] if f.face > 0 else -box[0] - box[2]), FLOOR + f.y + box[1], box[2], box[3])
+
+# 小奶蛙震波：氣浪貼地往左右兩側推，推到底就是判定框的邊，一路噴起的氣柱不高過判定框
+func _draw_shockwave(c: CanvasItem, area: Rect2, x: float, reach: float, col: Color, a: float) -> void:
+	var white := col.lerp(Color.WHITE, 0.6)
+	var floor_y := area.end.y
+	c.draw_set_transform(Vector2(x, floor_y), 0, Vector2(1, 0.13))
+	for k in 3:
+		c.draw_arc(Vector2.ZERO, area.size.x * 0.5 * reach * (1.0 - k * 0.24), 0, TAU, 64, Color(white if k == 0 else col, (0.7 - k * 0.2) * a), 12.0 - k * 3.0, true)
+	c.draw_set_transform(Vector2.ZERO)
+	for side in [-1.0, 1.0]:
+		var edge: float = area.end.x if side > 0 else area.position.x
+		var front := lerpf(x, edge, reach)
+		# 地面的光帶
+		var y := floor_y - 7.0
+		_beam(c, Vector2(x, y), Vector2(front, y), 5.0, 13.0, col, 0.7 * a)
+		for k in 8:  # 氣柱：越外側越高，浪頭剛到時最亮
+			var u := (k + 1) / 8.0 * 0.95
+			if u > reach:
+				break
+			var fresh := clampf(1.0 - (reach - u) * 1.3, 0.35, 1.0)
+			var h := area.size.y * (0.4 + 0.55 * u) * (0.82 + 0.18 * sin(_clock * 34.0 + k * 2.1))
+			var base := Vector2(lerpf(x, edge, u) - side * 10.0, floor_y)
+			var top := base + Vector2(side * 10.0, -h)
+			_beam(c, base, top, 20.0, 3.0, col, 0.85 * a * fresh)
+			_beam(c, base, base.lerp(top, 0.75), 8.0, 1.0, white, 0.8 * a * fresh)
+		Kit.glow(c, Vector2(front - side * 14.0, floor_y - 22), Vector2(34, 44), Color(white, 0.7 * a))
+		for k in 6:  # 震起來的碎屑
+			var u := 0.25 + 0.7 * MoveFx.noise(k + 11)
+			if u < reach:
+				var up := area.size.y * (0.35 + 0.55 * MoveFx.noise(k + 3))
+				c.draw_circle(Vector2(lerpf(x, edge, u), floor_y - up), 1.8 + 2.0 * MoveFx.noise(k), Color(white, 0.8 * a))
+
+# 奶蛋大爆發：從身體往外炸開，外緣貼著判定框（四角磨圓）
+func _draw_blast(c: CanvasItem, area: Rect2, heart: Vector2, reach: float, col: Color, a: float) -> void:
+	const FIRE := Color(1.0, 0.45, 0.12)
+	var white := col.lerp(Color.WHITE, 0.7)
+	var mid := area.get_center()
+	var half := area.size * 0.5
+	var rim := PackedVector2Array()
+	var seen := PackedFloat32Array()  # 判定框的後緣在身體裡面：貼著身體的那段不畫，免得像一層膜罩在角色上
+	for k in 73:
+		var v := Vector2.from_angle(k * TAU / 72.0)
+		var wave := 0.97 + 0.03 * sin(k * TAU / 72.0 * 9.0 + _clock * 20.0)
+		rim.append(heart.lerp(mid + half * wave * Vector2(signf(v.x) * pow(absf(v.x), 0.72), signf(v.y) * pow(absf(v.y), 0.72)), reach))
+		seen.append(smoothstep(0.95, 1.35, ((rim[k] - heart) / Vector2(92, 104)).length()))
+	# 火球：一圈圈由內往外 [離中心的比例, 顏色]，靠身體的地方透明，角色才看得清楚
+	var bands := [[0.35, Color(FIRE, 0.0)], [0.7, Color(FIRE, 0.6 * a)], [0.9, Color(col, 0.8 * a)], [0.96, Color(white, 0.8 * a)], [1.0, Color(col, 0.0)]]
+	for b in bands.size() - 1:
+		var i0: Array = bands[b]
+		var i1: Array = bands[b + 1]
+		for k in 72:
+			var s0 := Color(1, 1, 1, seen[k])
+			var s1 := Color(1, 1, 1, seen[k + 1])
+			c.draw_polygon(PackedVector2Array([heart.lerp(rim[k], i0[0]), heart.lerp(rim[k + 1], i0[0]), heart.lerp(rim[k + 1], i1[0]), heart.lerp(rim[k], i1[0])]),
+				PackedColorArray([i0[1] * s0, i0[1] * s1, i1[1] * s1, i1[1] * s0]))
+	for k in 20:  # 放射的光芒：細、長短不一
+		var n := int(k * 3.6 + 2.0 * MoveFx.noise(k)) % 72
+		var to := rim[n]
+		_beam(c, heart.lerp(to, 0.3), heart.lerp(to, 0.7 + 0.24 * MoveFx.noise(k + 7)), 0.5, 4.0 + 5.0 * MoveFx.noise(k + 15), white, 0.55 * a * seen[n])
+	for k in 12:  # 外緣翻滾的火團
+		var to := rim[(k * 6 + 3) % 72]
+		var size := 20.0 + 16.0 * MoveFx.noise(k + 40)
+		Kit.glow(c, heart.lerp(to, 0.82), Vector2.ONE * size * (0.6 + 0.4 * reach), Color(FIRE.lerp(col, MoveFx.noise(k + 2)), 0.75 * a * seen[(k * 6 + 3) % 72]))
+	if reach < 0.8:  # 炸開的那一瞬間
+		Kit.glow(c, heart, half * 1.1, Color(white, 0.8 * (1.0 - reach)))
 
 # 飛行道具：大小和位置就是判定框
 func _draw_shot(c: CanvasItem, i: int, col: Color) -> void:

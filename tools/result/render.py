@@ -25,6 +25,13 @@ bpy.context.view_layer.update()
 scene = bpy.context.scene
 
 meshes = [o for o in bpy.data.objects if o.type == "MESH"]
+if RIGS[a.code].get("weld"):  # 頂點沿貼圖接縫斷開的模型，先焊起來
+    for o in meshes:
+        bm = bmesh.new()
+        bm.from_mesh(o.data)
+        bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-5)
+        bm.to_mesh(o.data)
+        bm.free()
 coords = {}
 for o in meshes:  # 頂點改成世界座標，之後直接寫回姿勢
     n = len(o.data.vertices)
@@ -167,9 +174,12 @@ if not own:
         u, t = uv[l.index].uv
         lum[l.vertex_index] = px[int(t * img.size[1]) % img.size[1], int(u * img.size[0]) % img.size[0]]
     c = coords[body]
-    dark = (lum < 0.16) & (c[:, 2] > {"wa": 1.7}.get(a.code, 1.2)) & (c[:, 1] < 0)
+    dark = (lum < 0.16) & (c[:, 2] > {"wa": 1.7, "gema": 1.65}.get(a.code, 1.2)) & (c[:, 1] < 0)
     for side in (-1, 1):
         eyes[side] = np.flatnonzero(dark & (c[:, 0] * side > 0.05))
+    if a.code == "shi":  # 螺旋的陰影也很暗：只取正面圖上眼睛的位置
+        for side, x, z in ((-1, -0.21, 1.555), (1, 0.115, 1.54)):
+            eyes[side] = np.flatnonzero(dark & (np.hypot(c[:, 0] - x, c[:, 2] - z) < 0.07))
     print("eye verts", {k: (len(i), c[i].mean(0).round(2).tolist() if len(i) else None) for k, i in eyes.items()})
 else:
     print("eye objects", [o.name for o in own], [o.name for o in meshes])
@@ -224,17 +234,24 @@ for name, col, power, at in (("key", (1, .97, .9), 2.0, (-3, -6, 6)), ("cyan", (
 # 嘴巴上下翻轉的另一份骨架，只取嘴巴
 turned = {o.name: coords[o].copy() for o in meshes if o is not body}
 for k in turned:
-    if "mouth" in k.lower():
+    if "mouth" in k.lower() or "smile" in k.lower():
         z = turned[k][:, 2]
         turned[k][:, 2] = z.max() + z.min() - z
+        if a.code == "dou":  # 嘴巴幾乎是直線，翻過來看不出難過，嘴角再往下彎
+            x = turned[k][:, 0]
+            turned[k][:, 2] -= 0.09 * ((x - (x.max() + x.min()) / 2) / (np.ptp(x) / 2)) ** 2
 
 todo = [(n, p) for n, p in frames(a.code).items() if not a.only or n in a.only.split(",")]
 part, parts = map(int, a.part.split("/"))
 sad = coords[body].copy()
-if a.code in ("wa", "dan"):  # 嘴巴畫在貼圖上：把嘴角附近的皮膚往下帶
-    mz, half, tall, drop = {"wa": (1.746, 0.13, 0.055, 0.05), "dan": (1.41, 0.16, 0.08, 0.06)}[a.code]
-    near = np.exp(-((sad[:, 2] - mz) / tall) ** 2 - (np.maximum(abs(sad[:, 0]) - half, 0) / 0.05) ** 2) * (sad[:, 1] < 0)
-    sad[:, 2] -= drop * near * (np.minimum(abs(sad[:, 0]) / half, 1.2) ** 2 * 1.6 - 0.6)
+# 嘴巴畫在貼圖上：把嘴角附近的皮膚往下帶。(嘴的 x, z, 半寬, 影響高度, 下移量)
+MOUTHS = {"wa": (0, 1.746, 0.13, 0.055, 0.05), "dan": (0, 1.41, 0.16, 0.08, 0.06),
+          "shi": (-0.045, 1.388, 0.10, 0.06, 0.05), "gema": (-0.065, 1.557, 0.125, 0.05, 0.05)}
+if a.code in MOUTHS:
+    mx, mz, half, tall, drop = MOUTHS[a.code]
+    off = abs(sad[:, 0] - mx)
+    near = np.exp(-((sad[:, 2] - mz) / tall) ** 2 - (np.maximum(off - half, 0) / 0.05) ** 2) * (sad[:, 1] < 0)
+    sad[:, 2] -= drop * near * (np.minimum(off / half, 1.2) ** 2 * 1.6 - 0.6)
 SAD = Rig(a.code, coords[body], edges.reshape(-1, 2), turned, arms)
 SAD.body = sad
 for name, pose in todo[part::parts]:
