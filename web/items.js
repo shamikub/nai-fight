@@ -19,7 +19,7 @@ function itemImage(name) {  // 還沒有圖就回傳 null
 
 function capsule(kind, x, y, r) {
   const tex = itemImage(kind), col = ITEM_COLORS[kind];
-  if (tex) { c.drawImage(tex, x - r, y - r, r * 2, r * 2); return; }
+  if (tex) { c.drawImage(tex, x - r * 1.3, y - r * 1.3, r * 2.6, r * 2.6); return; }  // 圖四周有留白
   gradient(hex(x, y, r, Math.PI / 6), "#d9ebff", "#4d6185");
   gradient(hex(x, y, r * 0.84, Math.PI / 6), rgb(darker(col, 0.35)), rgb(darker(col, 0.8)));
   poly(hex(x, y, r * 0.84, Math.PI / 6), null, rgb(col), Math.max(r * 0.07, 1.5));
