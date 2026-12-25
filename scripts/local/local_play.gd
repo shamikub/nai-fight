@@ -54,7 +54,7 @@ func open(mode: String) -> void:
 func start(mode: String, chars: Array) -> void:
 	app._open("local")
 	app.arena.sfx.play("go")
-	_stage = (_stage + 1) % 3
+	_stage = (_stage + 1) % app.arena.STAGE_FILES.size()
 	_mode = mode
 	session = Session.new(chars, mode == "training", 0 if mode == "training" or not app.items_on else (_seed if _seed > 0 else randi_range(1, 0x7fffffff)))
 	_new_bot()

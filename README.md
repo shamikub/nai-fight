@@ -154,9 +154,11 @@ Godot 網頁版一定要 HTTPS。憑證有三種，由 `play` 服務依序選用
 
 ## 素材
 
-`assets/chars` 是奶家 3D 模型擺姿勢算圖（模型取自 naiwahub.com，做法見 `tools/sprites/README.md`），`assets/stages` 是本機 FLUX 生成的場景。
-`assets/result` 是勝負動畫，用同一批模型擺姿勢算圖（做法見 `tools/result`）。
-naiwahub.com 未標示授權，公開散布 APK 有侵權風險。特效由程式即時產生。
+角色逐動作圖、特效（`assets/fx`）、道具（`assets/items`）、六張場景和 App 圖示是照 SHAM-56 的素材規格生成的圖。
+角色圖用 `tools/sprites/import_spec.py` 併成圖集，其餘用 `tools/art/import_art.py` 放進 `assets/`，
+勝負畫面用 `python3 tools/result/from_spec.py <素材>/chars` 從同一批圖做出來。
+角色長相沿用奶家 3D 模型（取自 naiwahub.com，未標示授權），公開散布 APK 有侵權風險。
+場景音樂只有三首，六張場景輪流用。
 
 聲音：`assets/audio` 的角色音效（八隻各 9 個）和 5 首背景音樂都是 `tools/audio/make_audio.py`
 自己合成的，沒有用任何第三方素材，也沒有人聲；每個檔案的來源、授權、大小見 `assets/audio/README.md`。

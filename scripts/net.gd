@@ -17,7 +17,7 @@ const Emote := preload("res://scripts/ui/emote.gd")
 const ServerStats := preload("res://scripts/server_stats.gd")
 const DEFAULT_PORT := 7777
 const PROTOCOL := 16
-const STAGES := 3
+const STAGES := 6
 # 斷線重連：對戰中斷線先暫停、保留座位給同一把金鑰，超時才判輸
 const SILENCE_PAUSE_MS := 2000  # 對戰中這麼久沒送輸入就暫停
 const FIRST_INPUT_MS := 8000    # 開打或接回後的第一個輸入：手機可能正在讀角色圖，寬限久一點

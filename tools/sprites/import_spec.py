@@ -33,9 +33,24 @@ SOURCE["ult_s"].append("ult_hold")
 SOURCE["ult_a"].append("ult_hit")
 for part in "sar":
     SOURCE |= {"j_punch_" + part: ["air_punch"], "j_kick_" + part: ["air_kick"]}
-KNOWN = {n for v in SOURCE.values() for n in v} | {"enter", "portrait"}
+KNOWN = {n for v in SOURCE.values() for n in v} | {"enter", "portrait", "lose_1", "lose_2"}  # lose_* 只給勝負畫面（tools/result/from_spec.py）
 KNOWN -= {"punch2_recovery", "punch3_recovery", "kick2_recovery"}  # 規格沒有這三張，收招借用第一下的
 STANDING = {"idle_1", "idle_2", "guard", "crouch", "portrait"}
+
+
+# 特效是遊戲畫的；這批圖裡畫死的東西在匯入時清掉。{角色: {檔名: 要清空的矩形}}
+ERASE = {"wa": {"sk1_startup": (432, 425, 560, 495), "sk1_active": (405, 420, 560, 505),
+                "ult_hit": (424, 430, 560, 515), "ult_recovery": (431, 395, 545, 452)}}
+# 舌頭纏在身上、清不乾淨的圖不用，同一動作的其他張會頂上
+SKIP = {"wa": {"ult_active"}}
+# 遊戲畫舌頭、吼聲和光束的起點（畫布座標）。其他格沿用原圖集的值（沒有地方用到）
+MOUTH = {
+    "wa": {"sk1_startup": (425, 455), "sk1_active": (402, 448), "sk1_recovery": (428, 424),
+           "ult_startup": (440, 421), "ult_hold": (472, 464), "ult_hit": (418, 452), "ult_recovery": (428, 436)},
+    "ba": {"shot_startup": (455, 395), "shot_active": (414, 406), "shot_recovery": (427, 427)},
+    # 光束從眼睛出：程式用「嘴巴往後上方」找眼睛，這裡是眼睛位置加回那段位移
+    "gema": {"shot_startup": (499, 464), "shot_active": (430, 453), "shot_recovery": (442, 446)},
+}
 
 
 def read(src, code):
@@ -100,8 +115,8 @@ def old_cells(chars, code):
     return cells, {name: v[6:8] for name, v in table.items()}
 
 
-def convert(cells, mouth, new):
-    """用新圖蓋掉對應的格子，回傳換掉的格名。同一張圖用在好幾格時，嘴巴位置也要一樣，舌頭才不會脫開。"""
+def convert(cells, mouth, new, at={}):
+    """用新圖蓋掉對應的格子，回傳換掉的格名。同一張圖用在好幾格時，嘴巴位置也要一樣，舌頭才不會脫開。at：{檔名: 嘴巴畫布座標}"""
     count = {}
     for name in cells:
         act = name.rsplit("_", 1)[0]
@@ -116,6 +131,8 @@ def convert(cells, mouth, new):
             im = new[have[pick]]
             if act != "flip":
                 mouth[f"{act}_{k}"] = mouth[f"{act}_{-(-pick * count[act] // len(have))}"]
+                if have[pick] in at:
+                    mouth[f"{act}_{k}"] = [at[have[pick]][0] - FOOT[0], at[have[pick]][1] - FOOT[1]]
             cells[f"{act}_{k}"] = spin(im, k) if act == "flip" else im
             done.append(f"{act}_{k}")
     return done
@@ -141,6 +158,9 @@ def main():
             if note:
                 notes.append(f"{name}.png {note}")
             new[name] = im.convert("RGBA")
+            if name in ERASE.get(code, {}):
+                box = ERASE[code][name]
+                new[name].paste((0, 0, 0, 0), box)
         for line in errors:
             print(f"{code} 錯誤 {line}")
         for line in notes:
@@ -152,7 +172,7 @@ def main():
         if not os.path.exists(os.path.join(a.out, code + ".json")):
             print(f"{code} 還沒有基本圖集：先用 render.py 算一套，缺圖才有得退"); failed = True; continue
         cells, mouth = old_cells(a.out, code)
-        done = convert(cells, mouth, new)
+        done = convert(cells, mouth, {n: v for n, v in new.items() if n not in SKIP.get(code, ())}, MOUTH.get(code, {}))
         with tempfile.TemporaryDirectory() as tmp:
             for name, im in cells.items():
                 im.save(os.path.join(tmp, name + ".png"), compress_level=1)
@@ -163,8 +183,8 @@ def main():
         if "portrait" in new:
             new["portrait"].save(os.path.join(a.out, code + "_front.png"), optimize=True)
         print(f"{code} 收到 {len(new)} 張，換掉 {len(done)} 格，沿用 {len(cells) - len(done)} 格")
-        if code == "wa" and any(n.startswith(("sk1", "ult")) for n in done):
-            print("wa 舌頭從舊圖的嘴巴位置伸出，換了 sk1／ult 要進遊戲看有沒有對準")
+        if code in MOUTH:
+            print(f"{code} 嘴巴位置和要清掉的範圍是照 2026-12 那批圖寫的，換圖要重新確認")
     sys.exit(failed)
 
 

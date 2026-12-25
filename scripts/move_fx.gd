@@ -4,10 +4,10 @@
 extends RefCounted
 
 const Kit := preload("res://scripts/ui/kit.gd")
+const FxArt := preload("res://scripts/fx_art.gd")
 const FLOOR := 600.0
 const GOO := Color(0.93, 0.62, 0.08)
 const GOO_DARK := Color(0.62, 0.36, 0.05)
-const STINK := Color(0.62, 0.78, 0.2)
 const BEAN := Color(0.98, 0.8, 0.28)
 const LEAF := Color(0.36, 0.78, 0.3)
 const LASER := Color(0.45, 1.0, 0.5)
@@ -91,17 +91,9 @@ static func glow(c: CanvasItem, arena: Node2D, s: Shot) -> bool:
 				for k in 5:
 					var x := at.x + (k - 2) * s.box.size.x * 0.17
 					c.draw_line(Vector2(x, FLOOR), Vector2(x + (k - 2) * 5, FLOOR - 12 - 14 * noise(k)), Color(white, 0.7 * s.a), 3.0, true)
-		"ba shot":  # 霸氣吼：錐形聲波，一圈圈往前擴
+		"ba shot":  # 霸氣吼：起手嘴邊聚光，聲波圖在 solid()
 			if s.part == 0:
 				Kit.glow(c, s.mouth, Vector2.ONE * 26 * s.u, Color(s.col, 0.5 * s.u))
-			else:
-				var reach := absf(s.front(1.0).x - s.mouth.x)
-				for k in 4:
-					var u := fposmod(s.t * 3.2 + k / 4.0, 1.0)
-					var r := reach * (0.2 + 0.8 * u)
-					var half := atan2(s.box.size.y * 0.5, reach)
-					var mid := 0.0 if s.d > 0 else PI
-					c.draw_arc(s.mouth, r, mid - half, mid + half, 20, Color(white, (1.0 - u) * 0.75 * s.a), 5.0 - 3.0 * u, true)
 		"ba sk1":  # 熊抱：兩道弧往內夾
 			if s.part == 1 or s.part == 2 and s.u < 0.4:
 				var at := s.front(0.65)
@@ -116,20 +108,12 @@ static func glow(c: CanvasItem, arena: Node2D, s: Shot) -> bool:
 				c.draw_arc(Vector2.ZERO, 134, s.t * 1.5 + k * TAU / 3, s.t * 1.5 + k * TAU / 3 + 1.5, 20, Color(s.col, 0.65 * a), 4.0, true)
 			c.draw_arc(Vector2.ZERO, 126, 0, TAU, 48, Color(white, 0.22 * a), 2.0, true)
 			c.draw_set_transform(Vector2.ZERO)
-		"ba ult":  # 起跳時地上先出現落點，砸下後往兩側擴散
-			var at := Vector2(s.aim if s.part == 0 else s.box.get_center().x, FLOOR)
-			var wide := s.box.size.x * 0.5
+		"ba ult":  # 起跳時地上先出現落點，砸下的圖在 solid()
 			if s.part == 0:
+				var at := Vector2(s.aim, FLOOR)
+				var wide := s.box.size.x * 0.5
 				ground_ring(c, at, wide * (1.0 - 0.4 * s.u), Color(s.col, 0.7 * s.u))
 				ground_ring(c, at, wide * 0.3, Color(white, 0.6 * s.u), 3.0)
-			else:
-				var u: float = s.u if s.part == 1 else 1.0
-				for k in 3:
-					ground_ring(c, at, wide * clampf(u * 1.3 - k * 0.18, 0.05, 1.0), Color(white if k == 0 else s.col, 0.8 * s.a), 6.0 - k * 1.5)
-				for k in 10:
-					var x := lerpf(-1, 1, k / 9.0)
-					var h := (26.0 + 40.0 * noise(k)) * sin(minf(u * 1.4, 1.0) * PI * 0.8)
-					c.draw_line(at + Vector2(x * wide * u, 0), at + Vector2(x * wide * (u + 0.06), -h), Color(white, 0.6 * s.a), 3.0, true)
 		"gema punch":  # 冷面掌：小而硬的裂紋，表示削格擋
 			if s.part > 0:
 				var at := s.front(0.8)
@@ -151,12 +135,6 @@ static func glow(c: CanvasItem, arena: Node2D, s: Shot) -> bool:
 				Kit.glow(c, eye, Vector2(44, 12) * k, Color(LASER, k))
 				Kit.glow(c, eye, Vector2(10, 26) * k, Color(LASER, 0.8 * k))
 			else:
-				var reach := absf(s.front(1.0).x - eye.x)
-				var to := (s.foe.x - eye.x) * s.d
-				var aim := Vector2(eye.x + s.d * (clampf(to, 60.0, reach) if to > 0.0 else reach), s.box.get_center().y)
-				var tip := eye + (aim - eye) * minf(reach / absf(aim.x - eye.x), (FLOOR - eye.y) / maxf(aim.y - eye.y, 1.0))
-				arena._beam(c, eye, tip, 8.0 * s.a, 11.0 * s.a, LASER, 0.9 * s.a)
-				arena._beam(c, eye, tip, 2.5, 3.0, Color.WHITE, s.a)
 				Kit.glow(c, eye, Vector2(34, 22), Color(LASER, 0.9 * s.a))
 		"gema sk1":  # 瞬步：消失與現身處各留幾條直的殘線
 			var show: float = smoothstep(0.55, 0.9, s.u) if s.part == 0 else s.a
@@ -177,14 +155,6 @@ static func glow(c: CanvasItem, arena: Node2D, s: Shot) -> bool:
 				if s.part < 2:
 					arena._impact_head(c, s.front(0.6), s.d, 14.0, Kit.CYAN, 0.8 * (s.u if s.part == 0 else 1.0))
 				return true
-			var show := 1.0
-			var at := s.foe + Vector2(0, -100)
-			c.draw_arc(at, 104, 0, TAU, 56, Color(Kit.CYAN, 0.7 * show), 3.0, true)
-			for k in 12:
-				var v := Vector2.from_angle(k * TAU / 12)
-				c.draw_line(at + v * (88 if k % 3 == 0 else 95), at + v * 101, Color(1, 1, 1, 0.8 * show), 3.0, true)
-			for v in [Vector2(0, -74), Vector2(44, 26)]:
-				c.draw_line(at, at + v * minf(1.0, show * 1.2), Color(white, 0.55 * show), 4.0, true)
 			if s.part == 1:
 				var hit := fposmod(s.u * 5.0, 1.0)
 				arena._slash(c, s.foe + Vector2(-s.d * 46, -70 - 46 * noise(int(s.u * 5.0))), 56, s.d, 12.0, s.col, 1.0 - hit)
@@ -225,20 +195,10 @@ static func solid(c: CanvasItem, s: Shot) -> void:
 			if s.part > 0:
 				for k in 5:
 					ellipse(c, Vector2(s.foot.x - s.d * (60 + k * 28), FLOOR - 1), Vector2(24 - k * 3, 5), Color(GOO, (0.75 - k * 0.12) * s.a))
-		"shi sk1":  # 臭氣罩：判定框內緩慢打轉的霧，框多大霧就多大
+		"shi sk1":  # 臭氣罩：判定框多大霧就多大，緩慢打轉
 			var show: float = s.u if s.part == 0 else s.a
-			var at := s.box.get_center()
-			var r := s.box.size * 0.5
-			for k in 16:
-				var w := k * TAU / 16 + s.t * 1.4
-				var ring := 0.72 + 0.2 * sin(k * 2.3 + s.t * 3.0)
-				var p := at + Vector2(cos(w) * r.x, sin(w) * r.y) * ring
-				c.draw_circle(p, (15 + 11 * noise(k)) * (0.5 + 0.5 * show), Color(STINK, 0.2 * show))
-			for k in 3:  # 往上飄的三條臭味線
-				var line := PackedVector2Array()
-				for j in 12:
-					line.append(at + Vector2((k - 1) * r.x * 0.6 + sin(j * 0.8 + s.t * 7 + k) * 7, -r.y * 0.35 - j * 8))
-				c.draw_polyline(line, Color(STINK.lightened(0.25), 0.7 * show), 4.0, true)
+			var size := s.box.size * (0.6 + 0.4 * show)
+			FxArt.put(c, "shi_fx2", Rect2(s.box.get_center() - size / 2.0, size), 0.85 * show, false, sin(s.t * 2.0) * 0.12)
 		"shi sk2":  # 潛行：地上一灘，冒泡
 			var size := 1.0
 			if s.part == 0:
@@ -254,9 +214,32 @@ static func solid(c: CanvasItem, s: Shot) -> void:
 				for k in 12:
 					var up := h + (s.box.size.y - h) * fposmod(noise(k) + s.t * 0.9, 1.0)
 					blob(c, Vector2(x - s.d * s.box.size.x * noise(k + 30), FLOOR - up), 4.0 + 5.0 * noise(k + 5), 0.9)
-				wave(c, Vector2(x - s.d * h * 0.38, FLOOR), h, s.d, s.t, minf(1.0, (1.0 - s.u) * 5.0))
+				wave(c, x, h, s.d, minf(1.0, (1.0 - s.u) * 5.0))
 			elif s.part == 0 and s.u > 0.6:
-				wave(c, Vector2(s.front(0.0).x, FLOOR), h * (s.u - 0.6) * 1.5, s.d, s.t, 1.0)
+				wave(c, s.front(0.0).x + s.d * h * 0.4, h * (s.u - 0.6) * 1.5, s.d, 1.0)
+		"ba shot":
+			if s.part > 0:
+				var reach := absf(s.front(1.0).x - s.mouth.x) * (minf(1.0, 0.5 + s.u * 2.0) if s.part == 1 else 1.0)
+				var x := s.mouth.x if s.d > 0 else s.mouth.x - reach
+				FxArt.put(c, "ba_fx1", Rect2(x, s.mouth.y - s.box.size.y * 0.5, reach, s.box.size.y), s.a, s.d < 0)
+		"ba ult":
+			if s.part > 0:
+				var wide := s.box.size.x * (minf(1.0, 0.6 + s.u) if s.part == 1 else 1.0)
+				var tall := minf(wide * 0.96, s.box.size.y)
+				FxArt.put(c, "ba_fx2", Rect2(s.box.get_center().x - wide / 2.0, FLOOR - tall * 0.9, wide, tall), 0.9 * s.a)
+		"gema shot":
+			if s.part > 0:
+				var eye := s.mouth + Vector2(-s.d * 16, -26)
+				var reach := absf(s.front(1.0).x - eye.x)
+				var to := (s.foe.x - eye.x) * s.d
+				var aim := Vector2(eye.x + s.d * (clampf(to, 60.0, reach) if to > 0.0 else reach), s.box.get_center().y)
+				var tip := eye + (aim - eye) * minf(reach / absf(aim.x - eye.x), (FLOOR - eye.y) / maxf(aim.y - eye.y, 1.0))
+				var long := eye.distance_to(tip)
+				var mid := (eye + tip) / 2.0
+				FxArt.put(c, "gema_fx1", Rect2(mid - Vector2(long, 34.0 * s.a) / 2.0, Vector2(long, 34.0 * s.a)), s.a, false, (tip - eye).angle())
+		"gema ult":
+			if s.held:
+				FxArt.around(c, "gema_fx2", s.foe + Vector2(0, -100), 216.0, 0.5)
 		"dou sk2":  # 發芽：判定前地面鼓起，判定時藤蔓從出招當下對手的腳下竄出
 			var x := s.box.get_center().x
 			var at := Vector2(x, FLOOR)
@@ -267,17 +250,16 @@ static func solid(c: CanvasItem, s: Shot) -> void:
 					leaf(c, at + Vector2(0, -6), -PI / 2 + 0.5, 20 * (s.u - 0.5) * 2)
 			else:
 				var up: float = minf(1.0, 0.4 + s.u * 1.6) if s.part == 1 else 1.0 - smoothstep(0.2, 0.7, s.u)
-				vine(c, at, (FLOOR - s.box.position.y) * up, s.t)
+				var tall := (FLOOR - s.box.position.y) * up
+				var wide := (FLOOR - s.box.position.y) * 0.64
+				FxArt.put(c, "dou_fx2", Rect2(x - wide / 2.0, FLOOR - tall, wide, tall + 4.0))
 		"dou ult":  # 豆豆雨：只落在判定框的寬度內
 			if s.part == 1 or s.part == 2 and s.a > 0.0:
-				for k in 18:
-					var u := fposmod(s.t * 1.5 + noise(k), 1.0)
-					var at := Vector2(s.front(noise(k + 40)).x - s.d * (1.0 - u) * 50, lerpf(FLOOR - 420, FLOOR - 8, u * u))
-					if u < 0.9:
-						c.draw_line(at - Vector2(s.d * 4, 26), at, Color(BEAN, 0.35 * s.a), 4.0, true)
-						bean(c, at, 9.0, k + s.t * 6, s.a)
-					else:
-						ellipse(c, Vector2(at.x, FLOOR - 2), Vector2(18 * (u - 0.9) * 10 + 2, 5), Color(BEAN, (1.0 - u) * 7 * s.a))
+				var wide := s.box.size.x / 3.0
+				for k in 6:  # 三欄豆雨錯開往下掉到地面，只落在判定框的寬度內
+					var u := fposmod(s.t * 1.6 + noise(k), 1.0)
+					var y := lerpf(FLOOR - 460, FLOOR - 190, u)
+					FxArt.put(c, "dou_fx3", Rect2(s.box.position.x + wide * (k % 3), y, wide, 190), s.a * minf(1.0, sin(u * PI) * 2.0))
 			elif s.part == 0 and s.u > 0.5:  # 往上拋
 				for k in 5:
 					bean(c, s.foot + Vector2((k - 2) * 22 * s.u, -190 - 260 * (s.u - 0.5) * (1 + noise(k))), 9.0, k, 1.0)
@@ -294,14 +276,11 @@ static func projectile(c: CanvasItem, f: Dictionary, mv: Dictionary, at: Rect2, 
 			if f.shot_mask & (1 << k) == 0:
 				var spread: float = (k - 1) * mv.fan
 				var p := mid + Vector2(0, spread * (mv.life - f.shot_t))
-				c.draw_line(p - Vector2(d * mv.speed, spread) * 5.0, p, Color(BEAN, 0.35), r.y * 0.7, true)
-				bean(c, p, r.y * 0.75, t * 14.0 * d + k, 1.0)
+				FxArt.flying(c, "dou_fx1", Rect2(p - r, r * 2.0), d, 1.7)
 	elif f.shot_phase == 1:  # 落地後留在地上，剩不多時變淡
 		puddle(c, Vector2(mid.x, FLOOR), r.x, t, minf(1.0, f.shot_t / float(mv.trap) * 4.0))
 	else:
-		for k in 3:
-			blob(c, mid - Vector2(d * (k + 1) * r.x * 0.75, -3 * k), r.y * (0.42 - k * 0.1), 0.8)
-		blob(c, mid, r.y * (0.85 + 0.05 * sin(t * 20)), 1.0)
+		FxArt.around(c, "shi_fx1", mid, mv.hitbox[2] * 1.5, 1.0, d < 0, t * 8.0 * d)
 
 # ---- 小零件 ----
 
@@ -335,37 +314,9 @@ static func leaf(c: CanvasItem, at: Vector2, angle: float, r: float) -> void:
 	c.draw_colored_polygon(pts, LEAF)
 	c.draw_line(at, at + Vector2(r * 0.85, 0).rotated(angle), LEAF.darkened(0.3), 1.5, true)
 
-static func vine(c: CanvasItem, at: Vector2, height: float, t: float) -> void:
-	if height < 6.0:
+# 浪：前緣就在 front_x
+static func wave(c: CanvasItem, front_x: float, height: float, d: float, a: float) -> void:
+	if height < 8.0:
 		return
-	var mid := PackedVector2Array()
-	for k in 15:
-		var u := k / 14.0
-		mid.append(at + Vector2(sin(u * 7.0 + t * 2.0) * 15.0 * u, -height * u))
-	c.draw_polyline(mid, LEAF.darkened(0.45), 13.0, true)
-	c.draw_polyline(mid, LEAF, 8.0, true)
-	for k in [3, 6, 9, 12]:
-		leaf(c, mid[k], -0.5 if k % 2 else PI + 0.5, 30)
-	leaf(c, mid[14], -PI / 2 - 0.4, 24)
-	leaf(c, mid[14], -PI / 2 + 0.6, 24)
-	ellipse(c, at, Vector2(42, 8), Color(0.35, 0.24, 0.14, 0.9))
-
-# 浪：前緣往前捲，後面拖成斜坡
-static func wave(c: CanvasItem, at: Vector2, height: float, d: float, t: float, a: float) -> void:
-	if height < 8.0 or a <= 0.0:
-		return
-	for layer in [[1.0, GOO_DARK], [0.93, GOO]]:
-		var h: float = height * layer[0]
-		var pts := PackedVector2Array([at + Vector2(-d * h * 1.0, 0)])
-		for k in 13:  # 背坡
-			var u := k / 12.0
-			pts.append(at + Vector2(d * h * lerpf(-0.95, 0.12, u), -h * u * u * (0.94 + 0.06 * sin(t * 9 + k))))
-		for k in 9:  # 捲下來的浪頭
-			var w := lerpf(-PI / 2, PI * 0.45, k / 8.0)
-			pts.append(at + Vector2(d * h * (0.12 + cos(w) * 0.26), -h * (0.76 - sin(w) * 0.24)))
-		for k in 7:  # 凹進去的浪面
-			var u := (k + 1) / 7.0
-			pts.append(at + Vector2(d * h * (0.24 - 0.2 * sin(u * PI) + 0.16 * u), -h * 0.52 * (1.0 - u)))
-		c.draw_colored_polygon(pts, Color(layer[1], a))
-	for k in 5:
-		blob(c, at + Vector2(d * height * (0.2 + 0.3 * noise(k)), -height * (0.75 + 0.35 * noise(k + 4)) - 6 * sin(t * 11 + k)), 4 + 4 * noise(k + 7), a)
+	var wide := height * 0.8
+	FxArt.put(c, "shi_fx3", Rect2(front_x - (wide if d > 0 else 0.0), FLOOR - height, wide, height + 4.0), a, d < 0)
