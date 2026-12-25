@@ -9,6 +9,7 @@ export NAIJIA_SPECTATE=localhost:$((PORT + 2))  # 用主機名稱，和 docker c
 "$G" --headless --path . --import >/dev/null 2>&1
 "$G" --headless --path . --script tests/test_sim.gd
 "$G" --headless --path . --script tests/test_rejoin.gd
+"$G" --headless --path . --script tests/test_pad.gd
 "$G" --headless --path . --script tests/test_net.gd
 "$G" --headless --path . --script tests/test_sprites.gd
 "$G" --headless --path . --script tests/test_result.gd
@@ -54,6 +55,8 @@ fight() {
 	grep -h -E '^test:' "$log/a" "$log/b"
 	grep -q 'test: ended winner=0' "$log/a"
 	grep -q 'test: ended winner=0' "$log/b"
+	# 雙方開局狂按嗆聲：每支手機對每一方都只該收到一次
+	for c in a b; do for s in 0 1; do [ "$(grep -c "^test: emote from=$s id=$s\$" "$log/$c")" = 1 ]; done; done
 	! grep -E 'SCRIPT ERROR|^ERROR' "$log/server" "$log/a" "$log/b"
 }
 
@@ -127,6 +130,20 @@ grep -h -E '^test:' "$log/a" "$log/b"
 for f in a b; do
 	grep -q 'test: ended winner=0' "$log/$f"
 	grep -q 'test: duo swaps=[1-9].* ko=1' "$log/$f"
+	grep -q 'test: back in lobby' "$log/$f"
+done
+! grep -E 'SCRIPT ERROR|^ERROR' "$log/server" "$log/a" "$log/b"
+
+# 打完雙方按再戰，不用重新邀請就開第二場
+timeout 200 "$G" --headless --path . -- --test-client "127.0.0.1:$PORT" --name 受邀 --accept --home --rematch 1 >"$log/a" 2>&1 &
+a=$!
+timeout 200 "$G" --headless --path . -- --test-client "127.0.0.1:$PORT" --name 邀請 --invite 受邀 --rematch 1 >"$log/b" 2>&1
+wait $a
+echo "== 再戰一場"
+grep -h -E '^test:' "$log/a" "$log/b"
+for f in a b; do
+	[ "$(grep -c 'test: ended winner=0' "$log/$f")" = 2 ]
+	grep -q 'test: rematch records=' "$log/$f"
 	grep -q 'test: back in lobby' "$log/$f"
 done
 ! grep -E 'SCRIPT ERROR|^ERROR' "$log/server" "$log/a" "$log/b"

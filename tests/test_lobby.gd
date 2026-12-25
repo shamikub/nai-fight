@@ -21,6 +21,7 @@ class Client:
 	var names := []
 	var ends := []
 	var refusals := []
+	var rematch := {}
 
 	func id() -> int:
 		return me.get("id", 0)
@@ -70,6 +71,7 @@ func connect_client(nickname: String, character := "xiao", identity: RefCounted 
 	c.net.gate.players_announced.connect(func(n): c.names = n)
 	c.net.match_ended.connect(func(w, reason, _s): c.ends.append([w, reason]))
 	c.net.refused.connect(func(t): c.refusals.append(t))
+	c.net.rematch_changed.connect(func(i): c.rematch = i)
 	if mixed and count % 2 == 0:
 		c.net.join("ws://127.0.0.1:%d" % (port + 1), 0)
 	else:
@@ -95,11 +97,15 @@ func finish_matches() -> void:
 	for m in server.matches.values():
 		if server.matches.has(m.peers[0]):
 			server._finish(m, 0, "")
+	for id in server.rematches.keys():
+		server._close_rematch(id, "")
+	server._push_lobby()
 	await settle()
 
 func run() -> void:
 	OS.set_environment("NAIJIA_DATA", "user://test_lobby_players.json")
 	DirAccess.remove_absolute("user://test_lobby_players.json")
+	DirAccess.remove_absolute("user://records.json")
 	server = node("srv")
 	check(server.start_server(port, port + 1 if mixed else 0, "127.0.0.1") == OK, "伺服器啟動")
 	check(server.invite_ms == 30000, "邀請逾時是 30 秒")
@@ -311,6 +317,7 @@ func run() -> void:
 	await settle()
 	check(pushes.size() >= 1 and pushes.size() <= 20, "300 次換角合併成少數幾次廣播（%d 次）" % pushes.size())
 
+	await rematch_tests()
 	await test_limits(b, fake)
 
 	if mixed:
@@ -421,3 +428,87 @@ func test_transports(phone: Client, other: Client) -> void:
 	server.process_mode = Node.PROCESS_MODE_DISABLED
 	set_multiplayer(SceneMultiplayer.new(), server.get_parent().get_path())
 	check(await until(func(): return not lost.is_empty(), 12000) and not web.net.online, "伺服器沒回應：瀏覽器端判定斷線")
+
+# 邀請開打，回傳雙方是否都收到開始
+func duel(x: Client, y: Client) -> bool:
+	x.starts.clear()
+	y.starts.clear()
+	x.net.invite_player.rpc_id(1, y.id(), "solo")
+	await until(func(): return not y.invite().is_empty())
+	y.net.answer_invite.rpc_id(1, y.invite().serial, true)
+	return await until(func(): return x.starts.size() == 1 and y.starts.size() == 1)
+
+func end_match(x: Client, y: Client, winner: int) -> void:
+	x.rematch = {}
+	y.rematch = {}
+	server._finish(server.matches[x.id()], winner, "")
+	await until(func(): return not x.rematch.is_empty() and not y.rematch.is_empty())
+	await settle()
+
+func rematch_tests() -> void:
+	var x := await connect_client("庚", "xiao")
+	var y := await connect_client("辛", "wa")
+	var z := await connect_client("壬", "dan")
+	check(x.sees("庚")[5] == [0, 0, 0], "新玩家戰績是零")
+	await duel(x, y)
+	await end_match(x, y, 0)
+	check(x.rematch.records == [[1, 0, 0], [0, 1, 0]] and y.rematch.records == [[0, 1, 0], [1, 0, 0]], "勝負各記一筆")
+	check(z.sees("庚")[5] == [1, 0, 0] and z.sees("辛")[5] == [0, 1, 0], "大廳看得到戰績")
+	check(z.sees("庚")[3], "等再戰的人顯示忙線")
+	z.notices.clear()
+	z.net.invite_player.rpc_id(1, x.id(), "solo")
+	check(await until(func(): return z.notices.has("對方忙線中")), "等再戰的人不能被邀請")
+
+	var serial: int = x.rematch.serial
+	z.net.rematch.rpc_id(1, serial, true)
+	x.starts.clear()
+	y.starts.clear()
+	x.net.rematch.rpc_id(1, serial, true)
+	x.net.rematch.rpc_id(1, serial, true)
+	check(await until(func(): return x.rematch.mine and y.rematch.theirs), "一方按再戰，對方看得到")
+	await settle()
+	check(x.starts.is_empty(), "只有一方按（按兩次也一樣）不會開打")
+	y.net.rematch.rpc_id(1, serial, true)
+	check(await until(func(): return x.starts.size() == 1 and y.starts.size() == 1), "雙方都按就再戰")
+	check(x.starts[0] == [0, ["xiao", "wa"]] and y.starts[0] == [1, ["xiao", "wa"]] and server.rematches.is_empty(), "再戰座位、角色不變")
+
+	await end_match(x, y, -1)
+	check(x.rematch.records == [[1, 0, 1], [0, 1, 1]], "平手另外記")
+	y.net.rematch.rpc_id(1, serial, true)  # 上一次的編號
+	await settle()
+	check(not x.rematch.theirs, "舊編號的回覆不理")
+	y.net.rematch.rpc_id(1, y.rematch.serial, false)
+	check(await until(func(): return x.rematch.get("closed") == "對方回大廳了"), "一方回大廳，另一方收到通知")
+	await settle()
+	check(server.rematches.is_empty() and not z.sees("庚")[3], "之後雙方恢復閒置")
+
+	server.rematch_ms = 500
+	await duel(x, y)
+	await end_match(x, y, 1)
+	check(await until(func(): return x.rematch.get("closed") == "沒有等到再戰" and y.rematch.has("closed"), 3000), "再戰逾時")
+	server.rematch_ms = Net.REMATCH_TIMEOUT_MS
+
+	await duel(x, y)
+	await end_match(x, y, 0)
+	x.net.invite_player.rpc_id(1, z.id(), "solo")
+	check(await until(func(): return y.rematch.has("closed") and not z.invite().is_empty()), "改去邀別人就取消再戰")
+	x.net.cancel_invite.rpc_id(1, x.invite().get("serial", 0))
+	await until(func(): return z.invite().is_empty())
+
+	await duel(x, y)
+	await end_match(x, y, 0)
+	y.net.leave()
+	check(await until(func(): return x.rematch.get("closed") == "對方已離線"), "等再戰時對方離線")
+
+	# 中途離線算敗場，也不會問再戰
+	await duel(x, z)
+	var before: Array = x.sees("庚")[5]
+	x.rematch = {}
+	server.hold_ms = 500
+	z.net.leave()
+	check(await until(func(): return not x.ends.is_empty() and x.ends.back() == [0, "對手斷線超過時間，判你勝"] and x.sees("庚")[5][0] == before[0] + 1), "對手中途離線記勝")
+	await settle()
+	check(x.rematch.is_empty() and server.rematches.is_empty(), "中途離線不問再戰")
+	var saved: Array = server.records.of(server.gate.players[x.id()].id)
+	var again := preload("res://scripts/records.gd").new()
+	check(again.open("user://records.json") and again.of(server.gate.players[x.id()].id) == saved, "戰績寫進檔案，重開讀得回來")

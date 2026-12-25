@@ -7,6 +7,7 @@ uniform float usable = 1.0;
 uniform float pressed = 0.0;
 uniform float charged = 0.0;
 uniform float ready_part = 1.0;
+uniform float opacity = 1.0;  // 玩家設定的透明度
 uniform float extent = 1.6;  // 畫布半寬是半徑的幾倍
 
 vec4 over(vec4 under, vec3 c, float a) { return vec4(c * a, a) + under * (1.0 - a); }
@@ -80,5 +81,5 @@ void fragment() {
 			o.rgb += mix(tint, vec3(1.0), 0.55) * ring(d, 1.13, 0.022, aa) * sweep;
 		}
 	}
-	COLOR = o * COLOR.a;
+	COLOR = o * COLOR.a * opacity;
 }

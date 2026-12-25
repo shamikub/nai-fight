@@ -681,11 +681,14 @@ func _test_pad() -> void:
 		and Pad.stick_bits(Vector2(0, -90)) == Sim.UP and Pad.stick_bits(Vector2(5, 5)) == 0, "搖桿八方向與死區")
 	var names := Pad.BUTTONS.map(func(b): return b[1])
 	check(names == ["拳", "腳", "遠程", "技1", "技2", "必殺", "換人"], "六顆招式鍵加換人鍵")
+	var pad := Pad.new()
+	pad.duo = true
 	var apart := true
 	for a in Pad.BUTTONS:
-		apart = apart and Pad.button_at(a[2]) == a[0] and Rect2(0, 0, 1280, 720).encloses(Rect2(a[2] - Vector2.ONE * a[3], Vector2.ONE * a[3] * 2))
+		apart = apart and pad.button_at(a[2]) == a[0] and Rect2(0, 0, 1280, 720).encloses(Rect2(a[2] - Vector2.ONE * a[3], Vector2.ONE * a[3] * 2))
 		for b in Pad.BUTTONS:
 			apart = apart and (a == b or a[2].distance_to(b[2]) >= a[3] + b[3])
+	pad.free()
 	check(apart, "按鍵不重疊、不超出畫面")
 	check(Pad.combine([Sim.SHOT, Sim.DOWN, Sim.SK1]) == Sim.SK1 | Sim.DOWN, "按著遠程再按技1不會變成必殺")
 
