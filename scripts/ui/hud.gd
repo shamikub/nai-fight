@@ -136,7 +136,7 @@ func _draw() -> void:
 			_draw_side(i)
 	_draw_clock()
 	if _melee() and side >= 0 and snap.f[side].out > 0 and snap.pause == 0 and snap.winner == -2:
-		Kit.text(self, "觀看中，下一回合再上場", Vector2(340, 196), 26, Kit.TEXT, 600, HORIZONTAL_ALIGNMENT_CENTER, 900, false, 8)
+		Kit.text(self, "觀看中，下一回合再上場", Vector2(340, 138), 24, Kit.TEXT, 600, HORIZONTAL_ALIGNMENT_CENTER, 900, false, 8)
 
 func _melee() -> bool:
 	return snap.get("f", []).size() > 2
