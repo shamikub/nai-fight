@@ -24,6 +24,7 @@ const SpriteAtlas := preload("res://scripts/sprite_atlas.gd")
 const Audio := preload("res://scripts/audio.gd")
 const Music := preload("res://scripts/music.gd")
 const Emote := preload("res://scripts/ui/emote.gd")
+const Rematch := preload("res://scripts/ui/rematch.gd")
 const SETTINGS := "user://settings.cfg"
 const RETRY_MS := 5000
 
@@ -38,6 +39,8 @@ var result: Control   # 勝負演出
 var hold: Control     # 斷線暫停畫面
 var meter: Control    # 流暢度顯示
 var show_fps := false
+var rematch_panel: Control  # 再戰一場
+var _rematch := {}    # 這場打完後伺服器給的再戰狀態
 var screen := ""      # pages 的其中一頁，或 match、result
 var live: RefCounted     # 對戰中的 ClientMatch；null 代表不在對戰
 var side := 0
@@ -63,6 +66,8 @@ var _bot_mode := "solo"   # --mode duo：邀請雙人換角
 var _bot_asked := false
 var _bot_played := false
 var _bot_swaps := 0       # 雙人換角測試：看到幾次換人上場
+var _bot_rematches := 0   # --rematch N：打完按 N 次再戰
+var _bot_voted := 0
 
 func _ready() -> void:
 	net = Net.new()
@@ -94,6 +99,7 @@ func _ready() -> void:
 	net.refused.connect(_on_refused)
 	net.lobby_changed.connect(_on_lobby)
 	net.notice.connect(pages.lobby.show_notice)
+	net.rematch_changed.connect(_on_rematch)
 	net.gate.players_announced.connect(func(names): hud.names = names)
 	_open("home")
 	if bot:
@@ -105,6 +111,7 @@ func _ready() -> void:
 		_bot_invite = _arg(args, "--invite", "")
 		_bot_accept = "--accept" in args
 		_bot_mode = _arg(args, "--mode", "solo")
+		_bot_rematches = int(_arg(args, "--rematch", "0"))
 		if "--home" in args:  # 停在首頁，只上線等邀請
 			_join()
 		else:
@@ -222,6 +229,10 @@ func _build_ui() -> void:
 		pages[key].back.connect(_open.bind(_parent(key)))
 	result = Result.new()
 	add_child(result)
+	rematch_panel = Rematch.new()
+	add_child(rematch_panel)
+	rematch_panel.again.connect(func(serial): net.rematch.rpc_id(1, serial, true))
+	rematch_panel.leave.connect(_leave_result)
 	popup = Invite.new()
 	add_child(popup)
 	meter = PerfMeter.new()
@@ -297,6 +308,7 @@ func _open(page: String) -> void:
 		_want_lobby = false
 	for key in pages:
 		pages[key].visible = key == page
+	rematch_panel.visible = false
 	arena.visible = false
 	arena.reset()
 	if page != "dojo":  # 離開對戰或招式示範就釋放角色圖集
@@ -326,7 +338,11 @@ func _notification(what: int) -> void:
 	elif what in [NOTIFICATION_APPLICATION_RESUMED, NOTIFICATION_APPLICATION_FOCUS_IN]:
 		Audio.set_background(get_tree(), false)
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST:  # Android 返回鍵
-		if popup != null and popup.visible or screen in ["match", "result"]:
+		if popup != null and popup.visible or screen == "match":
+			return
+		if screen == "result":
+			if rematch_panel.visible:
+				_leave_result()
 			return
 		if screen == "home":
 			get_tree().quit()
@@ -548,6 +564,7 @@ func _on_ended(winner: int, reason: String, state: Dictionary) -> void:
 	live = null
 	hold.reset()
 	music.play("")  # 讓勝負的聲音聽得清楚
+	_rematch = {}
 	pad.visible = false
 	pad.clear()
 	emote.reset()
@@ -575,9 +592,45 @@ func _on_ended(winner: int, reason: String, state: Dictionary) -> void:
 		await result.finished
 	if screen != "result" or _round != ended_round:
 		return
+	if not _rematch.is_empty():  # 可以再戰：演出停在最後一格，上面疊再戰面板
+		rematch_panel.open(winner, side, last_shot.chars, hud.names, _rematch)
+		_after_rematch_change()
+		return
+	if screen != "result" or _round != ended_round:
+		return
+	_leave_result(reason)
+
+func _on_rematch(info: Dictionary) -> void:
+	if screen != "result":
+		return
+	if info.has("closed"):
+		_rematch.closed = info.closed
+	else:
+		_rematch = info
+	if rematch_panel.visible:
+		rematch_panel.update(info)
+		_after_rematch_change()
+
+# 對方不打了：讓人看一下原因，再回大廳
+func _after_rematch_change() -> void:
+	if bot:
+		_bot_result()
+		return
+	if not _rematch.has("closed"):
+		return
+	var ended_round := _round
+	await get_tree().create_timer(2.5).timeout
+	if screen == "result" and _round == ended_round:
+		_leave_result(_rematch.closed)
+
+func _leave_result(note := "") -> void:
+	if not _rematch.is_empty() and not _rematch.has("closed") and net.online:
+		net.rematch.rpc_id(1, _rematch.serial, false)
+		net.flush()
+	_rematch = {}
 	_open("lobby" if net.online else "home")
-	if not reason.is_empty():
-		pages.lobby.show_notice(reason)
+	if not note.is_empty():
+		pages.lobby.show_notice(note)
 	if bot:
 		print("test: back in lobby")
 		_quit()
@@ -646,6 +699,20 @@ func _reconnect(now: int) -> void:
 		_join()
 
 # ---- 自動化測試 ----
+
+# 結算面板：還有次數就按再戰，否則回大廳
+func _bot_result() -> void:
+	if _rematch.has("closed"):
+		_leave_result()
+	elif _rematch.mine or _bot_voted == _rematch.serial:  # 按過了，等對手
+		return
+	elif _bot_rematches <= 0:
+		_leave_result()
+	else:
+		_bot_rematches -= 1
+		_bot_voted = _rematch.serial
+		print("test: rematch records=%s" % [_rematch.records])
+		net.rematch.rpc_id(1, _rematch.serial, true)
 
 # 先停掉聲音、讓音訊執行緒放手再結束，引擎才不會回報資源沒釋放
 func _quit() -> void:
