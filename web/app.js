@@ -170,6 +170,7 @@ function showState(msg) {
     view.cast = cast.join();
     keepAtlases(cast);
     warmFx(cast);
+    ["range", "power", "invincible", "beam"].forEach(itemImage);  // 先載好，道具第一次出現才不會閃出替代圖
     castSounds(cast, msg.stage);
   }
   for (let i = 0; i < 2; i++) {  // 出招的人畫在前面，拳腳才不會被對手擋住
