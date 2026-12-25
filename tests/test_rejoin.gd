@@ -100,6 +100,7 @@ class Client:
 	var ends := []       # [winner, reason, state]
 	var lost := 0
 	var away_sim: Array = []
+	var play := Callable()  # 換一種打法；沒給就用下面的 bits()
 
 	func join() -> void:
 		net.join(address, port)
@@ -112,7 +113,7 @@ class Client:
 				live = null)  # 座位沒了
 		net.notice.connect(func(t): notices.append(t))
 		net.refused.connect(func(t): refusals.append(t))
-		net.match_started.connect(func(side, chars, _stage, items): live = ClientMatch.new(side, chars, items))
+		net.match_started.connect(func(side, chars, _stage, items): live = ClientMatch.new(side, chars, items, net.computers))
 		net.match_suspended.connect(func(away, left, chances):
 			suspends.append([away, left, chances])
 			if live != null:
@@ -138,6 +139,8 @@ class Client:
 
 	# 0 號走近後連續出招，1 號偶爾前進
 	func bits() -> int:
+		if play.is_valid():
+			return play.call()
 		var f: int = live.session.frame
 		if live.side != 0:
 			return Sim.RIGHT if f % 90 < 12 else 0

@@ -317,6 +317,8 @@ func step(inputs: Array) -> void:
 			fighters[i].t += 1
 			fighters[i].frozen = 0
 			_physics(i)
+		if melee():
+			_push_back()
 		if pause == 0:
 			_next_round()
 		return

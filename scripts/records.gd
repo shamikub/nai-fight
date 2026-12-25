@@ -24,9 +24,9 @@ func open(path: String) -> bool:
 func of(id: String) -> Array:
 	return _table.get(id, [0, 0, 0]).duplicate()
 
-# 一場比賽的結果。ids 依 side 順序；winner 是 0、1 或 -1（平手）
+# 一場比賽的結果。ids 依 side 順序；winner 是贏的座位或 -1（平手）；大亂鬥沒贏的都算敗
 func add(ids: Array, winner: int) -> void:
-	for side in 2:
+	for side in ids.size():
 		if not _table.has(ids[side]) and _table.size() >= MAX_PLAYERS:
 			continue
 		var row := of(ids[side])

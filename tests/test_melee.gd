@@ -395,6 +395,34 @@ func _test_state() -> void:
 			again.step(row[0])
 			same = same and again.checksum() == row[1]
 		check(same, "讀回第 1000 tick 重算 2000 tick，checksum 都相同（道具%s）" % ("開" if item_seed else "關"))
+	# 像回滾那樣：先用猜錯的輸入往前算 8 格，再讀檔重算。save_state() 以外不能偷留東西
+	var bad := 0
+	for g in 8:
+		var clean := Sim.new(["ba", "wa", "shi"], g)
+		var rolled := Sim.new(["ba", "wa", "shi"], g)
+		var bots := range(3).map(func(i): return Bot.new("hard", g * 3 + i, i))
+		while clean.winner == -2:
+			var bits := bots.map(func(b): return b.bits(clean))
+			if clean.time_left % 6 == 0 or clean.pause % 6 == 1:
+				var before := rolled.save_state()
+				for k in 8:
+					rolled.step([bits[1], 0, bits[0]])
+				rolled.load_state(before)
+			clean.step(bits)
+			rolled.step(bits)
+			if clean.checksum() != rolled.checksum():
+				bad += 1
+				break
+	check(bad == 0, "猜錯再重算，結果和沒猜錯過一樣（%d 場不同）" % bad)
+	# 回合結束的停頓中，有人被推到牆邊：推不動的距離當場算完，不能留到下一回合
+	var wall := stand([90, 200, 900])
+	wall.fighters[0].merge({"push": -300 * SUB, "recoil": true, "by": 1}, true)
+	drop(wall, [2])
+	wall.fighters[0].hp = 0
+	wall.step(STILL)
+	wall.fighters[0].merge({"push": -300 * SUB, "recoil": true, "by": 1}, true)
+	run(wall, STILL, 5)
+	check(wall.pause > 0 and wall._owed.is_empty(), "停頓中的推擠不會留到下一回合")
 	var one := Sim.new(["dan", "wa", "shu"])
 	for key in Sim.MELEE_KEYS:
 		var before := one.checksum()
