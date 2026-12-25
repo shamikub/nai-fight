@@ -74,7 +74,7 @@ func _fight(session: RefCounted, recorder: RefCounted) -> void:
 		elif session.frame % 7 == 4:
 			held = held.map(func(b): return b if b & Sim.BUTTON_MASK == 0 else 0)
 		session.tick(held[0])
-		session.receive(session.remote.size(), PackedByteArray([held[1]]), session.local.size(), 0)
+		session.receive(1, session.remotes[1].size(), PackedByteArray([held[1]]), session.local.size(), 0)
 		recorder.follow(session)
 
 func _frames(n: int) -> void:

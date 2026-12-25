@@ -13,7 +13,7 @@ const SpectateFeed := preload("res://scripts/spectate_feed.gd")
 const Emote := preload("res://scripts/ui/emote.gd")
 const ServerStats := preload("res://scripts/server_stats.gd")
 const DEFAULT_PORT := 7777
-const PROTOCOL := 14
+const PROTOCOL := 15
 const STAGES := 3
 # 斷線重連：對戰中斷線先暫停、保留座位給同一把金鑰，超時才判輸
 const SILENCE_PAUSE_MS := 2000  # 對戰中這麼久沒送輸入就暫停
@@ -41,7 +41,7 @@ const IN_RING := "請先離開擂台"
 
 signal status(text: String)
 signal match_started(side: int, chars: Array, stage: int, items: int)  # items：道具順序的種子，0 = 沒有道具
-signal inputs_received(first: int, inputs: PackedByteArray, has: int, advantage: int)
+signal inputs_received(seat: int, first: int, inputs: PackedByteArray, has: int, advantage: int)
 signal state_corrected(frame: int, state: Dictionary)
 signal match_ended(winner: int, reason: String, state: Dictionary)
 signal match_suspended(away: int, left_ms: int, chances: Array)
@@ -311,7 +311,7 @@ func find_match(on: bool, mode := "solo", items := true) -> void:
 	if not on:
 		_stop_waiting(id)
 	elif other != 0 and other != id:
-		_start(other, id, mode, items)
+		_start([other, id], mode, items)
 		return
 	elif _invite_of(id) == 0:
 		_stop_waiting(id)
@@ -342,7 +342,7 @@ func invite_player(target: int, mode: String, items := true) -> void:
 	var mine := _invite_of(id)
 	if mine != 0:
 		if invites[mine].from == target and invites[mine].mode == mode and invites[mine].items == items:  # 同時互邀、選的都一樣：直接開始
-			_start(target, id, mode, items)
+			_start([target, id], mode, items)
 		else:
 			_say(id, "請先回覆或取消目前的邀請")
 		return
@@ -365,7 +365,7 @@ func answer_invite(serial: int, yes: bool) -> void:
 		return
 	var from: int = invites[serial].from
 	if yes:
-		_start(from, id, invites[serial].mode, invites[serial].items)
+		_start([from, id], invites[serial].mode, invites[serial].items)
 		return
 	invites.erase(serial)
 	_say(from, "%s 拒絕了邀請" % gate.players[id].name)
@@ -386,16 +386,15 @@ func _invite_of(id: int) -> int:
 			return serial
 	return 0
 
-# first 是 0 號位（邀請者），雙方各用自己在大廳選的角色
-func _start(first: int, second: int, mode := "solo", items := true, ring := 0) -> Dictionary:
-	var peers := [first, second]
+# peers 依座位順序（邀請者是 0 號位），各用自己在大廳選的角色
+func _start(peers: Array, mode := "solo", items := true, ring := 0) -> Dictionary:
 	for id in peers:
 		invites.erase(_invite_of(id))
 		_stop_waiting(id)
 	if games.size() >= max_matches:
 		for id in peers:
 			_say(id, "目前對戰場次已滿（%d 場），請稍後再試" % max_matches)
-		_close_rematch(first, "目前對戰場次已滿")
+		_close_rematch(peers[0], "目前對戰場次已滿")
 		_push_lobby()
 		return {}
 	for id in peers:
@@ -409,15 +408,16 @@ func _start(first: int, second: int, mode := "solo", items := true, ring := 0) -
 	_stage = (_stage + 1) % STAGES
 	var now := Time.get_ticks_msec()
 	_match_serial += 1
-	var m := {"match": Match.new(sim), "peers": peers, "mode": mode, "items": items, "id": _match_serial, "chars": chars,
-		"told": {}, "seen": [now, now], "heard": [false, false], "stage": _stage,
-		"away": [0, 0], "until": [0, 0], "drops": [0, 0], "used": [0, 0], "epoch": 0, "go_at": 0,
-		"emoted": [-EMOTE_GAP_MS, -EMOTE_GAP_MS], "ring": ring, "fed": 0, "watchers": {},
+	var each := func(value): return peers.map(func(_p): return value)  # 每個座位一格
+	var m := {"match": Match.new(sim, peers.size()), "peers": peers.duplicate(), "mode": mode, "items": items, "id": _match_serial, "chars": chars,
+		"told": {}, "seen": each.call(now), "heard": each.call(false), "stage": _stage,
+		"away": each.call(0), "until": each.call(0), "drops": each.call(0), "used": each.call(0), "epoch": 0, "go_at": 0,
+		"emoted": each.call(-EMOTE_GAP_MS), "ring": ring, "fed": 0, "watchers": {},
 		"who": peers.map(func(p): return gate.players[p].id if gate.players.has(p) else ""),
 		"names": peers.map(func(p): return gate.players[p].name if gate.players.has(p) else "")}
 	games[m.id] = m
 	gate.announce(peers)
-	for side in 2:
+	for side in peers.size():
 		matches[peers[side]] = m
 		started.rpc_id(peers[side], side, chars, _stage, item_seed)
 	_pace()
@@ -484,9 +484,9 @@ func _expire_invites() -> void:
 	if not expired.is_empty():
 		_push_lobby()
 
-# 收到就轉給對手，不等伺服器的 tick
+# 收到就轉給其他人，不等伺服器的 tick。acks、advantages 依座位：已收到他幾個 frame、領先他幾個 frame
 @rpc("any_peer", "call_remote", "unreliable")
-func send_input(at_epoch: int, first: int, bits: PackedByteArray, ack: int, advantage: int) -> void:
+func send_input(at_epoch: int, first: int, bits: PackedByteArray, acks: PackedInt32Array, advantages: PackedInt32Array) -> void:
 	if not multiplayer.is_server():
 		return
 	var id := multiplayer.get_remote_sender_id()
@@ -501,11 +501,17 @@ func send_input(at_epoch: int, first: int, bits: PackedByteArray, ack: int, adva
 	if at_epoch != m.epoch:  # 暫停前送出、晚到的封包
 		return
 	m.heard[side] = true
-	if m.away[1 - side] != 0:  # 暫停中：只當作「我還在」
+	if _away_mask(m) != 0:  # 暫停中：只當作「我還在」
 		return
-	var out: Array = m.match.receive(side, first, bits, ack, advantage)
-	relay.rpc_id(m.peers[1 - side], m.epoch, out[0], out[1], out[2], out[3])
+	m.match.receive(side, first, bits, acks)
+	for other in m.peers.size():
+		if other != side and m.peers[other] != 0:
+			_relay(m, side, other, advantages[other] if other < advantages.size() else 0)
 	_behind[m.id] = m
+
+func _relay(m: Dictionary, from: int, to: int, advantage: int) -> void:
+	var out: Array = m.match.packet(from, to)
+	relay.rpc_id(m.peers[to], m.epoch, from, out[0], out[1], out[2], advantage)
 
 # 這一圈收到的輸入都轉出去之後，才跑權威模擬
 func _simulate() -> void:
@@ -519,8 +525,8 @@ func _simulate() -> void:
 		m.match.advance()
 		if stats.on():
 			stats.simulated(Time.get_ticks_usec() - start, m.match.frame - before)
-		for i in 2:
-			_correct(m, i)
+		for side in m.peers.size():
+			_correct(m, side)
 		if m.match.sim.winner != -2:
 			_finish(m, m.match.sim.winner, "")
 
@@ -621,7 +627,7 @@ func _physics_process(_delta: float) -> void:
 		return
 	var now := Time.get_ticks_msec()
 	for m in games.values():
-		for side in 2:
+		for side in m.peers.size():
 			if games.has(m.id) and m.away[side] == 0 and now - m.seen[side] > (SILENCE_PAUSE_MS if m.heard[side] else FIRST_INPUT_MS):
 				_drop(m, side)
 		if games.has(m.id):
@@ -637,7 +643,7 @@ func _physics_process(_delta: float) -> void:
 			if m.id % SPECTATE_EVERY == _ticks % SPECTATE_EVERY:
 				feed.state(m.id, m.names, m.stage, m.match.sim, _hold_of(m, now))
 
-# 觀戰用的暫停狀態：[斷線的人（bit 0/1）, 剩幾毫秒]；沒暫停回傳 []
+# 觀戰用的暫停狀態：[斷線的人（每個座位一個 bit）, 剩幾毫秒]；沒暫停回傳 []
 func _hold_of(m: Dictionary, now: int) -> Array:
 	var away := _away_mask(m)
 	if away != 0:
@@ -645,12 +651,15 @@ func _hold_of(m: Dictionary, now: int) -> Array:
 	return [0, m.go_at - now] if m.go_at > now else []
 
 func _away_mask(m: Dictionary) -> int:
-	return int(m.away[0] != 0) | int(m.away[1] != 0) << 1
+	var mask := 0
+	for side in m.away.size():
+		mask |= int(m.away[side] != 0) << side
+	return mask
 
 # 最早到期的那個時限
 func _deadline(m: Dictionary) -> int:
 	var at := []
-	for side in 2:
+	for side in m.away.size():
 		if m.away[side] != 0:
 			at.append(m.until[side])
 	return at.min()
@@ -685,7 +694,7 @@ func _rejoin(m: Dictionary, side: int, id: int) -> void:
 	m.peers[side] = id
 	matches[id] = m
 	m.told.erase(id)
-	if m.away[1 - side] != 0:  # 對手還沒回來：先把場面交給他，等著
+	if _away_mask(m) & ~(1 << side) != 0:  # 還有人沒回來：先把場面交給他，等著
 		_send_match(m, side, 0)
 	_back(m, side)
 
@@ -696,7 +705,7 @@ func _back(m: Dictionary, side: int) -> void:
 	m.seen[side] = now
 	m.heard[side] = false
 	print("match %d back side=%d away=%dms" % [m.id, side, m.used[side]])
-	if m.away[1 - side] != 0:
+	if _away_mask(m) != 0:
 		_tell_suspend(m)
 		return
 	_resume(m)
@@ -712,9 +721,9 @@ func _resume(m: Dictionary) -> void:
 	m.epoch += 1
 	var now := Time.get_ticks_msec()
 	m.go_at = now + resume_ms
-	m.seen = [now, now]
-	m.heard = [false, false]
-	for side in 2:
+	m.seen.fill(now)
+	m.heard.fill(false)
+	for side in m.peers.size():
 		_send_match(m, side, resume_ms)
 	m.watchers.clear()  # 輸入重排過：排隊的人重新拿一次狀態
 
@@ -725,7 +734,7 @@ func _send_match(m: Dictionary, side: int, countdown_ms: int) -> void:
 
 func _tell_suspend(m: Dictionary) -> void:
 	var left := maxi(0, _deadline(m) - Time.get_ticks_msec())
-	var chances := [MAX_DROPS - m.drops[0], MAX_DROPS - m.drops[1]]
+	var chances: Array = m.drops.map(func(n): return MAX_DROPS - n)
 	for id in m.peers:
 		if id != 0 and _reachable(id):
 			suspend_match.rpc_id(id, _away_mask(m), left, chances)
@@ -823,7 +832,7 @@ func rematch(serial: int, yes: bool) -> void:
 		return  # 重複按不再回送
 	offer.yes[offer.peers.find(id)] = true
 	if offer.yes[0] and offer.yes[1]:
-		_start(offer.peers[0], offer.peers[1], offer.mode, offer.items)
+		_start(offer.peers, offer.mode, offer.items)
 	else:
 		_send_rematch(offer)
 
@@ -940,7 +949,7 @@ func _ring_start() -> void:
 		if first == 0 or second == 0 or games.size() >= max_matches:  # 場次滿了：稍後再試，不洗版
 			ring.next_at = now + rings.first_ms
 			continue
-		ring.match = _start(first, second, "solo", ring.items, ring.id).id
+		ring.match = _start([first, second], "solo", ring.items, ring.id).id
 
 func _ring_feed(m: Dictionary, now: int) -> void:
 	var ring: Dictionary = rings.rings.get(m.ring, {})
@@ -1010,10 +1019,10 @@ func notify_text(text: String) -> void:
 	notice.emit(text)
 
 @rpc("authority", "call_remote", "unreliable")
-func relay(at_epoch: int, first: int, bits: PackedByteArray, has: int, advantage: int) -> void:
+func relay(at_epoch: int, seat: int, first: int, bits: PackedByteArray, has: int, advantage: int) -> void:
 	_silent = 0.0
 	if at_epoch == epoch:
-		inputs_received.emit(first, bits, has, advantage)
+		inputs_received.emit(seat, first, bits, has, advantage)
 
 @rpc("authority", "call_remote", "reliable")
 func corrected(at: int, state: Dictionary) -> void:

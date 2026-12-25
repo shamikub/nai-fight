@@ -233,7 +233,7 @@ func test_missing_tail(_unused: RefCounted) -> void:
 			session.tick(Sim.PUNCH if f % 20 < 3 else 0)
 			server_sim.step(both)
 			if f < 2 or guess_right:
-				session.receive(f, PackedByteArray([0]), session.local.size(), 0)
+				session.receive(1, f, PackedByteArray([0]), session.local.size(), 0)
 			f += 1
 			rec.follow(session)
 		if not guess_right:

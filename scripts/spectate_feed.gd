@@ -70,7 +70,7 @@ func end(id: int, names: Array, stage: int, sim: RefCounted, winner: int, reason
 # 每場每秒要做 30 次；JSON.stringify 整包很慢，所以欄位固定的部分直接填進範本。
 static func message(id: int, names: Array, stage: int, sim: RefCounted, winner: int, reason: Variant = null, hold := []) -> String:
 	var fighters := []
-	for i in 2:
+	for i in sim.fighters.size():
 		var f: Dictionary = sim.fighters[i]
 		var mv: Dictionary = sim.move(i, f.act)
 		var values := []
@@ -80,8 +80,8 @@ static func message(id: int, names: Array, stage: int, sim: RefCounted, winner: 
 			values.append(f[key] / sim.SUB)
 		values.append_array([0 if mv.is_empty() else f.t, f.act, f.shot, f.shot_by, f.buff, f.shot_buff, mv.get("id", "")])
 		fighters.append(_template % values)
-	return '{"m":%d,"names":%s,"stage":%d,"s":{"chars":%s,"teams":%s,"f":[%s,%s],"time":%d,"winner":%d,"round":%d,"freeze":%d,"pause":%d,"need":%d,"item":{"kind":"%s","phase":%d,"x":%d,"t":%d}}%s}' % [
-		id, JSON.stringify(names), stage, JSON.stringify(sim.chars), JSON.stringify(sim.teams), fighters[0], fighters[1],
+	return '{"m":%d,"names":%s,"stage":%d,"s":{"chars":%s,"teams":%s,"f":[%s],"time":%d,"winner":%d,"round":%d,"freeze":%d,"pause":%d,"need":%d,"item":{"kind":"%s","phase":%d,"x":%d,"t":%d}}%s}' % [
+		id, JSON.stringify(names), stage, JSON.stringify(sim.chars), JSON.stringify(sim.teams), ",".join(fighters),
 		sim.time_left, winner, sim.round_no, sim.freeze, sim.pause, sim.rounds_to_win,
 		sim.item.kind, sim.item.phase, sim.item.x / sim.SUB, sim.item.t,
 		("" if hold.is_empty() else ',"hold":[%d,%d]' % hold) + ("" if reason == null else ',"end":' + JSON.stringify(reason))]

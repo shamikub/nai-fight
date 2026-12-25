@@ -724,9 +724,9 @@ func _show(shot: Dictionary) -> void:
 	arena.show_state(shot)
 	hud.show_state(shot)
 
-func _on_inputs(first: int, inputs: PackedByteArray, has: int, advantage: int) -> void:
+func _on_inputs(seat: int, first: int, inputs: PackedByteArray, has: int, advantage: int) -> void:
 	if live != null:
-		live.session.receive(first, inputs, has, advantage)
+		live.session.receive(seat, first, inputs, has, advantage)
 
 func _on_corrected(at: int, state: Dictionary) -> void:
 	if live != null:

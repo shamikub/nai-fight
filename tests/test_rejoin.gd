@@ -122,9 +122,9 @@ class Client:
 				live = ClientMatch.new(info.side, info.chars)
 			live.resume(info, Time.get_ticks_msec())
 			resumes.append({"info": info, "sum": live.session.sim.checksum()}))
-		net.inputs_received.connect(func(first, bits, has, advantage):
+		net.inputs_received.connect(func(seat, first, bits, has, advantage):
 			if live != null:
-				live.session.receive(first, bits, has, advantage))
+				live.session.receive(seat, first, bits, has, advantage))
 		net.state_corrected.connect(func(at, state):
 			if live != null:
 				live.session.resync(at, state))
@@ -309,8 +309,8 @@ func run() -> void:
 func test_protocol() -> void:
 	var names: Array = Net.new().get_script().get_rpc_config().keys().map(func(n): return String(n))
 	names.sort()
-	check(Net.PROTOCOL == 14 and names.find("enter_lobby") == 4 and names.find("refuse") == 11,
-		"協定 14；舊版看得到「請更新」（enter_lobby=%d refuse=%d）" % [names.find("enter_lobby"), names.find("refuse")])
+	check(Net.PROTOCOL == 15 and names.find("enter_lobby") == 4 and names.find("refuse") == 11,
+		"協定 15；舊版看得到「請更新」（enter_lobby=%d refuse=%d）" % [names.find("enter_lobby"), names.find("refuse")])
 
 func test_three_seconds(a: Client, b: Client) -> void:
 	print("== 斷線 3 秒接回並打完")
