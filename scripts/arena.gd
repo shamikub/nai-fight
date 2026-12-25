@@ -17,6 +17,8 @@ const TURN_TIME := 0.12
 # 揮拳那格拳頭前緣的位置（相對腳底，面向右）；沒寫的角色用判定框前端
 const FIST := {"wa": Vector2(118, -153), "xiao": Vector2(106, -68), "shu": Vector2(106, -76), "dan": Vector2(116, -96)}
 
+signal struck(target: int, kind: String)  # 震動用。kind：hit、heavy、block、broken、ko
+
 var snap: Dictionary = {}
 var side := 0
 var stage := 0
@@ -121,16 +123,19 @@ func show_state(new_snap: Dictionary) -> void:
 			var lost: int = p.hp - f.hp
 			if f.act == "block":
 				_fx.impact(at + Vector2(f.face * 55, 0), CYAN, false)
+				struck.emit(i, "block")
 				_shake = maxf(_shake, 3.0)
 			else:
 				var heavy := lost >= 10
 				_fx.impact(at + Vector2(f.face * 48, randf_range(-14, 14)), COLORS[foe], heavy)
 				_fx.add("text", at + Vector2(-20, -90), Color.WHITE, 30 + lost, 0.7, Vector2(randf_range(-40, 40), -260), lost)
+				struck.emit(i, "heavy" if heavy else "hit")
 				_shake = maxf(_shake, minf(lost * 0.5, 9.0))
 				_hurt_flash[i] = 0.16
 		if f.act == "broken" and p.act != "broken":  # 破防
 			_fx.impact(at + Vector2(f.face * 40, 0), Color.WHITE, true)
 			sfx.voice(foe_code(i), "hit_h")
+			struck.emit(i, "broken")
 			_shake = maxf(_shake, 8.0)
 		if f.shot_t == 0 and p.shot_t > 0 and f.hp == p.hp:  # 飛行道具消散（打中時另有打擊特效）
 			_fx.impact(Vector2(p.shot_x + p.shot_dir * 60, FLOOR - 100), COLORS[snap.chars[i]], false)
@@ -152,6 +157,7 @@ func show_state(new_snap: Dictionary) -> void:
 			sfx.play("go")
 	if snap.round == _prev.round and snap.pause > 0 and _prev.pause == 0 or snap.winner != -2 and _prev.winner == -2:
 		sfx.play("ko")
+		struck.emit(side, "ko")
 		_shake = 12.0
 	if snap.freeze == 0 and _prev.freeze > 0:
 		sfx.play("go")
