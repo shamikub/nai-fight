@@ -2,7 +2,7 @@
 extends "res://scripts/ui/screen.gd"
 
 const Sim := preload("res://scripts/sim.gd")
-const LOGO := preload("res://assets/app/logo.png")
+const LOGO := "res://assets/app/logo.png"  # 用到才讀：伺服器映像沒有圖片
 
 signal battle
 signal open_settings
@@ -28,7 +28,7 @@ func _ready() -> void:
 	super()
 	_stage = _layer(_draw_stage)
 	var logo := TextureRect.new()  # 原圖 1024x384，四周是透明邊
-	logo.texture = LOGO
+	logo.texture = Kit.image(LOGO)
 	logo.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	logo.mouse_filter = MOUSE_FILTER_IGNORE
 	logo.position = Vector2(400, -4)
