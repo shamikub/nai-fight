@@ -1,4 +1,4 @@
-# 連線訊息（協定版本 10）
+# 連線訊息（協定版本 11）
 
 手機和瀏覽器連同一台遊戲伺服器、進同一個大廳。**兩種傳輸走同一套訊息、同一套身分驗證**，差別只在最底層。
 程式：`scripts/net.gd`（訊息）、`scripts/auth/gate.gd`（驗證）、`scripts/server_peer.gd`（伺服器同時收兩種傳輸）。
@@ -61,6 +61,8 @@ Godot 用「方法名稱排序後的位置」當 RPC 編號。**`net.gd` 新增�
 | `answer_invite(serial: int, yes: bool)` | reliable | 回覆指定編號的邀請；接受就立刻開打 |
 | `cancel_invite(serial: int)` | reliable | 取消自己送出的邀請 |
 | `find_match(on: bool, mode: String)` | reliable | 快速配對排隊／取消，只配同一模式 |
+| `rematch(serial: int, yes: bool)` | reliable | 打完後要不要再戰；編號不是目前這次的就忽略 |
+| `send_emote(emote: int)` | reliable | 對戰中嗆聲，送台詞編號。每人 2.5 秒最多一次，太快或編號不存在就忽略 |
 | `send_input(epoch, first, bits, ack, advantage)` | unreliable | 對戰輸入，每 tick 一次（暫停中也要送，代表人還在），見下 |
 | `report_checksum(frame: int, sum: int)` | reliable | 某個 frame 算完的 checksum |
 | `ping(sent: int)` | unreliable | 每 0.5 秒一次；`sent` 是自己的時間，伺服器原樣送回 |
@@ -77,11 +79,13 @@ Godot 用「方法名稱排序後的位置」當 RPC 編號。**`net.gd` 新增�
 | `relay(epoch, first, bits, has, advantage)` | unreliable | 對手的輸入，伺服器收到就轉 |
 | `corrected(frame: int, state: Dictionary)` | reliable | checksum 不一致時，下發該 frame 的完整狀態 |
 | `ended(winner: int, reason: String, state: Dictionary)` | reliable | 結束。`winner` 是 0、1 或 -1（平手）；`reason` 空字串代表正常打完 |
+| `rematch_state(info: Dictionary)` | reliable | 再戰狀態，見第 6 節 |
+| `show_emote(side: int, emote: int)` | reliable | 某一方嗆聲，雙方都會收到（含自己） |
 | `pong(sent: int)` | unreliable | 回應 `ping` |
 | `suspend_match(away: int, left_ms: int, chances: Array)` | reliable | 暫停。`away` 的 bit 0/1 是哪一方不在；`chances` 是雙方各還能斷線幾次 |
 | `resume_match(info: Dictionary)` | reliable | 接回。`info`：`side, chars, stage, names, epoch, frame, state, countdown_ms` |
 
-`players`：`[[peer id, 暱稱, 玩家 ID 前 6 碼, 對戰中, 頭貼], …]`，包含自己。
+`players`：`[[peer id, 暱稱, 玩家 ID 前 6 碼, 忙線, 頭貼, [勝, 敗, 平]], …]`，包含自己。忙線＝對戰中或在等再戰。
 
 `me`：`{"id", "char", "partner", "avatar", "waiting", "invite"}`。`invite` 沒有時是 `{}`，有時是
 `{"serial", "incoming"（別人邀我）, "name", "tag", "mode", "avatar", "left_ms"}`。
@@ -113,3 +117,11 @@ Godot 用「方法名稱排序後的位置」當 RPC 編號。**`net.gd` 新增�
   判決時不在線上的人，60 秒內連回來會收到 `notify_text`。
 - **客戶端**：對戰中 3 秒沒收到 `pong` 或 `relay` 就放棄這條連線重連（換網路時舊連線不會自己好）；15 秒連不回來回首頁。
 - 觀戰快照暫停中多一欄 `hold: [away, 剩餘毫秒]`，恢復倒數是 `[0, 剩餘毫秒]`。
+
+## 6. 再戰與戰績
+
+- 正常打完、雙方都還在線上時，伺服器緊接著 `ended` 送 `rematch_state`：
+  `{"serial", "mine"（自己按了）, "theirs"（對手按了）, "left_ms", "records": [自己, 對手]}`。25 秒內（含勝負演出）有效。
+- 雙方都回 `rematch(serial, true)` 就用同樣的座位、模式開下一場。任一方拒絕、離線、去邀別人或排隊、逾時、或場次已滿，
+  還在等的人收到 `{"closed": 原因}`。
+- 戰績以玩家 ID 記 `[勝, 敗, 平]`，存在玩家資料旁邊的 `records.json`。斷線判決也算勝敗。

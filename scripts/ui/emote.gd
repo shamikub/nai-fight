@@ -19,6 +19,7 @@ var _bubbles := {}               # side -> [台詞編號, 消失時間]
 func _init() -> void:
 	size = Vector2(Kit.W, Kit.H)
 	mouse_filter = MOUSE_FILTER_IGNORE
+	z_index = 3  # 蓋過場上的箭頭（2），但在暫停畫面（5）下面
 
 static func option_rect(i: int) -> Rect2:
 	return Rect2(396 + i * 124, 564, 116, 62)  # 夾在搖桿和技1 之間

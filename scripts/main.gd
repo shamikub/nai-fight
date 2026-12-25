@@ -162,7 +162,8 @@ func _store() -> void:
 	cfg.set_value("ui", "sfx", sfx_volume)
 	cfg.set_value("ui", "fps", show_fps)
 	cfg.set_value("ui", "vibration", vibration)
-	pad.save_layout(cfg)
+	if pad != null:
+		pad.save_layout(cfg)
 	cfg.save(SETTINGS)
 
 func _set_volume(bus: String, value: float) -> void:
