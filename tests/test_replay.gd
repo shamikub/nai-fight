@@ -123,6 +123,7 @@ func run() -> void:
 	DirAccess.remove_absolute("user://test_replay_players.json")
 	server = node("srv")
 	check(server.start_server(port, port + 1, "*") == OK, "伺服器啟動")
+	server.pick_ms = 0  # 湊到就開打；選角在 test_pick.gd
 	server.resume_ms = 800
 	test_picking()
 	test_melee()

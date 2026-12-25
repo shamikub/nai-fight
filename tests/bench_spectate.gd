@@ -29,6 +29,9 @@ func client(i: int, port: int) -> Node:
 	net.identity = Identity.open("")
 	net.identity.set_nickname("量測%d" % i)
 	net.inputs_received.connect(_on_inputs.bind(i))
+	net.select_changed.connect(func(info):
+		if info.has("serial") and not info.locked[info.side]:
+			net.select_lock.rpc_id(1, info.serial))
 	net.join("127.0.0.1", port)
 	return net
 

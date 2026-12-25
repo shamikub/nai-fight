@@ -1,4 +1,4 @@
-# 連線訊息（協定版本 16）
+# 連線訊息（協定版本 17）
 
 手機和瀏覽器連同一台遊戲伺服器、進同一個大廳。**兩種傳輸走同一套訊息、同一套身分驗證**，差別只在最底層。
 程式：`scripts/net.gd`（訊息）、`scripts/auth/gate.gd`（驗證）、`scripts/server_peer.gd`（伺服器同時收兩種傳輸）。
@@ -22,7 +22,7 @@ Godot 用「方法名稱排序後的位置」當 RPC 編號。**`net.gd` 新增�
 在線人數和同時對戰場數另有上限，兩種傳輸合計（預設 80 人、30 場，見 README）。超過時：
 
 - 人數滿了：`enter_lobby` 收到 `refuse`。同一把金鑰重連不受影響（舊連線會先移出）。
-- 場次滿了：雙方收到 `notify_text`，邀請和排隊取消，不會開打。已經開打的場不受影響。
+- 場次滿了：雙方收到 `notify_text`，邀請和排隊取消，不會開打。正在選角的也算一場。已經開打的場不受影響。
 
 瀏覽器只能用 TCP：網路掉包時後面的訊息要等重送，畫面會比手機容易停頓。手機不受影響，它仍然走 UDP。
 
@@ -72,9 +72,12 @@ Godot 用「方法名稱排序後的位置」當 RPC 編號。**`net.gd` 新增�
 | `set_partner(code)` | reliable | 雙人換角的接替，不能和先發相同 |
 | `set_avatar(code)` | reliable | 頭貼（角色代號） |
 | `invite_player(peer_id: int, mode: String, items: bool)` | reliable | 邀請；`mode` 是 `solo` 或 `duo`，`items` 是要不要道具（用邀請人的設定）。30 秒逾時，每人同時只能牽涉一個邀請 |
-| `answer_invite(serial: int, yes: bool)` | reliable | 回覆指定編號的邀請；接受就立刻開打 |
+| `answer_invite(serial: int, yes: bool)` | reliable | 回覆指定編號的邀請；接受就進選角，見第 6 節 |
 | `cancel_invite(serial: int)` | reliable | 取消自己送出的邀請 |
 | `find_match(on: bool, mode: String, items: bool)` | reliable | 快速配對排隊／取消，只配模式和道具選擇都相同的人 |
+| `select_char(serial: int, lead: String, second: String)` | reliable | 選角中換角色：先發、接替（單挑也要帶，兩隻不能相同）。自己鎖定後忽略 |
+| `select_lock(serial: int)` | reliable | 鎖定，不能反悔；雙方都鎖定就開打 |
+| `select_leave(serial: int)` | reliable | 離開選角，這場取消 |
 | `rematch(serial: int, yes: bool)` | reliable | 打完後要不要再戰；編號不是目前這次的就忽略 |
 | `ring_open(items: bool)` | reliable | 開擂台（自己是第一位），`items` 是這個擂台要不要道具，之後不變。邀請、配對排隊、再戰會一併取消 |
 | `ring_join(ring: int)` | reliable | 加入擂台，排到隊尾；滿了（12 人）或不存在回 `notify_text` |
@@ -103,6 +106,7 @@ Godot 用「方法名稱排序後的位置」當 RPC 編號。**`net.gd` 新增�
 | `relay(epoch, seat: int, first, bits, has, advantage)` | unreliable | `seat` 那個人的輸入，伺服器收到就轉（電腦的由伺服器產生） |
 | `corrected(frame: int, state: Dictionary)` | reliable | checksum 不一致時，下發該 frame 的完整狀態 |
 | `ended(winner: int, reason: String, state: Dictionary)` | reliable | 結束。`winner` 是贏的 side 或 -1（平手）；-3（`OUT`）= 你被淘汰了，其他人還在打；`reason` 空字串代表正常打完 |
+| `select_state(info: Dictionary)` | reliable | 選角狀態，見第 6 節 |
 | `rematch_state(info: Dictionary)` | reliable | 再戰狀態，見第 6 節 |
 | `ring_watch(info: Dictionary)` | reliable | 給排隊的人：目前這場的完整狀態，`{"id", "chars", "stage", "names", "frame", "state"}` |
 | `ring_watch_feed(id, first: int, a: PackedByteArray, b: PackedByteArray, hold: Array)` | reliable | 之後伺服器確定的雙方按鍵（從 `first` 起），每 3 tick 一次；`hold` 同觀戰快照 |
@@ -112,7 +116,7 @@ Godot 用「方法名稱排序後的位置」當 RPC 編號。**`net.gd` 新增�
 | `suspend_match(away: int, left_ms: int, chances: Array)` | reliable | 暫停。`away` 每個 side 一個 bit，1 = 不在；`chances` 是每個 side 還能斷線幾次 |
 | `resume_match(info: Dictionary)` | reliable | 接回。`info`：`side, chars, stage, names, epoch, frame, state, countdown_ms, cpu` |
 
-`players`：`[[peer id, 暱稱, 玩家 ID 前 6 碼, 忙線, 頭貼, [勝, 敗, 平], 在擂台裡, 在房間裡], …]`，包含自己。忙線＝對戰中或在等再戰。
+`players`：`[[peer id, 暱稱, 玩家 ID 前 6 碼, 忙線, 頭貼, [勝, 敗, 平], 在擂台裡, 在房間裡], …]`，包含自己。忙線＝對戰中、選角中或在等再戰。
 
 `me`：`{"id", "char", "partner", "avatar", "waiting", "invite", "rings", "ring", "rooms", "room"}`（擂台見第 7 節、房間見第 8 節）。`invite` 沒有時是 `{}`，有時是
 `{"serial", "incoming"（別人邀我）, "name", "tag", "mode", "items"（有沒有道具）, "avatar", "left_ms"}`。
@@ -147,11 +151,18 @@ Godot 用「方法名稱排序後的位置」當 RPC 編號。**`net.gd` 新增�
 - 道具的狀態（含種子）在 `state` 裡，接回時不用另外送。
 - 觀戰快照暫停中多一欄 `hold: [away, 剩餘毫秒]`，恢復倒數是 `[0, 剩餘毫秒]`。
 
-## 6. 再戰與戰績
+## 6. 選角、再戰與戰績
+
+- 快速配對、接受邀請、雙方都按再戰之後先選角，不會直接開打。擂台和房間沒有這一步，直接送 `started`。
+- 伺服器給雙方送 `select_state`，任何一方換角色或鎖定就再送一次：
+  `{"serial", "side"（自己是哪一邊）, "mode", "items", "left_ms", "locked": [bool, bool], "chars": [[先發, 接替], [先發, 接替]], "names", "records"}`，
+  陣列都依 side 排。對手正在選誰即時看得到。
+- 一開始是各自在大廳選的角色，選角時換的也會記回大廳。有 20 秒，時間到就用當下的角色開打。
+- 雙方都鎖定或時間到就送 `started`。有人離開、斷線，或場次被占滿，還在的人收到 `{"closed": 原因}`，不算勝負。
 
 - 正常打完、雙方都還在線上時，伺服器緊接著 `ended` 送 `rematch_state`：
   `{"serial", "mine"（自己按了）, "theirs"（對手按了）, "left_ms", "records": [自己, 對手]}`。25 秒內（含勝負演出）有效。
-- 雙方都回 `rematch(serial, true)` 就用同樣的座位、模式、道具設定開下一場。任一方拒絕、離線、去邀別人或排隊、逾時、或場次已滿，
+- 雙方都回 `rematch(serial, true)` 就用同樣的座位、模式、道具設定再選一次角、開下一場。任一方拒絕、離線、去邀別人或排隊、逾時、或場次已滿，
   還在等的人收到 `{"closed": 原因}`。
 - 戰績以玩家 ID 記 `[勝, 敗, 平]`，存在玩家資料旁邊的 `records.json`。斷線判決也算勝敗。
 

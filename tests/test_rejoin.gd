@@ -287,6 +287,7 @@ func run() -> void:
 	DirAccess.remove_absolute("user://test_rejoin_players.json")
 	server = node("srv")
 	check(server.start_server(port, port + 1, "*") == OK, "伺服器啟動")
+	server.pick_ms = 0  # 湊到就開打；選角在 test_pick.gd
 	check(server.hold_ms == 10000 and server.MAX_DROPS == 3 and server.away_limit_ms == 20000, "保留 10 秒、每場 3 次、合計 20 秒")
 	server.resume_ms = 800
 
@@ -312,8 +313,8 @@ func run() -> void:
 func test_protocol() -> void:
 	var names: Array = Net.new().get_script().get_rpc_config().keys().map(func(n): return String(n))
 	names.sort()
-	check(Net.PROTOCOL == 16 and names.find("enter_lobby") == 4 and names.find("refuse") == 11,
-		"協定 16；舊版看得到「請更新」（enter_lobby=%d refuse=%d）" % [names.find("enter_lobby"), names.find("refuse")])
+	check(Net.PROTOCOL == 17 and names.find("enter_lobby") == 4 and names.find("refuse") == 11,
+		"協定 17；舊版看得到「請更新」（enter_lobby=%d refuse=%d）" % [names.find("enter_lobby"), names.find("refuse")])
 
 func test_three_seconds(a: Client, b: Client) -> void:
 	print("== 斷線 3 秒接回並打完")
