@@ -5,10 +5,15 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 G=${GODOT:-godot}
 PORT=${PORT:-7788}
+unset NAIJIA_PASSWORD  # 主機上設過的不要影響測試
 export NAIJIA_SPECTATE=localhost:$((PORT + 2))  # 用主機名稱，和 docker compose 走同一段查詢
 "$G" --headless --path . --import >/dev/null 2>&1
 "$G" --headless --path . --script tests/test_sim.gd
 "$G" --headless --path . --script tests/test_rejoin.gd
+"$G" --headless --path . --script tests/test_password.gd
+ui_home=$(mktemp -d)  # 這個測試會改設定，不要動到自己的
+XDG_DATA_HOME=$ui_home "$G" --headless --path . --script tests/test_password_ui.gd
+rm -r "$ui_home"
 "$G" --headless --path . --script tests/test_pad.gd
 "$G" --headless --path . --script tests/test_net.gd
 "$G" --headless --path . --script tests/test_sprites.gd

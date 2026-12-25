@@ -4,5 +4,6 @@ build/
 *.idsig
 *.keystore
 /certs/
+.env
 
 __pycache__/
