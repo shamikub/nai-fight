@@ -36,12 +36,17 @@ var _since_skip := 0
 var _drift := 0.0            # 雙方領先量的差，平滑過，避免抖動造成誤判
 var _pending := 0
 
-func _init(new_sim: RefCounted, new_side: int) -> void:
+# base：斷線接回時，new_sim 已經是第幾個 frame 的狀態（和伺服器的 Match.restart 對應）
+func _init(new_sim: RefCounted, new_side: int, base := 0) -> void:
 	sim = new_sim
 	side = new_side
-	local.resize(INPUT_DELAY)
-	remote.resize(INPUT_DELAY)
-	peer_has = INPUT_DELAY
+	frame = base
+	local.resize(base + INPUT_DELAY)
+	local.fill(0)
+	remote = local.duplicate()
+	peer_has = base + INPUT_DELAY
+	_used.resize(base)
+	_next_check = (base / CHECK_EVERY + 1) * CHECK_EVERY
 
 # 每個 tick 呼叫一次。回傳 false 代表這個 tick 沒有前進（在等對手）。
 func tick(bits: int) -> bool:

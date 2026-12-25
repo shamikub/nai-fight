@@ -1,5 +1,6 @@
 # 大廳：名單、邀請、接受、拒絕、逾時、取消、忙線、互邀、斷線、冒用。
 # 在同一個行程開一台伺服器和多個客戶端，實際走 UDP。
+# 加 -- --mixed：伺服器同時收 WebSocket，客戶端輪流用兩種傳輸（手機和瀏覽器在同一個大廳）。
 extends SceneTree
 
 const Net := preload("res://scripts/net.gd")
@@ -9,6 +10,7 @@ var failures := 0
 var port := 20000 + randi() % 20000
 var server: Node
 var count := 0
+var mixed := "--mixed" in OS.get_cmdline_user_args()
 
 class Client:
 	var net: Node
@@ -68,7 +70,10 @@ func connect_client(nickname: String, character := "xiao", identity: RefCounted 
 	c.net.gate.players_announced.connect(func(n): c.names = n)
 	c.net.match_ended.connect(func(w, reason, _s): c.ends.append([w, reason]))
 	c.net.refused.connect(func(t): c.refusals.append(t))
-	c.net.join("127.0.0.1", port)
+	if mixed and count % 2 == 0:
+		c.net.join("ws://127.0.0.1:%d" % (port + 1), 0)
+	else:
+		c.net.join("127.0.0.1", port)
 	check(await until(func(): return c.id() != 0), "%s 進入大廳" % nickname)
 	return c
 
@@ -96,7 +101,7 @@ func run() -> void:
 	OS.set_environment("NAIJIA_DATA", "user://test_lobby_players.json")
 	DirAccess.remove_absolute("user://test_lobby_players.json")
 	server = node("srv")
-	check(server.start_server(port) == OK, "伺服器啟動")
+	check(server.start_server(port, port + 1 if mixed else 0, "127.0.0.1") == OK, "伺服器啟動")
 	check(server.invite_ms == 30000, "邀請逾時是 30 秒")
 
 	var a := await connect_client("甲", "xiao")
@@ -286,8 +291,10 @@ func run() -> void:
 	await until(func(): return not c.invite().is_empty())
 	c.net.answer_invite.rpc_id(1, c.invite().serial, true)
 	await until(func(): return server.matches.size() == 2)
+	server.hold_ms = 500  # 斷線重連本身在 test_rejoin.gd
 	c.net.leave()
-	check(await until(func(): return b.ends.size() == 1) and b.ends[0] == [0, "對手離線"], "對戰中對手離線判勝")
+	check(await until(func(): return b.ends.size() == 1) and b.ends[0] == [0, "對手斷線超過時間，判你勝"], "對戰中對手沒回來判勝")
+	server.hold_ms = 10000
 	check(await until(func(): return server.matches.is_empty() and b.sees("丙")[0] == fake.id()), "比賽清掉，名單只剩在線的人")
 
 	# 狂送指令不會放大成廣播
@@ -304,5 +311,113 @@ func run() -> void:
 	await settle()
 	check(pushes.size() >= 1 and pushes.size() <= 20, "300 次換角合併成少數幾次廣播（%d 次）" % pushes.size())
 
+	await test_limits(b, fake)
+
+	if mixed:
+		await test_transports(b, fake)
+
 	print("failures=%d" % failures)
 	quit(1 if failures else 0)
+
+func start_match(x: Client, y: Client) -> void:
+	x.net.invite_player.rpc_id(1, y.id(), "solo")
+	await until(func(): return not y.invite().is_empty())
+	y.net.answer_invite.rpc_id(1, y.invite().serial, true)
+
+# 人數、場數上限：滿了就拒絕新的，已經開打的不受影響
+func test_limits(x: Client, y: Client) -> void:
+	var g := await connect_client("庚")
+	var key := Identity.open("")
+	key.set_nickname("辛")
+	var h := await connect_client("辛", "wa", key)
+	server.max_matches = 1
+	x.starts.clear()
+	y.starts.clear()
+	x.ends.clear()
+	await start_match(x, y)
+	check(await until(func(): return x.starts.size() == 1 and y.starts.size() == 1), "場數上限內可以開打")
+	await settle()
+	var pushes := []
+	x.net.lobby_changed.connect(func(_p, _m): pushes.append(1))
+	await start_match(g, h)
+	var full := "目前對戰場次已滿（1 場），請稍後再試"
+	check(await until(func(): return g.notices.has(full) and h.notices.has(full)), "場次滿了：雙方收到說明")
+	check(await until(func(): return g.invite().is_empty() and h.invite().is_empty()) and g.starts.is_empty(), "場次滿了：不開打、邀請清掉")
+	g.net.find_match.rpc_id(1, true)
+	await until(func(): return g.me.waiting)
+	h.net.find_match.rpc_id(1, true)
+	check(await until(func(): return h.notices.count(full) == 2 and not g.me.waiting) and h.starts.is_empty(), "場次滿了：快速配對也擋")
+	await settle()
+	check(x.ends.is_empty() and server.matches.size() == 2, "已經開打的那場不受影響")
+	check(pushes.is_empty(), "對戰中不送大廳名單")
+	await finish_matches()
+	check(await until(func(): return not pushes.is_empty() and not x.sees("庚").is_empty()), "打完回大廳就收到最新名單")
+	await start_match(g, h)
+	check(await until(func(): return g.starts.size() == 1 and h.starts.size() == 1), "有空位後可以開打")
+	await finish_matches()
+
+	server.max_players = server.lobby.size()
+	var late := node("late")
+	late.identity = Identity.open("")
+	late.identity.set_nickname("晚到")
+	var told := []
+	late.refused.connect(func(t): told.append(t))
+	late.join("127.0.0.1", port)
+	check(await until(func(): return not told.is_empty()) and told[0] == "伺服器已滿（%d 人），請稍後再試" % server.max_players, "人數滿了：收到說明")
+	check(not late.online and server.lobby.size() == server.max_players, "人數滿了：不列入名單")
+	var again := await connect_client("辛", "wa", key)
+	check(server.lobby.size() == server.max_players and again.net.online, "人數滿了，同一個身分重連仍然可以")
+	server.max_players = 80
+	server.max_matches = 30
+	g.net.leave()
+	again.net.leave()
+	await until(func(): return server.lobby.size() == 2)
+
+# 兩種傳輸共用 peer id：不能用另一種傳輸冒用線上的人，也不能擠爆
+func test_transports(phone: Client, other: Client) -> void:
+	var web := phone if phone.net.multiplayer.multiplayer_peer is WebSocketMultiplayerPeer else other
+	check(web.net.multiplayer.multiplayer_peer is WebSocketMultiplayerPeer, "其中一人走 WebSocket")
+	var peer: MultiplayerPeer = server.multiplayer.multiplayer_peer
+	var before: Dictionary = server.gate.players[web.id()].duplicate()
+
+	# ENet 的 peer id 由客戶端在連線時自己填，這裡直接填成瀏覽器玩家的 id
+	var raw := ENetConnection.new()
+	raw.create_host(1, 3)
+	var link := raw.connect_to_host("127.0.0.1", port, 3, web.id())
+	var seen := {"up": false, "down": false, "data": 0}
+	check(await until(func():
+		var event: Array = raw.service()
+		match event[0]:
+			ENetConnection.EVENT_CONNECT:
+				seen.up = true
+				link.send(0, "junk".to_utf8_buffer(), ENetPacketPeer.FLAG_RELIABLE)
+			ENetConnection.EVENT_RECEIVE:
+				seen.data += 1
+			ENetConnection.EVENT_DISCONNECT:
+				seen.down = true
+		return seen.down), "用 ENet 冒用瀏覽器玩家的 id：被切斷")
+	check(seen.up and seen.data == 0, "冒用者收不到任何訊息")
+	await settle()
+	check(server.gate.players.get(web.id()) == before and web.net.online, "原本的人不受影響")
+	web.net.set_avatar.rpc_id(1, "shu")
+	check(await until(func(): return web.me.avatar == "shu"), "原本的人還能送指令")
+	check(peer._enet_refused.is_empty(), "拒絕紀錄有清掉")
+
+	# WebSocket 連線上限（防灌爆，不看有沒有登入）
+	peer.max_peers = peer._ws_ids.size()
+	var extra := node("extra")
+	extra.identity = Identity.open("")
+	extra.identity.set_nickname("擠")
+	var lost := []
+	extra.connection_lost.connect(func(t): lost.append(t))
+	extra.join("ws://127.0.0.1:%d" % (port + 1), 0)
+	check(await until(func(): return not lost.is_empty(), 12000) and not extra.online, "WebSocket 滿了就拒絕")
+	check(web.net.online and peer._ws_refused.is_empty(), "滿了不影響線上的人")
+	peer.max_peers = 256
+
+	# 伺服器不見：客戶端幾秒內發現（TCP 連線還開著，只是沒有回應）
+	web.net.connection_lost.connect(func(t): lost.append(t))
+	lost.clear()
+	server.process_mode = Node.PROCESS_MODE_DISABLED
+	set_multiplayer(SceneMultiplayer.new(), server.get_parent().get_path())
+	check(await until(func(): return not lost.is_empty(), 12000) and not web.net.online, "伺服器沒回應：瀏覽器端判定斷線")

@@ -98,7 +98,7 @@ function showList(list) {
       box.append(pic, el("span", "name", m.names[i] || "？"), who);
       return box;
     });
-    const mid = el("span", "mid", m.duo ? "雙人換角" : `回合 ${m.round}`);
+    const mid = el("span", "mid", m.paused ? "斷線暫停中" : m.duo ? "雙人換角" : `回合 ${m.round}`);
     mid.prepend(el("b", "", m.duo ? "VS" : `${m.wins[0]} : ${m.wins[1]}`));
     button.append(sides[0], mid, sides[1]);
     button.onclick = () => { location.hash = `m${m.id}`; };
@@ -116,7 +116,7 @@ let view;
 function resetView() {
   view = {
     snap: null, prev: null, at: 0, gap: 33, names: ["", ""], stage: 0, note: "", cards: "",
-    ghost: [1, 1], shown: [1, 1], hit: [0, 0], hurt: [0, 0], comboDamage: [0, 0], ult: null, palette: "gold", bannerMax: 1, banner: "", bannerT: 0, comboShow: [0, 0], comboT: [0, 0],
+    hold: null, ghost: [1, 1], shown: [1, 1], hit: [0, 0], hurt: [0, 0], comboDamage: [0, 0], ult: null, palette: "gold", bannerMax: 1, banner: "", bannerT: 0, comboShow: [0, 0], comboT: [0, 0],
     shake: 0, clock: 0, zoom: 1, camX: 640, endT: 0, parts: [],
   };
 }
@@ -147,6 +147,7 @@ function showState(msg) {
   view.stage = msg.stage;
   view.prev = view.snap;
   view.snap = s;
+  view.hold = msg.hold ? { away: msg.hold[0], until: now + msg.hold[1], span: Math.max(msg.hold[1], view.hold && view.hold.away === msg.hold[0] ? view.hold.span : 0) } : null;
   cards(msg);
   if (!view.prev || view.prev.round !== s.round) {
     if (s.freeze > 0) banner(`ROUND ${s.round}`, 1.1, "ice");
@@ -892,6 +893,22 @@ function drawHud(snap) {
   drawBanner();
 }
 
+// 有人斷線或正在倒數恢復（畫法照 scripts/ui/hold.gd）
+function drawHold(snap, now) {
+  const h = view.hold;
+  if (!h || snap.winner !== -2) return;
+  const left = Math.max(h.until - now, 0) / 1000, part = clamp(left * 1000 / Math.max(h.span, 1), 0, 1);
+  const col = h.away ? "#ff5c33" : "#ffcc52";
+  rect(0, 0, 1280, 720, "rgba(0,3,10,.66)");
+  const names = [0, 1].filter((i) => h.away & (1 << i)).map((i) => view.names[i] || CHAR_NAMES[snap.chars[i]]);
+  text(h.away === 3 ? "雙方斷線" : h.away ? "對戰暫停" : "即將繼續", 640, 214, 52, "#fff", { align: "center", italic: true, outline: 10 });
+  text(h.away ? `等待 ${names.join("、")} 重新連線` : "雙方都連回來了", 640, 258, 24, "#99b9db", { align: "center", weight: 700, width: 900 });
+  circle(640, 380, 82, "rgba(0,3,10,.6)");
+  arc(640, 380, 82, 0, Math.PI * 2, "rgba(255,255,255,.14)", 11);
+  if (part > 0) arc(640, 380, 82, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * part, col, 11);
+  text(String(Math.max(Math.ceil(left), h.away ? 0 : 1)), 640, 406, 74, "#fff", { align: "center", italic: true, outline: 8 });
+}
+
 // ---- 每一格畫面 ----
 
 // 快照 30 Hz、畫面通常 60 Hz：位置在前後兩個快照之間內插
@@ -962,6 +979,7 @@ function frame(now) {
   c.globalCompositeOperation = "source-over";
   c.setTransform(1, 0, 0, 1, 0, 0);
   drawHud(snap);
+  drawHold(snap, now);
   if (view.note) label(view.note, 0, 460, 1280, 40, "#fff");
 }
 

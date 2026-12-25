@@ -7,6 +7,9 @@ services:
       - "7777:7777/udp"
     environment:
       NAIJIA_SPECTATE: web:7779   # 觀戰快照單向送給 web
+      NAIJIA_MAX_MATCHES: ${NAIJIA_MAX_MATCHES:-}   # 同時最多幾場，預設 30（見 README「主機規格與人數上限」）
+      NAIJIA_MAX_PLAYERS: ${NAIJIA_MAX_PLAYERS:-}   # 同時最多幾人在線，預設是場數 × 2 + 20
+      NAIJIA_STATS: ${NAIJIA_STATS:-}               # 每幾秒印一行負載統計，預設不印
     volumes:
       - players:/data
     restart: unless-stopped
@@ -17,5 +20,18 @@ services:
     ports:
       - "7778:7778/tcp"
     restart: unless-stopped
+  play:   # 網頁版可玩（HTTPS）。憑證的三種設定方式見 README
+    build:
+      context: .
+      dockerfile: play/Dockerfile
+    ports:
+      - "${NAIJIA_PLAY_PORT:-7443}:443/tcp"
+    environment:
+      NAIJIA_DOMAIN: ${NAIJIA_DOMAIN:-}
+    volumes:
+      - ./certs:/certs:ro
+      - play:/data
+    restart: unless-stopped
 volumes:
   players:
+  play:

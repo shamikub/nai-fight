@@ -9,9 +9,58 @@ Android 1v1 線上格鬥（Godot 4.8）。使用 rollback netcode：手機立即
 
     docker compose up -d --build
 
-雲端主機的防火牆要開 **UDP 7777**（對戰）和 **TCP 7778**（網頁觀戰）。
+雲端主機的防火牆要開 **UDP 7777**（手機對戰）、**TCP 7443**（網頁版）和 **TCP 7778**（網頁觀戰）。
+第一次 build 網頁版會下載 Godot 匯出範本（約 1.3 GB，核對 SHA512 後只留用到的部分），磁碟請留 5 GB；
+不想在主機上 build，就用 GitHub Actions 打包好的映像。
 玩家 ID 和暱稱存在 volume `players`（`docker compose down -v` 會一併刪掉）。
 不用 Docker 時，用環境變數 `NAIJIA_DATA` 指定存檔位置。
+
+### 主機規格與人數上限
+
+建議 **2 vCPU、2 GB 記憶體**，選離玩家近的機房。預設同時最多 **30 場對戰、80 人在線**；超過時新的人或新的對戰會收到「已滿」，
+已經開打的場不受影響。遊戲伺服器只用一顆 CPU 核心，所以單核速度比核心數重要。
+
+| 同時對戰 | 遊戲伺服器 CPU（一顆核心） | 轉發延遲 p50 / p95 |
+|---|---|---|
+| 0 場 | 約 2% | |
+| 1 場 | 約 14% | 0.8 / 2.6 ms |
+| 20 場 | 約 57% | 1.0 / 2.8 ms |
+| 30 場 | 約 66% | 1.1 / 2.9 ms |
+| 40 場 | 約 78% | 1.4 / 4.2 ms |
+| 50 場 | 約 86%，會塞住 | 3 / 20～80 ms |
+
+量測條件：Xeon E5-2630 v4 2.2 GHz，每場都是手機對瀏覽器、20 個觀眾，不含 HTTPS 代理。30 場時觀戰服務另外用約 15% 的一顆核心。
+記憶體約 144 MB，不隨場數增加。`tests/bench_load.py` 可以在自己的主機上重量。
+
+用環境變數調整（可寫進 `.env`）：`NAIJIA_MAX_MATCHES`（場數）、`NAIJIA_MAX_PLAYERS`（人數，預設是場數 × 2 + 20）。
+`NAIJIA_STATS=10` 會每 10 秒在 log 印一行負載統計（人數、場數、每步模擬耗時、封包量、主迴圈最久一圈）。
+
+## 網頁版（鍵盤玩，可和手機對打）
+
+電腦瀏覽器開 `https://<主機>:7443`，取個暱稱就能進大廳，和手機在同一份名單、互相邀請。不用填伺服器位址。
+
+| 鍵 | 動作 | 鍵 | 動作 |
+|---|---|---|---|
+| W | 跳 | J / K / L | 拳 / 腳 / 遠程 |
+| A / D | 左 / 右 | U / I | 技1 / 技2 |
+| S（按住） | 格擋 | O 或空白鍵 | 必殺 |
+| | | H | 換人（雙人換角） |
+
+Godot 網頁版一定要 HTTPS。憑證有三種，由 `play` 服務依序選用：
+
+1. **自己的憑證**：在 `docker-compose.yml` 旁邊的 `certs/` 放 `fullchain.pem` 和 `privkey.pem`。換憑證後執行 `docker compose restart play`。
+2. **有網域、自動申請**（Let's Encrypt，會自動續期）：網域指到這台主機、防火牆開 TCP 443，再執行
+   `NAIJIA_DOMAIN=game.example.com NAIJIA_PLAY_PORT=443 docker compose up -d`（或把這兩個變數寫進 `.env`），之後開 `https://game.example.com`。
+3. **都沒有**：用自簽憑證。瀏覽器第一次會跳「不安全」警告，按「進階」→「繼續前往」。憑證存在 volume `play`，重開不會換。
+
+- 身分（暱稱、金鑰）存在瀏覽器裡，換瀏覽器、換網址或清除網站資料就是新玩家；無痕視窗關掉就沒了。
+- 分頁切到背景時瀏覽器會暫停遊戲：約 2 秒後對戰暫停，10 秒內切回來就接著打，超過才判輸（也算一次斷線）。
+- 瀏覽器走 TCP，網路掉包時會比手機容易停頓。手機仍走 UDP，不受影響。
+- 遊戲伺服器的 7780（WebSocket，沒有加密）只給 `play` 用，不要對外開。
+- 不用 Docker：先用 `godot --headless --path . --export-release Web build/web/index.html` 匯出，遊戲伺服器加上 `--ws-port 7780`，
+  再用任何 HTTPS 伺服器提供 `build/web`，並把 `/ws` 轉到 7780（可參考 `play/Caddyfile`）。
+
+連線訊息整理在 [docs/protocol.md](docs/protocol.md)。
 
 ## 網頁觀戰
 
@@ -35,15 +84,22 @@ Android 1v1 線上格鬥（Godot 4.8）。使用 rollback netcode：手機立即
 三戰兩勝。按鍵：拳、腳、遠程（飛行道具，有冷卻）、技1、技2、必殺（耗 1 格怒氣，最多 3 格、跨回合保留）；
 跳起後可按拳、腳。按住下 = 格擋，擋太多會破防。
 電腦測試按鍵：A/D 移動、W 跳、S 格擋、J 拳、K 腳、L 遠程、U/I 技1/2、O 或空白鍵必殺、H 換人。
-招式數值在 `data/moves/*.json`。介面共用元件在 `scripts/ui/kit.gd`，新頁面請套用。
+八隻角色的招式數值在 `data/moves/*.json`，每隻 6 套連招在 `scripts/sim.gd` 的 `COMBOS`；
+`python3 tools/moves/make_doc.py` 會印出完整招式表（按鍵、數值、特性、連招）。介面共用元件在 `scripts/ui/kit.gd`，新頁面請套用。
+「設定」可以分開調音樂和音效的音量；切到背景時聲音停住，回來接著播。
 「設定」可以開「流暢度顯示」：畫面下方顯示最近一秒的每秒格數和最慢一格的時間。
-手機與伺服器的版本要一致（目前協定版本 9）。
+手機、網頁與伺服器的版本要一致（目前協定版本 10）。
 
 ## 素材
 
 `assets/chars` 是奶家 3D 模型擺姿勢算圖（模型取自 naiwahub.com，做法見 `tools/sprites/README.md`），`assets/stages` 是本機 FLUX 生成的場景。
 `assets/result` 是勝負動畫，用同一批模型擺姿勢算圖（做法見 `tools/result`）。
-naiwahub.com 未標示授權，公開散布 APK 有侵權風險。特效與音效由程式即時產生。
+naiwahub.com 未標示授權，公開散布 APK 有侵權風險。特效由程式即時產生。
+
+聲音：`assets/audio` 的角色音效（八隻各 9 個）和 5 首背景音樂都是 `tools/audio/make_audio.py`
+自己合成的，沒有用任何第三方素材，也沒有人聲；每個檔案的來源、授權、大小見 `assets/audio/README.md`。
+格擋、跳躍、K.O.、按鈕等共通音效在啟動時由 `scripts/sfx.gd` 合成。
+改音色：改腳本後執行 `python3 tools/audio/make_audio.py`（需要 numpy、scipy、ffmpeg）。
 
 字型 `assets/fonts` 是 Noto Sans TC 的常用字子集（SIL OFL，授權文字在同一資料夾）。
 按鍵圖示 `assets/icons` 取自 game-icons.net（CC BY 3.0，作者見同資料夾）。
@@ -52,15 +108,22 @@ naiwahub.com 未標示授權，公開散布 APK 有侵權風險。特效與音�
 
     GODOT=/path/to/godot tests/run.sh
     GODOT=/path/to/godot tests/test_identity.sh
+    GODOT=/path/to/godot node tests/web_e2e.js https://localhost:7443/ 127.0.0.1:7777   # 真的瀏覽器對原生客戶端，要先 docker compose up，需要 playwright-core
 
 `run.sh` 包含模擬規則、回滾一致性、大廳邀請、網頁觀戰、模擬延遲與掉包的測試，以及實際走 UDP 打單挑和雙人換角
 （爛網路與網頁觀戰需要 `python3`）。
+
+改了角色圖、招式或按鍵後，逐一截圖看過（需要 `xvfb-run`）：
+
+    xvfb-run -a godot --path . --rendering-driver opengl3 --audio-driver Dummy --script tests/preview_buttons.gd -- 輸出目錄 [角色,...] [寬x高]
+
+它用觸控事件按過每個鍵和連招，畫格一換就截圖；有動作圖沒出現過、或按鍵出錯招就會失敗。八隻約 1,150 張。
 
 效能量測（不在 `run.sh` 裡）：
 
     xvfb-run -a godot --path . --rendering-driver opengl3 --audio-driver Dummy --script tests/bench_images.gd   # 打 10 場的貼圖記憶體與讀圖時間
     godot --headless --path . --script tests/bench_sim.gd                      # 單步、回滾 8 frame 耗時
-    GODOT=/path/to/godot tests/bench_load.py 20 40                               # 伺服器 20 場的 CPU、記憶體、延遲
+    GODOT=/path/to/godot tests/bench_load.py 20 10                               # 20 場的 CPU、記憶體、封包量、轉發延遲
     GODOT=/path/to/godot tests/bench_spectate.py                                 # 觀戰對對戰延遲的影響
 
 ## 打包 APK
@@ -69,12 +132,15 @@ naiwahub.com 未標示授權，公開散布 APK 有侵權風險。特效與音�
 
     godot --headless --path . --export-debug Android build/naijia-battle.apk
 
+用模擬器測時加 `-gpu swangle`；舊的 SwiftShader 驅動會把標題字畫成空心，手機不會。
+沒有硬體繪圖的模擬器只有約 4 fps，只能確認功能，不能用來判斷手感和流暢度。
+
 ## 目前限制
 
 - 不用帳號：知道伺服器位址的人都能取暱稱加入；暱稱可以重複。
 - 身分綁在手機上，移除 App 或清除資料就會變成新玩家，也無法換手機帶走。
-- 遊戲連線沒有加密：驗證只保證私鑰持有人在連線當下在場，不防能竄改網路封包的人，
+- 手機的遊戲連線沒有加密：驗證只保證私鑰持有人在連線當下在場，不防能竄改網路封包的人，
   也不防惡意伺服器把挑戰轉給別台伺服器。
-- 伺服器上所有人都在同一個大廳（最多 64 人），沒有好友、封鎖或邀請次數限制。
+- 伺服器上所有人都在同一個大廳（預設最多 80 人），沒有好友、封鎖或邀請次數限制。
 - 兩支手機之間（經伺服器）單程超過約 160ms 時，畫面會停下來等對手。
-- 對戰中 10 秒沒收到某一方的按鍵，判該方離線。
+- 對戰中斷線（或約 2 秒沒收到某一方的按鍵）會暫停，用同一把金鑰在 10 秒內連回來就接著打；每人每場最多 3 次、合計 20 秒，超過判輸。

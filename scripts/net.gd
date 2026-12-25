@@ -1,17 +1,32 @@
 # 連線層：伺服器負責大廳（名單、邀請、配對）、立刻轉發輸入、跑權威模擬；手機端用 rollback.gd 預測與回滾。
 # 對戰中的輸入走 unreliable（靠封包內的冗餘輸入補掉包），其餘走 reliable。
+# 手機走 ENet（UDP），瀏覽器走 WebSocket；訊息和驗證完全相同，見 docs/protocol.md。
 extends Node
 
 const Sim := preload("res://scripts/sim.gd")
 const Match := preload("res://scripts/match.gd")
 const Gate := preload("res://scripts/auth/gate.gd")
+const ServerPeer := preload("res://scripts/server_peer.gd")
 const SpectateFeed := preload("res://scripts/spectate_feed.gd")
+const ServerStats := preload("res://scripts/server_stats.gd")
 const DEFAULT_PORT := 7777
-const PROTOCOL := 9
+const PROTOCOL := 10
 const STAGES := 3
-const IDLE_TIMEOUT_MS := 10000  # 對戰中這麼久沒送輸入就判離線
+# 斷線重連：對戰中斷線先暫停、保留座位給同一把金鑰，超時才判輸
+const SILENCE_PAUSE_MS := 2000  # 對戰中這麼久沒送輸入就暫停
+const FIRST_INPUT_MS := 8000    # 開打或接回後的第一個輸入：手機可能正在讀角色圖，寬限久一點
+const HOLD_MS := 10000          # 一次最多等這麼久
+const MAX_DROPS := 3            # 每人每場可以斷線幾次，再多一次直接判輸
+const MAX_AWAY_MS := 20000      # 每人每場斷線時間合計上限
+const RESUME_MS := 3000         # 恢復前的倒數
+const BOTH_GONE_MS := 1000      # 雙方時限差不到這麼多（同時斷線）就算平手
+const MISSED_MS := 60000        # 判決時不在線上的人，這段時間內連回來會被告知結果
+const MATCH_SILENCE_MS := 3000.0  # 客戶端對戰中這麼久沒收到任何東西就重連（要比伺服器的保留時間短很多）
 const PING_EVERY_MS := 500
+const SILENCE_MS := 8000.0      # WebSocket 在選單時：這麼久沒收到 pong 就當作斷線（ENet 自己會判斷）
 const INVITE_TIMEOUT_MS := 30000
+const POLL_USEC := 500          # 伺服器主迴圈每圈睡多久：有人對戰
+const IDLE_POLL_USEC := 6900    # 沒人對戰（引擎的預設值）
 const SPECTATE_EVERY := 2       # 每幾個 physics tick 送一次觀戰快照（30 Hz）
 const LOBBY_EVERY_MS := 50  # 大廳狀態最多多久廣播一次
 const MODES := ["solo", "duo"]   # 單挑、雙人換角
@@ -22,9 +37,11 @@ signal match_started(side: int, chars: Array, stage: int)
 signal inputs_received(first: int, inputs: PackedByteArray, has: int, advantage: int)
 signal state_corrected(frame: int, state: Dictionary)
 signal match_ended(winner: int, reason: String, state: Dictionary)
+signal match_suspended(away: int, left_ms: int, chances: Array)
+signal match_resumed(info: Dictionary)
 signal connection_lost(text: String)
 # 畫面要用的介面（大廳頁、邀請彈窗只需要這些）：
-# 上線 join(位址, 埠)、下線 leave()；連上並通過驗證就列入名單，不必停在大廳頁。
+# 上線 join(位址, 埠)（位址是 ws:// 或 wss:// 開頭就走 WebSocket）、下線 leave()；連上並通過驗證就列入名單，不必停在大廳頁。
 # 送給伺服器（.rpc_id(1, …)）：invite_player(peer id, 模式)、answer_invite(編號, 接受)、
 #   cancel_invite(編號)、set_character(代號)、set_partner(代號)、set_avatar(代號)、find_match(開或關, 模式)
 # players: [[peer id, 暱稱, ID 短碼, 對戰中, 頭貼]]（含自己）
@@ -43,23 +60,52 @@ var _lobby_sent := 0
 var _serial := 0
 var character := "xiao"    # 手機端：選的角色
 var _stage := 0
-var matches := {}         # 伺服器：peer id -> {match, peers, seen, id, names, stage}
+var matches := {}         # 伺服器：在線上的參賽者，peer id -> 那一場（games 的值）
+var games := {}           # 伺服器：進行中的場（含暫停中），編號 -> {match, peers（斷線的是 0）, who（玩家 ID）,
+                          #   seen, heard, away, until, drops, used, epoch, go_at, chars, names, stage, mode}
+var hold_ms := HOLD_MS    # 測試時可以縮短
+var away_limit_ms := MAX_AWAY_MS
+var resume_ms := RESUME_MS
+var _missed := {}         # 伺服器：玩家 ID -> {"text", "until"}
+var epoch := 0            # 客戶端：第幾次接回；舊的輸入封包用這個分辨
+var match_live := false   # 客戶端：正在對戰
+var _behind := {}         # 伺服器：有新輸入、還沒跑模擬的場，編號 -> 同上
+var _unsent := false      # 伺服器：這一圈有 pong 要送
 var feed: RefCounted      # 伺服器：觀戰推送（單向）
+# 伺服器：滿了就請人稍後再來，不拖慢已經開打的場。預設值的依據見 README「主機規格與人數上限」
+var max_matches := _limit("NAIJIA_MAX_MATCHES", 30)
+var max_players := _limit("NAIJIA_MAX_PLAYERS", max_matches * 2 + 20)
+var stats := ServerStats.new()  # 伺服器：負載統計
 var _match_serial := 0
 var _ticks := 0
 var ping_ms := -1         # 手機端：到伺服器的來回時間
 var online := false       # 手機端：已列入線上名單
 var _last_ping := 0
+var _silent := 0.0        # 客戶端：幾毫秒沒收到 pong
 var identity: RefCounted  # 手機端：暱稱與金鑰
 var gate: Node = Gate.new()
+
+static func _limit(variable: String, standard: int) -> int:
+	var text := OS.get_environment(variable)
+	return int(text) if text.is_valid_int() and int(text) > 0 else standard
 
 func _init() -> void:
 	gate.name = "Gate"    # 兩端的節點路徑要一致，RPC 才對得上
 	add_child(gate)
 
-func start_server(port: int) -> Error:
-	var peer := ENetMultiplayerPeer.new()
-	var err := peer.create_server(port, 64)
+# ws_port 是 0 就只收手機。WebSocket 沒有加密，對外要由 HTTPS 代理轉進來（play/）
+func start_server(port: int, ws_port := 0, ws_bind := "*") -> Error:
+	var peer: MultiplayerPeer
+	var enet: ENetMultiplayerPeer
+	var err: Error
+	if ws_port > 0:
+		peer = ServerPeer.new()
+		enet = peer.enet
+		err = peer.listen(port, ws_port, ws_bind)
+	else:
+		enet = ENetMultiplayerPeer.new()
+		peer = enet
+		err = enet.create_server(port, 256)
 	if err != OK:
 		return err
 	multiplayer.server_relay = false  # 玩家之間不需要知道彼此
@@ -70,19 +116,35 @@ func start_server(port: int) -> Error:
 	feed = SpectateFeed.new()
 	multiplayer.peer_disconnected.connect(_on_peer_left)
 	# 斷線要在幾秒內發現，名單和邀請才不會卡著（ENet 預設最久 30 秒）
-	multiplayer.peer_connected.connect(func(id): peer.get_peer(id).set_timeout(32, 3000, 8000))
-	Engine.max_fps = 1000  # 收到封包後 1ms 內處理，又不會占滿一顆 CPU
-	print("server listening on udp %d" % port)
+	multiplayer.peer_connected.connect(func(id):
+		if ws_port <= 0 or peer.is_enet(id):
+			enet.get_peer(id).set_timeout(32, 3000, 8000))
+	Engine.max_fps = 1000000 / POLL_USEC
+	_pace()
+	print("server listening on udp %d%s" % [port, ", ws %s:%d" % [ws_bind, ws_port] if ws_port > 0 else ""])
 	return OK
+
+# 對戰中每圈只睡 0.5 ms，收到封包很快就轉出去，又不會占滿一顆 CPU；沒人對戰時放慢省電
+func _pace() -> void:
+	OS.low_processor_usage_mode_sleep_usec = IDLE_POLL_USEC if games.is_empty() else POLL_USEC
 
 func join(address: String, port: int) -> Error:
 	leave()
-	var peer := ENetMultiplayerPeer.new()
-	var err := peer.create_client(address, port)
+	var peer: MultiplayerPeer
+	var err: Error
+	if address.contains("://"):
+		peer = WebSocketMultiplayerPeer.new()
+		peer.handshake_timeout = 8.0
+		err = peer.create_client(address)
+	else:
+		peer = ENetMultiplayerPeer.new()
+		err = peer.create_client(address, port)
 	if err != OK:
 		return err
 	ping_ms = -1
-	peer.get_peer(1).set_timeout(32, 3000, 8000)  # 連不上或斷線幾秒內就知道，才能重試
+	_silent = 0.0
+	if peer is ENetMultiplayerPeer:
+		peer.get_peer(1).set_timeout(32, 3000, 8000)  # 連不上或斷線幾秒內就知道，才能重試
 	gate.attach_client(multiplayer, identity, _on_rejected)
 	multiplayer.multiplayer_peer = peer
 	multiplayer.connected_to_server.connect(_on_connected)
@@ -90,16 +152,26 @@ func join(address: String, port: int) -> Error:
 	multiplayer.server_disconnected.connect(_on_server_gone)
 	return OK
 
+# 網頁版：和網頁同一個主機、同一個埠的 /ws
+static func page_server() -> String:
+	return str(JavaScriptBridge.eval("(location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws'", true))
+
 func leave() -> void:
 	for pair in [[multiplayer.connected_to_server, _on_connected], [multiplayer.connection_failed, _on_failed],
 			[multiplayer.server_disconnected, _on_server_gone]]:
 		if pair[0].is_connected(pair[1]):
 			pair[0].disconnect(pair[1])
-	if multiplayer.multiplayer_peer is ENetMultiplayerPeer:
+	if _linked():
 		multiplayer.multiplayer_peer.close()
 	multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
 	online = false
+	match_live = false
 	ping_ms = -1
+
+# 有真的網路連線（沒連線時是 OfflineMultiplayerPeer）
+func _linked() -> bool:
+	var peer := multiplayer.multiplayer_peer
+	return peer != null and not peer is OfflineMultiplayerPeer
 
 func _on_connected() -> void:
 	status.emit("已連上伺服器，進入大廳…")
@@ -125,7 +197,7 @@ func enter_lobby(version: int, choice: String) -> void:
 		return
 	var id := multiplayer.get_remote_sender_id()
 	if version != PROTOCOL:
-		refuse.rpc_id(id, "版本不符，請更新 App")
+		refuse.rpc_id(id, "版本不符，請更新 App；網頁版請重新整理")
 		return
 	if lobby.has(id) or not gate.players.has(id) or not choice in Sim.CHARS:
 		return
@@ -134,8 +206,28 @@ func enter_lobby(version: int, choice: String) -> void:
 			_on_peer_left(other)
 			if _reachable(other):
 				refuse.rpc_id(other, "這個身分在別的地方上線了")
+	var seat := _seat_of(gate.players[id].id)
+	# 舊連線移出之後才算，斷線重連的人不會被自己擋住；有對戰座位的人一定讓他回來
+	if seat.is_empty() and lobby.size() >= max_players:
+		refuse.rpc_id(id, "伺服器已滿（%d 人），請稍後再試" % max_players)
+		return
 	lobby[id] = {"char": choice, "partner": _other_than(choice), "avatar": choice}
+	if not seat.is_empty():
+		_rejoin(seat[0], seat[1], id)
+	else:
+		var missed: Dictionary = _missed.get(gate.players[id].id, {})
+		if not missed.is_empty() and Time.get_ticks_msec() < missed.until:
+			_say(id, missed.text)
+	_missed.erase(gate.players[id].id)
 	_push_lobby()
+
+# 這個玩家有沒有保留中的對戰座位。回傳 [場, side] 或 []
+func _seat_of(player: String) -> Array:
+	for m in games.values():
+		var side: int = m.who.find(player)
+		if side >= 0:
+			return [m, side]
+	return []
 
 # 回傳送出 RPC 的大廳玩家；不在大廳或正在對戰回傳 0
 func _idle_sender() -> int:
@@ -261,29 +353,41 @@ func _start(first: int, second: int, mode := "solo") -> void:
 	for id in peers:
 		invites.erase(_invite_of(id))
 		_stop_waiting(id)
+	if games.size() >= max_matches:
+		for id in peers:
+			_say(id, "目前對戰場次已滿（%d 場），請稍後再試" % max_matches)
+		_push_lobby()
+		return
 	var chars := []
 	for id in peers:
 		chars.append([lobby[id].char, lobby[id].partner] if mode == "duo" else lobby[id].char)
 	var sim := Sim.new(chars)
 	sim.freeze = Sim.INTRO_TICKS
 	_stage = (_stage + 1) % STAGES
-	var m := {"match": Match.new(sim), "peers": peers, "mode": mode,
-		"seen": [Time.get_ticks_msec(), Time.get_ticks_msec()], "stage": _stage,
-		"names": peers.map(func(p): return gate.players[p].name if gate.players.has(p) else "")}
+	var now := Time.get_ticks_msec()
 	_match_serial += 1
-	m["id"] = _match_serial
+	var m := {"match": Match.new(sim), "peers": peers, "mode": mode, "id": _match_serial, "chars": chars,
+		"told": {}, "seen": [now, now], "heard": [false, false], "stage": _stage,
+		"away": [0, 0], "until": [0, 0], "drops": [0, 0], "used": [0, 0], "epoch": 0, "go_at": 0,
+		"who": peers.map(func(p): return gate.players[p].id if gate.players.has(p) else ""),
+		"names": peers.map(func(p): return gate.players[p].name if gate.players.has(p) else "")}
+	games[m.id] = m
 	gate.announce(peers)
 	for side in 2:
 		matches[peers[side]] = m
 		started.rpc_id(peers[side], side, chars, _stage)
+	_pace()
 	_push_lobby()
 	print("match start %s" % [peers])
 
 # 對方可能已經斷線、但事件還沒輪到處理；這時送 RPC 會噴錯
 func _reachable(id: int) -> bool:
-	var peer := multiplayer.multiplayer_peer as ENetMultiplayerPeer
-	return peer != null and id in multiplayer.get_peers() \
-		and peer.get_peer(id).get_state() == ENetPacketPeer.STATE_CONNECTED
+	var peer := multiplayer.multiplayer_peer
+	if peer == null or not id in multiplayer.get_peers():
+		return false
+	if peer is ServerPeer:
+		return peer.reachable(id)
+	return peer is ENetMultiplayerPeer and peer.get_peer(id).get_state() == ENetPacketPeer.STATE_CONNECTED
 
 func _say(id: int, text: String) -> void:
 	if _reachable(id):
@@ -314,6 +418,10 @@ func _send_lobby() -> void:
 				"left_ms": maxi(0, v.until - Time.get_ticks_msec())}
 		if not _reachable(id):
 			continue
+		if matches.has(id):  # 對戰中用不到名單：開打時送一次，打完回大廳再送
+			if matches[id].told.has(id):
+				continue
+			matches[id].told[id] = true
 		lobby_state.rpc_id(id, list, {"id": id, "char": lobby[id].char, "partner": lobby[id].partner,
 			"avatar": lobby[id].avatar, "waiting": id in waiting.values(), "invite": info})
 
@@ -329,7 +437,7 @@ func _expire_invites() -> void:
 
 # 收到就轉給對手，不等伺服器的 tick
 @rpc("any_peer", "call_remote", "unreliable")
-func send_input(first: int, bits: PackedByteArray, ack: int, advantage: int) -> void:
+func send_input(at_epoch: int, first: int, bits: PackedByteArray, ack: int, advantage: int) -> void:
 	if not multiplayer.is_server():
 		return
 	var id := multiplayer.get_remote_sender_id()
@@ -338,13 +446,34 @@ func send_input(first: int, bits: PackedByteArray, ack: int, advantage: int) -> 
 	var m: Dictionary = matches[id]
 	var side: int = m.peers.find(id)
 	m.seen[side] = Time.get_ticks_msec()
+	if m.away[side] != 0:  # 同一條連線又通了
+		_back(m, side)
+		return
+	if at_epoch != m.epoch:  # 暫停前送出、晚到的封包
+		return
+	m.heard[side] = true
+	if m.away[1 - side] != 0:  # 暫停中：只當作「我還在」
+		return
 	var out: Array = m.match.receive(side, first, bits, ack, advantage)
-	relay.rpc_id(m.peers[1 - side], out[0], out[1], out[2], out[3])
-	flush()
-	for i in 2:
-		_correct(m, i)
-	if m.match.sim.winner != -2:
-		_finish(m, m.match.sim.winner, "")
+	relay.rpc_id(m.peers[1 - side], m.epoch, out[0], out[1], out[2], out[3])
+	_behind[m.id] = m
+
+# 這一圈收到的輸入都轉出去之後，才跑權威模擬
+func _simulate() -> void:
+	var todo := _behind.values()
+	_behind.clear()
+	for m in todo:
+		if not games.has(m.id):
+			continue  # 同一圈裡已經因為斷線結束
+		var before: int = m.match.frame
+		var start := Time.get_ticks_usec() if stats.on() else 0
+		m.match.advance()
+		if stats.on():
+			stats.simulated(Time.get_ticks_usec() - start, m.match.frame - before)
+		for i in 2:
+			_correct(m, i)
+		if m.match.sim.winner != -2:
+			_finish(m, m.match.sim.winner, "")
 
 @rpc("any_peer", "call_remote", "reliable")
 func report_checksum(at: int, sum: int) -> void:
@@ -358,6 +487,8 @@ func report_checksum(at: int, sum: int) -> void:
 		_correct(m, side)
 
 func _correct(m: Dictionary, side: int) -> void:
+	if m.peers[side] == 0 or not games.has(m.id):
+		return
 	var fix: Array = m.match.correction(side)
 	if not fix.is_empty():
 		print("resync side=%d frame=%d" % [side, fix[0]])
@@ -367,56 +498,185 @@ func _correct(m: Dictionary, side: int) -> void:
 func ping(sent: int) -> void:
 	if multiplayer.is_server():
 		pong.rpc_id(multiplayer.get_remote_sender_id(), sent)
-		flush()
+		_unsent = true
 
 # 立刻送出排隊中的封包，不等下一個 frame
 func flush() -> void:
-	var peer := multiplayer.multiplayer_peer as ENetMultiplayerPeer
-	if peer != null and peer.host != null:
+	var peer := multiplayer.multiplayer_peer
+	if peer is ServerPeer:
+		peer.flush()
+	elif peer is ENetMultiplayerPeer and peer.host != null:
 		peer.host.flush()
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	if multiplayer.is_server():
-		_expire_invites()
+		# 引擎在每圈開頭收完所有封包才呼叫 _process：這裡一次送出這一圈要轉發的，再做比較花時間的事
+		if _unsent or not _behind.is_empty():
+			_unsent = false
+			flush()
+			_simulate()
+		if not invites.is_empty():
+			_expire_invites()
 		if feed != null:
 			feed.poll()
+		if stats.on():
+			stats.loop(multiplayer.multiplayer_peer, lobby.size(), games.size())
 		if _lobby_dirty and Time.get_ticks_msec() - _lobby_sent >= LOBBY_EVERY_MS:
 			_send_lobby()
 		return
 	var peer := multiplayer.multiplayer_peer
 	var now := Time.get_ticks_msec()
 	# 身分驗證期間不能送，見 auth/gate.gd
-	if peer is ENetMultiplayerPeer and gate.admitted and peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED \
-			and now - _last_ping >= PING_EVERY_MS:
+	if not _linked() or not gate.admitted or peer.get_connection_status() != MultiplayerPeer.CONNECTION_CONNECTED:
+		return
+	_silent += minf(delta, 0.1) * 1000.0  # 分頁在背景時不會跑，回來那一格不能一次算成很久
+	# 對戰中要早一點發現（換網路時舊連線不會自己好）；選單時 ENet 自己會判斷
+	var limit := MATCH_SILENCE_MS if match_live else (SILENCE_MS if peer is WebSocketMultiplayerPeer else INF)
+	if _silent > limit:
+		_on_server_gone()
+		return
+	if now - _last_ping >= PING_EVERY_MS:
 		_last_ping = now
 		ping.rpc_id(1, now)
 
 func _physics_process(_delta: float) -> void:
-	if matches.is_empty() or not multiplayer.is_server():
+	if games.is_empty() or not multiplayer.is_server():
 		return
 	var now := Time.get_ticks_msec()
-	for m in matches.values():
+	for m in games.values():
 		for side in 2:
-			if matches.has(m.peers[side]) and now - m.seen[side] > IDLE_TIMEOUT_MS:
-				_finish(m, 1 - side, "對手離線")
+			if games.has(m.id) and m.away[side] == 0 and now - m.seen[side] > (SILENCE_PAUSE_MS if m.heard[side] else FIRST_INPUT_MS):
+				_drop(m, side)
+		if games.has(m.id):
+			_expire(m, now)
 	_ticks += 1
-	if _ticks % SPECTATE_EVERY == 0 and feed != null:
-		var sent := {}
-		for m in matches.values():  # 兩個 peer 指向同一場
-			if not sent.has(m.id):
-				sent[m.id] = true
-				feed.state(m.id, m.names, m.stage, m.match.sim)
+	if feed != null:
+		for m in games.values():
+			# 單數、雙數場輪流送，不要全部擠在同一個 tick
+			if m.id % SPECTATE_EVERY == _ticks % SPECTATE_EVERY:
+				feed.state(m.id, m.names, m.stage, m.match.sim, _hold_of(m, now))
 
-func _finish(m: Dictionary, winner: int, reason: String, gone := 0) -> void:
-	var final: Dictionary = m.match.sim.save_state()
+# 觀戰用的暫停狀態：[斷線的人（bit 0/1）, 剩幾毫秒]；沒暫停回傳 []
+func _hold_of(m: Dictionary, now: int) -> Array:
+	var away := _away_mask(m)
+	if away != 0:
+		return [away, maxi(0, _deadline(m) - now)]
+	return [0, m.go_at - now] if m.go_at > now else []
+
+func _away_mask(m: Dictionary) -> int:
+	return int(m.away[0] != 0) | int(m.away[1] != 0) << 1
+
+# 最早到期的那個時限
+func _deadline(m: Dictionary) -> int:
+	var at := []
+	for side in 2:
+		if m.away[side] != 0:
+			at.append(m.until[side])
+	return at.min()
+
+# side 斷線或沒聲音了：暫停，保留座位；次數或時間用完就直接判輸
+func _drop(m: Dictionary, side: int) -> void:
+	if m.away[side] != 0:
+		return
+	if m.drops[side] >= MAX_DROPS or m.used[side] >= away_limit_ms:
+		_finish(m, 1 - side, "斷線次數超過上限")
+		return
+	var now := Time.get_ticks_msec()
+	m.away[side] = now
+	m.drops[side] += 1
+	m.until[side] = now + mini(hold_ms, away_limit_ms - m.used[side])
+	m.go_at = 0
+	print("match %d pause side=%d drops=%d" % [m.id, side, m.drops[side]])
+	_tell_suspend(m)
+
+func _expire(m: Dictionary, now: int) -> void:
+	for side in 2:
+		if m.away[side] == 0 or now < m.until[side]:
+			continue
+		if m.away[1 - side] != 0 and absi(m.until[0] - m.until[1]) < BOTH_GONE_MS:
+			_finish(m, -1, "斷線超過時間")
+		else:
+			_finish(m, 1 - side, "斷線超過時間")
+		return
+
+# 同一把金鑰用新連線回來
+func _rejoin(m: Dictionary, side: int, id: int) -> void:
+	m.peers[side] = id
+	matches[id] = m
+	m.told.erase(id)
+	if m.away[1 - side] != 0:  # 對手還沒回來：先把場面交給他，等著
+		_send_match(m, side, 0)
+	_back(m, side)
+
+func _back(m: Dictionary, side: int) -> void:
+	var now := Time.get_ticks_msec()
+	m.used[side] += now - m.away[side]
+	m.away[side] = 0
+	m.seen[side] = now
+	m.heard[side] = false
+	print("match %d back side=%d away=%dms" % [m.id, side, m.used[side]])
+	if m.away[1 - side] != 0:
+		_tell_suspend(m)
+		return
+	_resume(m)
+
+# 雙方都在：從伺服器的狀態重新開始，倒數完一起動
+func _resume(m: Dictionary) -> void:
+	_behind.erase(m.id)
+	m.match.advance()  # 已經收到的輸入先算完
+	if m.match.sim.winner != -2:
+		_finish(m, m.match.sim.winner, "")
+		return
+	m.match.restart()
+	m.epoch += 1
+	var now := Time.get_ticks_msec()
+	m.go_at = now + resume_ms
+	m.seen = [now, now]
+	m.heard = [false, false]
+	for side in 2:
+		_send_match(m, side, resume_ms)
+
+func _send_match(m: Dictionary, side: int, countdown_ms: int) -> void:
+	if m.peers[side] != 0 and _reachable(m.peers[side]):
+		resume_match.rpc_id(m.peers[side], {"side": side, "chars": m.chars, "stage": m.stage, "names": m.names,
+			"epoch": m.epoch, "frame": m.match.frame, "state": m.match.sim.save_state(), "countdown_ms": countdown_ms})
+
+func _tell_suspend(m: Dictionary) -> void:
+	var left := maxi(0, _deadline(m) - Time.get_ticks_msec())
+	var chances := [MAX_DROPS - m.drops[0], MAX_DROPS - m.drops[1]]
 	for id in m.peers:
-		matches.erase(id)
-		if id != gone and _reachable(id):
-			ended.rpc_id(id, winner, reason, final)
+		if id != 0 and _reachable(id):
+			suspend_match.rpc_id(id, _away_mask(m), left, chances)
+
+# reason 空字串 = 正常打完；否則是斷線判決，雙方看到的說法不同
+func _finish(m: Dictionary, winner: int, reason: String) -> void:
+	var final: Dictionary = m.match.sim.save_state()
+	var now := Time.get_ticks_msec()
+	games.erase(m.id)
+	_behind.erase(m.id)
+	for player in _missed.keys():
+		if now >= _missed[player].until:
+			_missed.erase(player)
+	var shown := ""  # 觀戰看到的
+	if not reason.is_empty():
+		shown = "雙方斷線，平手" if winner == -1 else "%s%s" % [m.names[1 - winner], reason]
+	for side in 2:
+		var id: int = m.peers[side]
+		var text := ""
+		if not reason.is_empty():
+			text = "雙方斷線，平手" if winner == -1 else (
+				"對手%s，判你勝" % reason if side == winner else "你%s，這場判負" % reason)
+		if m.away[side] != 0 or id == 0:
+			_missed[m.who[side]] = {"text": text, "until": now + MISSED_MS}
+		if id != 0:
+			matches.erase(id)
+			if _reachable(id):
+				ended.rpc_id(id, winner, text, final)
+	_pace()
 	_push_lobby()
 	if feed != null:
-		feed.end(m.id, m.names, m.stage, m.match.sim, winner, reason)
-	print("match end winner=%d frame=%d resyncs=%d %s" % [winner, m.match.frame, m.match.resyncs, reason])
+		feed.end(m.id, m.names, m.stage, m.match.sim, winner, shown)
+	print("match end winner=%d frame=%d resyncs=%d %s" % [winner, m.match.frame, m.match.resyncs, shown])
 
 func _on_peer_left(id: int) -> void:
 	if not lobby.erase(id):
@@ -429,14 +689,18 @@ func _on_peer_left(id: int) -> void:
 		_say(v.to if v.from == id else v.from, "對方已離線，邀請取消")
 	if matches.has(id):
 		var m: Dictionary = matches[id]
-		_finish(m, 1 - m.peers.find(id), "對手離線", id)
-	else:
-		_push_lobby()
+		var side: int = m.peers.find(id)
+		matches.erase(id)
+		m.peers[side] = 0
+		_drop(m, side)
+	_push_lobby()
 
 # ---- 手機端 ----
 
 @rpc("authority", "call_remote", "reliable")
 func started(side: int, chars: Array, stage: int) -> void:
+	epoch = 0
+	_live()
 	match_started.emit(side, chars, stage)
 
 @rpc("authority", "call_remote", "reliable")
@@ -454,8 +718,10 @@ func notify_text(text: String) -> void:
 	notice.emit(text)
 
 @rpc("authority", "call_remote", "unreliable")
-func relay(first: int, bits: PackedByteArray, has: int, advantage: int) -> void:
-	inputs_received.emit(first, bits, has, advantage)
+func relay(at_epoch: int, first: int, bits: PackedByteArray, has: int, advantage: int) -> void:
+	_silent = 0.0
+	if at_epoch == epoch:
+		inputs_received.emit(first, bits, has, advantage)
 
 @rpc("authority", "call_remote", "reliable")
 func corrected(at: int, state: Dictionary) -> void:
@@ -464,7 +730,32 @@ func corrected(at: int, state: Dictionary) -> void:
 @rpc("authority", "call_remote", "unreliable")
 func pong(sent: int) -> void:
 	ping_ms = Time.get_ticks_msec() - sent
+	_silent = 0.0
 
 @rpc("authority", "call_remote", "reliable")
 func ended(winner: int, reason: String, state: Dictionary) -> void:
+	match_live = false
 	match_ended.emit(winner, reason, state)
+
+# 以下兩個訊息是協定 10 加的。RPC 編號照方法名稱排序：新訊息的名字要排在 refuse 後面，
+# 舊版 App 的 enter_lobby / refuse 編號才不會變，連上來看得到「請更新」（tests/test_rejoin.gd 檢查）。
+
+# 有人斷線，暫停。away 的 bit 0/1 是哪一邊不在；chances 是雙方各還能斷線幾次
+@rpc("authority", "call_remote", "reliable")
+func suspend_match(away: int, left_ms: int, chances: Array) -> void:
+	match_suspended.emit(away, left_ms, chances)
+
+# 接回對戰：完整狀態，countdown_ms 後雙方一起動（0 = 對手還沒回來）
+@rpc("authority", "call_remote", "reliable")
+func resume_match(info: Dictionary) -> void:
+	epoch = info.epoch
+	_live()
+	match_resumed.emit(info)
+
+func _live() -> void:
+	match_live = true
+	_silent = 0.0
+
+# 送出這個 tick 的輸入（Rollback.outgoing() 的結果）
+func send(out: Array) -> void:
+	send_input.rpc_id(1, epoch, out[0], out[1], out[2], out[3])

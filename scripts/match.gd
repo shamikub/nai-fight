@@ -19,7 +19,19 @@ func _init(new_sim: RefCounted) -> void:
 	for side in 2:
 		inputs[side].resize(Rollback.INPUT_DELAY)
 
+# 斷線暫停後接回：丟掉權威模擬還沒用到的輸入，雙方從同一個 frame 重新開始
+func restart() -> void:
+	for side in 2:
+		var kept: PackedByteArray = inputs[side].slice(0, frame)
+		for i in Rollback.INPUT_DELAY:
+			kept.append(0)
+		inputs[side] = kept
+		_reports[side].clear()
+	_acked = [frame + Rollback.INPUT_DELAY, frame + Rollback.INPUT_DELAY]
+	_resynced = [frame, frame]  # 暫停前送出、晚到的 checksum 不再比對
+
 # 收到 side 的輸入封包。回傳要立刻轉給對手的 [first, inputs, has, advantage]。
+# 這裡不跑模擬：先把大家的輸入都轉出去，再由 advance() 補算，轉發才不用排在模擬後面。
 func receive(side: int, first: int, bits: PackedByteArray, ack: int, advantage: int) -> Array:
 	var mine: PackedByteArray = inputs[side]
 	var old := mine.size()
@@ -28,7 +40,6 @@ func receive(side: int, first: int, bits: PackedByteArray, ack: int, advantage: 
 		if mine.size() > frame + MAX_AHEAD:
 			mine.resize(frame + MAX_AHEAD)
 		inputs[side] = mine
-		_advance()
 	_acked[side] = clampi(ack, _acked[side], inputs[1 - side].size())
 	var other := 1 - side
 	var from := maxi(0, mini(_acked[other], mine.size() - Rollback.MIN_REDUNDANCY))
@@ -41,6 +52,8 @@ func report(side: int, at: int, sum: int) -> void:
 
 # side 和權威模擬不一致時回傳 [frame, 完整狀態]，否則空陣列。
 func correction(side: int) -> Array:
+	if _reports[side].is_empty():
+		return []
 	var bad := false
 	for at in _reports[side].keys():
 		if _sums.has(at):
@@ -55,7 +68,8 @@ func correction(side: int) -> Array:
 	_reports[side].clear()
 	return [frame, sim.save_state()]
 
-func _advance() -> void:
+# 把雙方輸入都到齊的 frame 算完
+func advance() -> void:
 	while sim.winner == -2 and inputs[0].size() > frame and inputs[1].size() > frame:
 		var both: Array[int] = [inputs[0][frame], inputs[1][frame]]
 		sim.step(both)

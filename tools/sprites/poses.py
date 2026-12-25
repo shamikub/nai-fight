@@ -246,6 +246,9 @@ def dan_moves(out):
 
 
 def frames(code):
+    if code in ("ba", "shi", "gema", "dou"):
+        import poses_new
+        return poses_new.frames(code)
     out = {"xiao": lambda: small((0.1, 1.0, 0.2), (0.1, 1.0, 0.2)), "wa": tall, "dan": egg,
            "shu": lambda: small((0.1, 0.8, 0.75), (0.1, 1.0, -0.55), lift=0.4)}[code]()
     {"xiao": xiao_moves, "wa": wa_moves, "dan": dan_moves, "shu": shu_moves}[code](out)

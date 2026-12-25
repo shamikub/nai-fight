@@ -5,6 +5,7 @@ extends SceneTree
 const Sim := preload("res://scripts/sim.gd")
 const Rollback := preload("res://scripts/rollback.gd")
 const Match := preload("res://scripts/match.gd")
+const Feed := preload("res://scripts/spectate_feed.gd")
 const TICK := 1000.0 / 60.0
 const FRAMES := 3600  # 每個情境打 60 秒
 
@@ -84,6 +85,7 @@ func simulate(net: Dictionary, seed_value: int, make: Callable, corrupt_at := -1
 			var out: Array = c.outgoing()
 			post(net, i, false, func():
 				var relay: Array = server.receive(i, out[0], out[1], out[2], out[3])
+				server.advance()
 				post(net, 1 - i, false, func(): clients[1 - i].receive(relay[0], relay[1], relay[2], relay[3]))
 				for side in 2:
 					_correct(net, server, clients, side))
@@ -134,6 +136,33 @@ func consistent(r: Dictionary) -> bool:
 	var server_sum: int = r.server._sums[FRAMES] if r.server.frame >= FRAMES else r.server.sim.checksum()
 	return r.done and r.clients[0].sim.checksum() == want and r.clients[1].sim.checksum() == want \
 		and server_sum == want
+
+# 觀戰訊息是用範本拼的：八隻角色、單挑和雙人，每個欄位都要和 snapshot() 一樣
+func check_feed() -> void:
+	var names := ['引"號\\', "換\n行"]
+	var wrong := 0
+	var seen := {}
+	rng.seed = 21
+	for i in 16:
+		var a: String = Sim.CHARS[i % 8]
+		var b: String = Sim.CHARS[(i + 3) % 8]
+		var sim := Sim.new([[a, b], [b, a]] if i >= 8 else [a, b])
+		for t in 900:
+			sim.step([rng.randi_range(0, 255) if t % 5 == 0 else 0, rng.randi_range(0, 255) if t % 7 == 0 else 0])
+			if t % 9 != 0:
+				continue
+			var want: Dictionary = sim.snapshot()
+			for k in 2:
+				seen[want.f[k].move] = true
+				for key in want.f[k].keys():
+					if not key in Feed.INTS + Feed.PIXELS + Feed.CODES + ["move_t"]:
+						want.f[k].erase(key)
+			var got = JSON.parse_string(Feed.message(7, names, 2, sim, sim.winner))
+			if got != JSON.parse_string(JSON.stringify({"m": 7, "names": names, "stage": 2, "s": want})):
+				wrong += 1
+	check(wrong == 0 and seen.size() > 8, "觀戰訊息和 snapshot() 一致（看過 %d 種招式）" % seen.size())
+	var last = JSON.parse_string(Feed.message(7, names, 2, Sim.new(), 1, "對手離線"))
+	check(last.end == "對手離線" and last.s.winner == 1, "結束訊息帶勝方和原因")
 
 func _init() -> void:
 	var cases := {
@@ -191,6 +220,8 @@ func _init() -> void:
 		other.step([Sim.KICK, Sim.PUNCH])
 	check(s.checksum() == other.checksum(), "sim 存讀狀態後結果一致")
 	check(saved != s.save_state(), "存下的狀態不會被之後的 step 改到")
+
+	check_feed()
 
 	print("failures=%d" % failures)
 	quit(1 if failures else 0)

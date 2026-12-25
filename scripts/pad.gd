@@ -20,6 +20,11 @@ const BUTTONS := [
 const KEYS := {KEY_A: Sim.LEFT, KEY_D: Sim.RIGHT, KEY_W: Sim.UP, KEY_S: Sim.DOWN,
 	KEY_J: Sim.PUNCH, KEY_K: Sim.KICK, KEY_L: Sim.SHOT,
 	KEY_H: Sim.SWAP, KEY_U: Sim.SK1, KEY_I: Sim.SK2, KEY_O: Sim.ULT, KEY_SPACE: Sim.ULT}
+# 鍵位說明（設定頁用）
+const KEY_HELP := [["W", "跳"], ["A", "左"], ["S", "格擋"], ["D", "右"], ["J", "拳"], ["K", "腳"], ["L", "遠程"],
+	["H", "換人"], ["U", "技1"], ["I", "技2"], ["O", "必殺"]]
+const CAPS := {Sim.PUNCH: "J", Sim.KICK: "K", Sim.SHOT: "L", Sim.SK1: "U", Sim.SK2: "I", Sim.ULT: "O", Sim.SWAP: "H"}
+const STICK_CAPS := {"W": Vector2.UP, "A": Vector2.LEFT, "S": Vector2.DOWN, "D": Vector2.RIGHT}
 # 從正右方起順時針每 45 度一格
 const SECTORS := [Sim.RIGHT, Sim.RIGHT | Sim.DOWN, Sim.DOWN, Sim.LEFT | Sim.DOWN,
 	Sim.LEFT, Sim.LEFT | Sim.UP, Sim.UP, Sim.RIGHT | Sim.UP]
@@ -30,6 +35,7 @@ var margin := 0.0    # 寬螢幕時搖桿往左、按鍵往右移多少
 var duo := false     # 雙人換角才有換人鍵
 var swap_ready := 1.0  # 換人冷卻進度（1 = 可用，隊友倒下後是 0）
 var _touches := {}
+var keyboard := not DisplayServer.is_touchscreen_available()  # 在按鍵上標出鍵盤鍵位
 var _stick_finger := -1  # 控制方向的手指，滑出圓圈仍然算方向
 
 func _ready() -> void:
@@ -75,6 +81,8 @@ static func combine(held: Array) -> int:
 	return all
 
 func _input(event: InputEvent) -> void:
+	if event is InputEventScreenTouch or event is InputEventKey:  # 有觸控又有鍵盤的電腦：跟著最後用的那個
+		keyboard = event is InputEventKey
 	if event is InputEventScreenTouch:
 		if event.pressed and visible:
 			var pos := _place(make_input_local(event).position, false)
@@ -101,6 +109,12 @@ func clear() -> void:
 func _draw() -> void:
 	draw_set_transform(Vector2(-margin, 0))
 	PadSkin.stick(self, STICK, STICK_R, bits() & 15, -margin)
+	modulate.a = 0.6 if keyboard else 1.0  # 用鍵盤時只當提示，不要擋住角色
+	if keyboard:
+		var held := bits()
+		for cap in STICK_CAPS:
+			var bit: int = {"W": Sim.UP, "A": Sim.LEFT, "S": Sim.DOWN, "D": Sim.RIGHT}[cap]
+			PadSkin.keycap(self, cap, STICK + STICK_CAPS[cap] * (STICK_R + 6), held & bit != 0)
 	draw_set_transform(Vector2(margin, 0))
 	var pressed := {}
 	for finger in _touches:
@@ -113,8 +127,14 @@ func _draw() -> void:
 		if btn[0] == Sim.SWAP:
 			if duo:
 				PadSkin.button(self, btn[2], btn[3], btn[1], ICONS[btn[0]], btn[4], pressed.has(btn[0]), swap_ready, -1, margin)
+				_cap(btn, pressed)
 			PadSkin.shown(self, ICONS[btn[0]], duo)
 			continue
 		var ult: bool = btn[0] == Sim.ULT
 		var ready_part := 1.0 - cooldown if btn[0] == Sim.SHOT else (1.0 if not ult or stocks > 0 else 0.0)
 		PadSkin.button(self, btn[2], btn[3], btn[1], ICONS[btn[0]], btn[4], pressed.has(btn[0]), ready_part, stocks if ult else -1, margin)
+		_cap(btn, pressed)
+
+func _cap(btn: Array, pressed: Dictionary) -> void:
+	if keyboard:
+		PadSkin.keycap(self, CAPS[btn[0]], btn[2] + Vector2(-0.72, -0.72) * btn[3], pressed.has(btn[0]))

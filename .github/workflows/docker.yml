@@ -26,6 +26,9 @@ jobs:
           done
           docker compose logs
           docker compose logs server | grep -q 'server listening'
+          curl -skf --retry 10 --retry-all-errors https://localhost:7443/ | grep -q index.js
+          curl -sk -o /dev/null -w '%{http_code}' --http1.1 -m 3 -H 'Connection: Upgrade' -H 'Upgrade: websocket' \
+            -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: bmFpamlhLWJhdHRsZS0xMg==' https://localhost:7443/ws | grep -q 101
           ! docker compose logs | grep -E 'SCRIPT ERROR|ERROR:'
           docker compose down -v
       - name: 打包
