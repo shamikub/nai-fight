@@ -179,7 +179,8 @@ static func portrait(code: String) -> Texture2D:
 # 只留這些角色的正面圖（進對戰時用），回選單再讀
 static func keep_portraits(codes: Array) -> void:
 	for path: String in _images.keys():
-		if path.ends_with("_front.png") and not path.get_file().trim_suffix("_front.png") in codes:
+		# 選單用的場景大圖也一起放掉，對戰畫面自己讀分層圖
+		if path.begins_with("res://assets/stages/") or path.ends_with("_front.png") and not path.get_file().trim_suffix("_front.png") in codes:
 			_images.erase(path)
 
 const HEADS := {

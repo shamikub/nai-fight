@@ -6,10 +6,11 @@ const Kit := preload("res://scripts/ui/kit.gd")
 const Fx := preload("res://scripts/fx.gd")
 const Sfx := preload("res://scripts/sfx.gd")
 const SpriteAtlas := preload("res://scripts/sprite_atlas.gd")
+const Stage := preload("res://scripts/stage.gd")
+const Juice := preload("res://scripts/juice.gd")
 const FLOOR := 600.0
 const CHAR_NAMES := Kit.NAMES
 const COLORS := Kit.COLORS
-const STAGE_FILES := ["bg_hangar", "bg_reactor", "bg_rooftop"]
 const CYAN := Color(0.25, 0.9, 1.0)
 const LAND_TIME := 0.1
 const TURN_TIME := 0.12
@@ -21,8 +22,9 @@ var side := 0
 var stage := 0
 var show_marker := true
 var sfx: Node
-var stages: Array = []
 
+var _scene := Stage.new()
+var _juice := Juice.new()
 var _prev: Dictionary = {}
 var _fighters: Array[Node2D] = []
 var _under: Node2D    # 角色後面的特效
@@ -51,8 +53,7 @@ class Layer extends Node2D:
 		painter.call(self)
 
 func _ready() -> void:
-	for s in STAGE_FILES:
-		stages.append(load("res://assets/stages/%s.jpg" % s))
+	add_child(_scene)
 	sfx = Sfx.new()
 	add_child(sfx)
 	_under = Layer.new(_draw_under, true)
@@ -84,6 +85,10 @@ func reset() -> void:
 	_land = [0.0, 0.0]
 	_turn = [0.0, 0.0]
 	_fx.clear()
+	_juice.reset()
+	_scene.clear()
+	for n in _fighters:
+		n.position = Vector2.ZERO
 	for n in _fighters + [_tongue]:  # 丟掉舊的繪圖指令，裡面的角色貼圖可能已經釋放
 		n.queue_redraw()
 
@@ -97,6 +102,7 @@ func show_state(new_snap: Dictionary) -> void:
 			_fighters[i].z_index = 1
 			_fighters[1 - i].z_index = 0
 	if _prev.is_empty():
+		_scene.show_stage(stage)
 		var cast: Array = snap.chars if snap.teams.is_empty() else snap.teams[0] + snap.teams[1]
 		SpriteAtlas.keep(cast)
 		for code in cast:  # 開打前的倒數期間先載好，換人時才不會頓
@@ -121,17 +127,22 @@ func show_state(new_snap: Dictionary) -> void:
 				_fx.impact(at + Vector2(f.face * 55, 0), CYAN, false)
 				sfx.play("block")
 				_shake = maxf(_shake, 3.0)
+				_juice.hit("block", at, -f.face)
 			else:
 				var heavy := lost >= 10
 				_fx.impact(at + Vector2(f.face * 48, randf_range(-14, 14)), COLORS[foe], heavy)
 				_fx.add("text", at + Vector2(-20, -90), Color.WHITE, 30 + lost, 0.7, Vector2(randf_range(-40, 40), -260), lost)
 				sfx.play("heavy" if heavy else "hit")
 				_shake = maxf(_shake, minf(lost * 0.5, 9.0))
+				var by: Dictionary = snap.f[1 - i]
+				var ult: bool = by.move == "ult" or by.shot == "ult" and by.shot_t > 0
+				_juice.hit("ult" if ult else ("heavy" if heavy else "light"), at, -f.face)
 				_hurt_flash[i] = 0.16
 		if f.act == "broken" and p.act != "broken":  # 破防
 			_fx.impact(at + Vector2(f.face * 40, 0), Color.WHITE, true)
 			sfx.play("heavy")
 			_shake = maxf(_shake, 8.0)
+			_juice.hit("heavy", at, -f.face)
 		if f.shot_t == 0 and p.shot_t > 0 and f.hp == p.hp:  # 飛行道具消散（打中時另有打擊特效）
 			_fx.impact(Vector2(p.shot_x + p.shot_dir * 60, FLOOR - 100), COLORS[snap.chars[i]], false)
 		if f.move != "" and (p.move != f.move or f.move_t < p.move_t):
@@ -156,6 +167,8 @@ func show_state(new_snap: Dictionary) -> void:
 	if snap.round == _prev.round and snap.pause > 0 and _prev.pause == 0 or snap.winner != -2 and _prev.winner == -2:
 		sfx.play("ko")
 		_shake = 12.0
+		var down := 0 if snap.f[0].hp <= snap.f[1].hp else 1
+		_juice.hit("ko", Vector2(snap.f[down].x, FLOOR - 110), -snap.f[down].face)
 	if snap.freeze == 0 and _prev.freeze > 0:
 		sfx.play("go")
 	if snap.round != _prev.round:
@@ -166,14 +179,16 @@ func _dust(x: float) -> void:
 		_fx.add("dust", Vector2(x + randf_range(-45, 45), FLOOR - 4), Color(0.6, 0.8, 1.0), randf_range(8, 18), 0.35, Vector2(randf_range(-90, 90), -30))
 
 func _process(delta: float) -> void:
-	_clock += delta
-	_end_t = _end_t + delta if not snap.is_empty() and snap.winner != -2 else 0.0
-	for i in 2:
-		_hurt_flash[i] = maxf(_hurt_flash[i] - delta, 0.0)
-		_land[i] = maxf(_land[i] - delta, 0.0)
-		_turn[i] = maxf(_turn[i] - delta, 0.0)
+	var still := _juice.update(delta)  # 打擊停格：時間和角色畫面停住，對戰照常進行
+	if not still:
+		_clock += delta
+		_end_t = _end_t + delta if not snap.is_empty() and snap.winner != -2 else 0.0
+		for i in 2:
+			_hurt_flash[i] = maxf(_hurt_flash[i] - delta, 0.0)
+			_land[i] = maxf(_land[i] - delta, 0.0)
+			_turn[i] = maxf(_turn[i] - delta, 0.0)
 	_shake = maxf(_shake - delta * 60.0, 0.0)
-	if not snap.is_empty():
+	if not snap.is_empty() and not still:
 		var gap := absf(snap.f[0].x - snap.f[1].x)
 		var follow := minf(1.0, delta * 6.0)
 		_zoom = lerpf(_zoom, clampf(1.45 - (gap - 200.0) / 900.0, 1.0, 1.45), follow)
@@ -183,25 +198,29 @@ func _process(delta: float) -> void:
 	scale = Vector2.ONE * _zoom
 	# 地面固定在畫面同一高度，往上長高
 	position = Vector2(640.0 - cx * _zoom, FLOOR * (1.0 - _zoom)) + Vector2(randf_range(-1, 1), randf_range(-1, 1)) * _shake * 0.6
-	if not _fighters.is_empty():
-		queue_redraw()
-		for n in [_under, _tongue, _over, _marker]:
-			n.queue_redraw()
-		for n in _fighters:
-			n.queue_redraw()
+	_juice.apply(self)
+	_scene.follow(cx - 640.0)
+	if _fighters.is_empty():
+		return
+	for i in 2:  # 停格時挨打的人原地抖
+		var hurt: bool = still and _hurt_flash[i] > 0.0
+		_fighters[i].position.x = (4.0 if Engine.get_process_frames() % 2 else -4.0) if hurt else 0.0
+	if still:
+		return
+	queue_redraw()
+	for n in [_under, _tongue, _over, _marker]:
+		n.queue_redraw()
+	for n in _fighters:
+		n.queue_redraw()
 
 # ---- 場地 ----
 
 func _draw() -> void:
-	if stages.is_empty():
-		return
-	var tex: Texture2D = stages[stage % stages.size()]
 	var drift := 0.0
 	if not snap.is_empty():
 		drift = clampf((snap.f[0].x + snap.f[1].x) / 2.0 - 640.0, -500, 500) * -0.06
-	draw_texture_rect(tex, Rect2(-190 + drift, -120, 1660, 949), false, Color(0.78, 0.8, 0.9))
 	# 科技地板：掃描線和透視格線
-	draw_rect(Rect2(-260, FLOOR, 1800, 160), Color(0.02, 0.05, 0.1, 0.55))
+	draw_rect(Rect2(-260, FLOOR, 1800, 160), Color(0.02, 0.05, 0.1, 0.4))
 	draw_line(Vector2(-260, FLOOR), Vector2(1540, FLOOR), Color(CYAN, 0.9), 3)
 	for k in 6:
 		var y := FLOOR + pow(k / 6.0, 1.6) * 130.0 + fmod(_clock * 6.0, 4.0)
