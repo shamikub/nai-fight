@@ -7,7 +7,8 @@ const DEFAULT_TARGET := "127.0.0.1:7779"
 const RESOLVE_EVERY_MS := 10000
 # 只送畫面用得到的欄位；按鍵暫存之類的內部狀態不外流
 const INTS := ["hp", "face", "t", "meter", "wins", "guard", "combo", "cd", "shot_t", "shot_dir",
-	"slot", "bench_hp", "swap_cd", "down", "shot_phase", "shot_mask", "aim", "slow", "frozen", "shield"]
+	"slot", "bench_hp", "swap_cd", "down", "shot_phase", "shot_mask", "aim", "slow", "frozen", "shield",
+	"vx", "vy", "stun"]  # 最後三個用來選動作圖和格擋聲
 const PIXELS := ["x", "y", "shot_x", "shot_y"]  # 換成像素，和 sim.snapshot() 一樣
 const CODES := ["act", "shot", "shot_by", "move"]  # 角色、招式、動作代號，只有英數和底線，不用跳脫
 

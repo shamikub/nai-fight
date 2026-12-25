@@ -13,7 +13,7 @@ const SpectateFeed := preload("res://scripts/spectate_feed.gd")
 const Emote := preload("res://scripts/ui/emote.gd")
 const ServerStats := preload("res://scripts/server_stats.gd")
 const DEFAULT_PORT := 7777
-const PROTOCOL := 12
+const PROTOCOL := 13
 const STAGES := 3
 # 斷線重連：對戰中斷線先暫停、保留座位給同一把金鑰，超時才判輸
 const SILENCE_PAUSE_MS := 2000  # 對戰中這麼久沒送輸入就暫停
@@ -65,6 +65,8 @@ signal ring_watch_started(info: Dictionary)
 signal ring_watch_fed(id: int, first: int, a: PackedByteArray, b: PackedByteArray, hold: Array)
 signal ring_watch_ended(id: int, winner: int, reason: String, state: Dictionary)
 signal refused(text: String)  # 伺服器不讓這支手機上線（版本、身分）；不要自動重連
+# 還沒註冊，伺服器要密碼（參數見 auth/gate.gd）。連線已關；設好 identity.password 再 join 一次
+signal password_needed(why: String, wait: int)
 
 var waiting := {}         # 伺服器：等待快速配對的人，模式 -> peer id
 var lobby := {}           # 伺服器：在大廳或對戰中的玩家，peer id -> {"char", "partner", "avatar"}
@@ -111,6 +113,9 @@ static func _limit(variable: String, standard: int) -> int:
 func _init() -> void:
 	gate.name = "Gate"    # 兩端的節點路徑要一致，RPC 才對得上
 	add_child(gate)
+	gate.password_needed.connect(func(why, wait):
+		leave()
+		password_needed.emit(why, wait))
 
 # ws_port 是 0 就只收手機。WebSocket 沒有加密，對外要由 HTTPS 代理轉進來（play/）
 func start_server(port: int, ws_port := 0, ws_bind := "*") -> Error:
@@ -222,7 +227,7 @@ func enter_lobby(version: int, choice: String) -> void:
 		return
 	var id := multiplayer.get_remote_sender_id()
 	if version != PROTOCOL:
-		refuse.rpc_id(id, "版本不符，請更新 App；網頁版請重新整理")
+		refuse.rpc_id(id, Gate.OUTDATED)
 		return
 	if lobby.has(id) or not gate.players.has(id) or not choice in Sim.CHARS:
 		return

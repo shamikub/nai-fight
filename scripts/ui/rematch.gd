@@ -6,6 +6,9 @@ const FancyButton := preload("res://scripts/ui/fancy_button.gd")
 
 signal again(serial: int)
 signal leave
+signal watch  # 看精彩重播
+
+var replay_button: Button  # 有精彩片段才顯示，由 main.gd 決定
 
 var _info := {}
 var _title := ""
@@ -25,6 +28,12 @@ func _init() -> void:
 	mouse_filter = MOUSE_FILTER_STOP
 
 func _ready() -> void:
+	replay_button = FancyButton.new("精彩重播", "ghost", Kit.GOLD, "", 24)
+	replay_button.position = Vector2(790, 114)
+	replay_button.size = Vector2(176, 60)
+	replay_button.visible = false
+	replay_button.pressed.connect(func(): watch.emit())
+	add_child(replay_button)
 	_yes = FancyButton.new("再戰一場", "solid", Kit.HOT, "swords", 30)
 	_no = FancyButton.new("回大廳", "ghost", Kit.CYAN, "", 30)
 	for b in [_yes, _no]:

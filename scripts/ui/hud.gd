@@ -10,6 +10,7 @@ var snap := {}
 var side := 0
 var names := ["", ""]
 var ping_ms := -1
+var endless := false   # 練習模式沒有時間限制
 var _ghost := [1.0, 1.0]     # 血條後面慢慢縮的紅色段
 var _shown := [1.0, 1.0]
 var _hit := [0.0, 0.0]
@@ -262,7 +263,7 @@ func _draw_clock() -> void:
 	var full: int = Sim.ROUND_TICKS if snap.teams.is_empty() else Sim.DUO_TICKS
 	draw_arc(at, 41, -PI / 2, -PI / 2 + TAU * float(snap.time) / full, 48, col, 4.0, true)
 	var pop := 1.0 + (0.16 * (1.0 - fmod(float(snap.time) / Sim.TICKS, 1.0)) if hurry else 0.0)
-	Kit.text(self, str(left_s), at + Vector2(-60, 17), int(44 * pop), Color(1, 0.75, 0.6) if hurry else Color.WHITE, 120, HORIZONTAL_ALIGNMENT_CENTER, 900, true, 8)
+	Kit.text(self, "∞" if endless else str(left_s), at + Vector2(-60, 17), int(44 * pop), Color(1, 0.75, 0.6) if hurry else Color.WHITE, 120, HORIZONTAL_ALIGNMENT_CENTER, 900, true, 8)
 	if ping_ms >= 0:
 		var pc := Kit.GREEN if ping_ms < 80 else (Kit.GOLD if ping_ms < 160 else Kit.HOT)
 		Kit.text(self, "%d ms" % ping_ms, Vector2(580, 132), 15, pc, 120, HORIZONTAL_ALIGNMENT_CENTER, 700, false, 5)
