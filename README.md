@@ -116,6 +116,7 @@ Godot 網頁版一定要 HTTPS。憑證有三種，由 `play` 服務依序選用
 
 首頁的「練習模式」「電腦對戰」在手機或瀏覽器本機跑 `scripts/sim.gd`，不用伺服器（程式在 `scripts/local/`）。
 電腦對手只送和玩家一樣的輸入位元；啟動時加 `-- --seed N` 可以讓它每場走一樣的招。
+各角色自己的打法在 `scripts/local/styles/<代號>.gd`（欄位說明在 `bot.gd`），沒有檔案就用共用打法。
 
 ## 素材
 
@@ -155,6 +156,7 @@ naiwahub.com 未標示授權，公開散布 APK 有侵權風險。特效由程�
 
     xvfb-run -a godot --path . --rendering-driver opengl3 --audio-driver Dummy --script tests/bench_images.gd   # 打 10 場的貼圖記憶體與讀圖時間
     godot --headless --path . --script tests/bench_bot.gd -- 40                  # 困難對簡單的勝率、電腦每 tick 耗時
+    godot --headless --path . --script tests/bench_style.gd -- dou 64 hard easy  # 單一角色的勝率、每場各招次數、打完的連招
     godot --path . --script tests/preview_local.gd -- 輸出目錄                  # 單機對戰走一輪並截圖（要有畫面）
     godot --headless --path . --script tests/bench_sim.gd                      # 單步、回滾 8 frame 耗時
     GODOT=/path/to/godot tests/bench_load.py 20 10                               # 20 場的 CPU、記憶體、封包量、轉發延遲

@@ -14,8 +14,24 @@ const LEVELS := {
 		"attack": 0.85, "wary": 0.6, "route": 8, "ult": 0.9, "rest": [0, 4]},
 }
 
+# 每隻角色自己的打法在 styles/<代號>.gd 的 STYLE；沒有檔案就用共用打法。欄位都可以省略：
+#   keep [近, 遠] 平常想保持的距離（像素）；jump 困難電腦在中距離跳進去的機率
+#   tune {難度: {欄位: 值}} 改 LEVELS 的欄位（delay 不能改：反應時間大家一樣）
+#   react {連招: {難度: 機率}} 看到對手近身出招時，不格擋、改用這招應付
+#   punish [連招] 對手收招時多考慮的連招，用在共用打法不會選的瞬移類
+#   rules 平常依序檢查：gap 距離範圍、when 全部成立才算（見 _is）、難度: 每次想到時出手的機率
+static var _styles := {}
+
+static func _style(code: String) -> Dictionary:
+	if not _styles.has(code):
+		var path := "res://scripts/local/styles/%s.gd" % code
+		_styles[code] = load(path).STYLE if ResourceLoader.exists(path) else {}
+	return _styles[code]
+
 var side := 1
 var level: Dictionary
+var style := {}
+var _name := ""
 var rng := RandomNumberGenerator.new()
 
 var _seen: Array = []        # 對手最近幾個 tick 的樣子，[0] 是現在看得到的
@@ -37,6 +53,7 @@ var _rolls := {}
 var _code := ""             # 自己的角色
 
 func _init(level_name := "hard", seed_value := 0, own_side := 1) -> void:
+	_name = level_name
 	level = LEVELS[level_name]
 	side = own_side
 	rng.seed = seed_value
@@ -77,7 +94,10 @@ func _decide(sim: RefCounted) -> int:
 	while not _swings.is_empty() and _tick - _swings[0] > 150:
 		_swings.pop_front()
 	var me: Dictionary = sim.fighters[side]
-	_code = sim.chars[side]
+	if _code != sim.chars[side]:  # 開場或雙人換角
+		_code = sim.chars[side]
+		style = _style(_code)
+		level = LEVELS[_name].merged(style.get("tune", {}).get(_name, {}), true)
 	if sim.winner != -2 or sim.freeze > 0 or sim.pause > 0:
 		_reset()
 		_seen.clear()
@@ -171,6 +191,8 @@ func _defend(sim: RefCounted, me: Dictionary, seen: Dictionary, gap: int, back: 
 				if rng.randf() < level.dodge:  # 投技擋不住：跳開
 					_reset()
 					return Sim.UP | back
+			elif _react(me):
+				return _follow(sim, me, seen, gap, Sim.LEFT if back == Sim.RIGHT else Sim.RIGHT)
 			elif rng.randf() < level.block and me.guard > 250:
 				_reset()
 				_move = Sim.DOWN
@@ -179,6 +201,48 @@ func _defend(sim: RefCounted, me: Dictionary, seen: Dictionary, gap: int, back: 
 		_move_ticks -= 1
 		return Sim.DOWN
 	return -1
+
+func _react(me: Dictionary) -> bool:
+	var react: Dictionary = style.get("react", {})
+	for r in react:
+		if rng.randf() < react[r][_name] and _begin(me, r):
+			return true
+	return false
+
+# ---- 角色打法 ----
+
+# 開始打一套；第一招現在出不來就不打
+func _begin(me: Dictionary, r: String) -> bool:
+	var plan := _trim(me, r.split(" "))
+	if plan.is_empty():
+		return false
+	_start(plan)
+	return true
+
+func _is(what: String, me: Dictionary, seen: Dictionary) -> bool:
+	match what:
+		"swinging": return _swings.size() >= 2          # 對手最近一直出手
+		"guarding": return seen.act in ["guard", "block"]
+		"down": return seen.act == "knockdown"
+		"busy":                                         # 對手剛出招（還在演）或道具在飛
+			var mv: Dictionary = Sim.character(seen.code).moves.get(seen.act, {})
+			return not mv.is_empty() and mv.total - seen.t - level.delay > 12 or seen.shot_t > 0 and seen.shot_phase == 0
+		"cornered": return me.x < Sim.MIN_X + 130 * Sim.SUB or me.x > Sim.MAX_X - 130 * Sim.SUB
+		"stock": return me.meter >= Sim.METER_STOCK
+		"need_meter": return me.meter < 2 * Sim.METER_STOCK
+	push_error("不認得的條件：" + what)
+	return false
+
+func _rule(me: Dictionary, seen: Dictionary, gap: int) -> bool:
+	for rule in style.get("rules", []):
+		if gap < rule.gap[0] or gap > rule.gap[1] or rng.randf() >= rule[_name]:
+			continue
+		var when: Array = rule.get("when", [])
+		if seen.act == "knockdown" and not "down" in when:
+			continue
+		if when.all(func(w): return _is(w, me, seen)) and _begin(me, rule.plan):
+			return true
+	return false
 
 # ---- 抓空檔 ----
 
@@ -196,6 +260,13 @@ func _opening(sim: RefCounted, me: Dictionary, seen: Dictionary, gap: int) -> in
 			free = mv.total - now
 			key = "p%d" % ((sim.time_left + seen.t) / 4)
 	if free > 5 and seen.y == 0 and _roll(key, level.punish):
+		for r: String in style.get("punish", []):
+			var need := 0
+			var first: Dictionary = Sim.character(_code).moves[r.get_slice(" ", 0)]
+			var then: Dictionary = Sim.character(_code).moves[r.get_slice(" ", 1)]
+			need = first.startup + first.active + then.startup
+			if gap > 170 and free > need and _begin(me, r):
+				return _follow(sim, me, seen, gap, Sim.RIGHT if sim.fighters[1 - side].x >= me.x else Sim.LEFT)
 		if _plan_route(sim, me, gap, free):
 			return _follow(sim, me, seen, gap, Sim.RIGHT if sim.fighters[1 - side].x >= me.x else Sim.LEFT)
 	# 對空
@@ -227,6 +298,8 @@ func _neutral(sim: RefCounted, me: Dictionary, seen: Dictionary, gap: int, towar
 				_start([mv.id])
 				return _follow(sim, me, seen, gap, toward)
 	var down: bool = seen.act == "knockdown"
+	if _rest == 0 and _rule(me, seen, gap):
+		return _follow(sim, me, seen, gap, toward)
 	# 對手一直出手又在打得到的距離：先舉手，擋到再反擊
 	if not down and _swings.size() >= 3 and gap < 230 and me.guard > 350 and rng.randf() < level.wary:
 		_move = Sim.DOWN
@@ -235,7 +308,7 @@ func _neutral(sim: RefCounted, me: Dictionary, seen: Dictionary, gap: int, towar
 	if _rest == 0 and not down and rng.randf() < level.attack and _plan_route(sim, me, gap, 999):
 		return _follow(sim, me, seen, gap, toward)
 	# 中距離：跳進去
-	if hard and not down and gap > 170 and gap < 330 and rng.randf() < 0.12:
+	if hard and not down and gap > 170 and gap < 330 and rng.randf() < style.get("jump", 0.12):
 		var jumps: Array = Sim.COMBOS[sim.chars[side]].filter(func(r): return r.begins_with("j_"))
 		if not jumps.is_empty():
 			_start(_trim(me, String(jumps[rng.randi_range(0, jumps.size() - 1)]).split(" ")))
@@ -249,6 +322,20 @@ func _neutral(sim: RefCounted, me: Dictionary, seen: Dictionary, gap: int, towar
 		_move = toward if dice < 0.88 else (back if dice < 0.93 else Sim.DOWN)
 	else:
 		_move = back if dice < 0.3 else (Sim.DOWN if dice < 0.5 else toward)
+	var keep: Array = style.get("keep", [])
+	if hard and down and not keep.is_empty() and gap < keep[0]:  # 趁對手倒地拉開；背後沒路就跳過去
+		if _is("cornered", me, seen):
+			_move_ticks = 1
+			_move = Sim.UP | toward
+		else:
+			_move = back
+	elif hard and not keep.is_empty() and not down and dice < 0.8:
+		if gap < keep[0] and not _is("cornered", me, seen):
+			_move = back
+		elif gap > keep[1]:
+			_move = toward
+		elif gap > 170 and _move == toward and rng.randf() < 0.5:
+			_move = 0
 	if _move == Sim.DOWN and me.guard < 300:
 		_move = back
 	return _move
@@ -387,7 +474,7 @@ func _follow(sim: RefCounted, me: Dictionary, seen: Dictionary, gap: int, toward
 			if me.act == mv.id:
 				if _at + 1 >= _plan.size():
 					_end()
-				elif mv.stance != "air" and (me.hit or mv.free_cancel):
+				elif mv.stance != "air" and (me.hit or mv.free_cancel and me.t >= mv.startup + mv.active - 2):
 					_next()
 					return _follow(sim, me, seen, gap, toward)
 				return 0
