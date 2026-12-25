@@ -1,5 +1,5 @@
 # 電腦對手自動對打：困難對簡單的勝率、卡住或打不完的局、每個 tick 的耗時。
-#   godot --headless --path . --script tests/bench_bot.gd -- [每隻幾局] [左邊難度] [右邊難度]
+#   godot --headless --path . --script tests/bench_bot.gd -- [每隻幾局] [左邊難度] [右邊難度] [只量這些角色,...]
 extends SceneTree
 
 const Sim := preload("res://scripts/sim.gd")
@@ -42,7 +42,8 @@ func _init() -> void:
 	var timeouts := 0
 	var rounds := 0
 	print("%s 對 %s，每隻角色 %d 局（對手角色輪流、左右各半）" % [a, b, games])
-	for code in Sim.CHARS:
+	var codes: Array = Array(args[3].split(",")) if args.size() > 3 else Sim.CHARS
+	for code: String in codes:
 		var score := [0, 0, 0]  # a 勝、b 勝、平手
 		var ticks := 0
 		for g in games:
@@ -83,7 +84,7 @@ func _init() -> void:
 			if k < 2:
 				left[k] += sim.fighters[sim.winner].hp
 		print("%-5s 勝 %3d　負 %3d　平 %d　勝率 %5.1f%%　平均每場 %.0f 秒" % [code, score[0], score[1], score[2], 100.0 * score[0] / games, ticks / 60.0 / games])
-	var n: int = games * Sim.CHARS.size()
+	var n: int = games * codes.size()
 	print("合計 %s 勝 %d／%d（%.1f%%），%s 勝 %d，平手 %d" % [a, total[0], n, 100.0 * total[0] / n, b, total[1], total[2]])
 	print("贏的那局最後一回合平均剩血：%s %d、%s %d（滿血 %d）" % [a, left[0] / maxi(total[0], 1), b, left[1] / maxi(total[1], 1), Sim.MAX_HP])
 	print("打不完的局 %d；時間到才分勝負的回合 %d／%d" % [stuck, timeouts, rounds])

@@ -35,6 +35,7 @@ var _blocking := false       # 上一個 tick 在擋
 var _was_hit := false
 var _rolls := {}
 var _code := ""             # 自己的角色
+var _style := {}            # 自己角色的打法；沒有就用通用打法
 
 func _init(level_name := "hard", seed_value := 0, own_side := 1) -> void:
 	level = LEVELS[level_name]
@@ -77,7 +78,9 @@ func _decide(sim: RefCounted) -> int:
 	while not _swings.is_empty() and _tick - _swings[0] > 150:
 		_swings.pop_front()
 	var me: Dictionary = sim.fighters[side]
-	_code = sim.chars[side]
+	if _code != sim.chars[side]:
+		_code = sim.chars[side]
+		_style = _load_style(_code)
 	if sim.winner != -2 or sim.freeze > 0 or sim.pause > 0:
 		_reset()
 		_seen.clear()
@@ -101,6 +104,8 @@ func _decide(sim: RefCounted) -> int:
 				return _follow(sim, me, seen, gap, toward)
 		if _was_hit:
 			_was_hit = false
+			if _style.has("reversal") and _reversal(me, seen, gap):
+				return _follow(sim, me, seen, gap, toward)
 			if rng.randf() < level.wary and me.guard > 300:
 				_move = Sim.DOWN
 				_move_ticks = rng.randi_range(8, 24)
@@ -171,6 +176,8 @@ func _defend(sim: RefCounted, me: Dictionary, seen: Dictionary, gap: int, back: 
 				if rng.randf() < level.dodge:  # 投技擋不住：跳開
 					_reset()
 					return Sim.UP | back
+			elif _style.has("armor") and _armor(sim, me, mv, gap, now):
+				return _follow(sim, me, seen, gap, Sim.LEFT if back == Sim.RIGHT else Sim.RIGHT)
 			elif rng.randf() < level.block and me.guard > 250:
 				_reset()
 				_move = Sim.DOWN
@@ -179,6 +186,79 @@ func _defend(sim: RefCounted, me: Dictionary, seen: Dictionary, gap: int, back: 
 		_move_ticks -= 1
 		return Sim.DOWN
 	return -1
+
+# ---- 角色打法 ----
+# style/<角色>.gd 的 STYLE，只決定「什麼時候按什麼」，不改招式數值。每一欄都可以不寫：
+#   space [近, 遠]  困難電腦想站的距離；pokes [[招, 最近, 最遠, 困難機率, 簡單機率]] 依距離主動出招（機率是每想一次）
+#   favor {起手招: 倍數} 挑連招時的偏好；jump [機率, 最近, 最遠] 跳進去接跳攻擊連招（只有困難）
+#   antiair 對空可以用的招；guarding 對手縮著格擋時用的招
+#   reversal [招, 距離, 困難機率, 簡單機率] 挨完打起身反打；armor [招, 困難機率, 簡單機率] 用霸體招硬吃
+
+static func _load_style(code: String) -> Dictionary:
+	var path := "res://scripts/local/style/%s.gd" % code
+	return load(path).STYLE if ResourceLoader.exists(path) else {}
+
+func _odds(rule: Array, from: int) -> float:
+	return rule[from] if level.route > 2 else rule[from + 1]
+
+func _usable(me: Dictionary, id: String) -> bool:
+	var mv: Dictionary = Sim.character(_code).moves[id]
+	return _ready(me, mv) and (id != "ult" or rng.randf() < level.ult)
+
+# 依距離主動出招；招式接得下去就順著示範連招打
+func _poke(sim: RefCounted, me: Dictionary, seen: Dictionary, gap: int) -> bool:
+	if level.route > 2 and seen.act in ["guard", "block"] and _style.has("guarding") and gap <= _reach(Sim.character(_code).moves[_style.guarding], seen.code):
+		if _usable(me, _style.guarding) and rng.randf() < 0.3:
+			_start([_style.guarding])
+			return true
+	for rule: Array in _style.get("pokes", []):
+		if gap < rule[1] or gap > rule[2] or seen.y < 0 or rng.randf() >= _odds(rule, 3):
+			continue
+		if not _usable(me, rule[0]):
+			continue
+		var routes: Array = Sim.COMBOS[_code].map(func(r): return String(r).split(" ")).filter(
+			func(r): return r[0] == rule[0])
+		var plan: Array = [rule[0]]
+		if not routes.is_empty():
+			var longer := _trim(me, routes[rng.randi_range(0, routes.size() - 1)])
+			if not longer.is_empty() and (not "ult" in longer or rng.randf() < level.ult):
+				plan = longer
+		_start(plan)
+		return true
+	return false
+
+func _jump_in(me: Dictionary, gap: int, hard: bool) -> bool:
+	var rule: Array = _style.get("jump", [0.0, 0, 0])
+	if not hard or gap < rule[1] or gap > rule[2] or rng.randf() >= rule[0]:
+		return false
+	var jumps: Array = Sim.COMBOS[_code].filter(func(r): return r.begins_with("j_"))
+	if jumps.is_empty():
+		return false
+	var plan := _trim(me, String(jumps[rng.randi_range(0, jumps.size() - 1)]).split(" "))
+	if plan.is_empty():
+		return false
+	_start(plan)
+	return true
+
+func _reversal(me: Dictionary, seen: Dictionary, gap: int) -> bool:
+	var rule: Array = _style.reversal
+	if gap > rule[1] or not _usable(me, rule[0]) or seen.y < -60 or rng.randf() >= _odds(rule, 2):
+		return false
+	_start([rule[0]])
+	return true
+
+# 對手的招還沒打到、自己的霸體招打得到：硬吃換一下
+func _armor(sim: RefCounted, me: Dictionary, theirs: Dictionary, gap: int, now: int) -> bool:
+	var rule: Array = _style.armor
+	var mine: Dictionary = Sim.character(_code).moves[rule[0]]
+	if theirs.low or now >= theirs.startup or gap > _reach(mine, sim.chars[1 - side]) - 20 or not _ready(me, mine):
+		return false
+	if rng.randf() >= _odds(rule, 1):
+		return false
+	_reset()
+	var routes: Array = Sim.COMBOS[_code].map(func(r): return String(r).split(" ")).filter(func(r): return r[0] == rule[0])
+	_start(_trim(me, routes[0]) if not routes.is_empty() else [rule[0]])
+	return true
 
 # ---- 抓空檔 ----
 
@@ -202,10 +282,10 @@ func _opening(sim: RefCounted, me: Dictionary, seen: Dictionary, gap: int) -> in
 	if seen.y < -20 and gap < 230 and seen.act != "hurt" and _roll("air%d" % (sim.time_left / 40), level.antiair):
 		var best := ""
 		var top := 0
-		for id in ["sk2", "punch", "kick", "sk1"]:
+		for id in _style.get("antiair", ["sk2", "punch", "kick", "sk1"]):
 			var a: Dictionary = Sim.character(sim.chars[side]).moves[id]
 			var high: int = -a.hitbox[1]
-			if a.damage > 0 and not a.grab and not a.low and a.speed == 0 and high > top and gap <= _reach(a, seen.code) and _ready(me, a):
+			if a.damage > 0 and not a.grab and not a.low and a.speed == 0 and high > top and gap <= _reach(a, seen.code) and _ready(me, a) and (id != "ult" or rng.randf() < level.ult):
 				top = high
 				best = id
 		if best != "" and top >= 150:
@@ -232,6 +312,9 @@ func _neutral(sim: RefCounted, me: Dictionary, seen: Dictionary, gap: int, towar
 		_move = Sim.DOWN
 		_move_ticks = rng.randi_range(14, 36)
 		return _move
+	if not _style.is_empty() and not down and _rest == 0:
+		if _poke(sim, me, seen, gap) or _jump_in(me, gap, hard):
+			return _follow(sim, me, seen, gap, toward)
 	if _rest == 0 and not down and rng.randf() < level.attack and _plan_route(sim, me, gap, 999):
 		return _follow(sim, me, seen, gap, toward)
 	# 中距離：跳進去
@@ -245,6 +328,15 @@ func _neutral(sim: RefCounted, me: Dictionary, seen: Dictionary, gap: int, towar
 		_move = toward if dice < 0.5 and gap > 130 else (back if dice > 0.88 else 0)
 	elif down:
 		_move = toward if gap > 190 else 0
+	elif _style.has("space"):  # 維持這隻角色喜歡的距離
+		var near: int = _style.space[0]
+		var far: int = _style.space[1]
+		if gap > far:
+			_move = toward if dice < 0.9 else Sim.DOWN
+		elif gap < near:
+			_move = back if dice < 0.6 else (Sim.DOWN if dice < 0.75 else toward)
+		else:
+			_move = toward if dice < 0.35 else (back if dice < 0.6 else (Sim.DOWN if dice < 0.75 else 0))
 	elif gap > 170:
 		_move = toward if dice < 0.88 else (back if dice < 0.93 else Sim.DOWN)
 	else:
@@ -284,6 +376,7 @@ func _plan_route(sim: RefCounted, me: Dictionary, gap: int, free: int) -> bool:
 				weight *= quick * quick * quick
 			if "ult" in plan:
 				weight *= 3.0
+			weight *= _style.get("favor", {}).get(r[0], 1.0)
 		elif plan.size() == 1 and r[0] in ["punch", "kick"]:
 			weight = 4.0
 		options.append([plan, weight])
@@ -372,7 +465,10 @@ func _follow(sim: RefCounted, me: Dictionary, seen: Dictionary, gap: int, toward
 			_phase = "confirm"
 			return mv.button
 		"lead":  # 起跳後往下落時出招
-			if me.y < 0 and (_wait >= 24 or _wait >= 14 and gap < 120):
+			var close: bool = _wait >= 24 or _wait >= 14 and gap < 120
+			if not _style.is_empty():  # 往下落、打得到了才出招，落地才接得上
+				close = me.vy > 0 and (gap <= _reach(mv, seen.code) - 60 and me.y > -200 * Sim.SUB or me.y > -90 * Sim.SUB)
+			if me.y < 0 and close:
 				_phase = "confirm"
 				_wait = 0
 				return mv.button | toward
