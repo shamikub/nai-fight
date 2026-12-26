@@ -384,7 +384,8 @@ func _build_ui() -> void:
 	_set_volume(Audio.MUSIC, music_volume)
 	_set_volume(Audio.SFX, sfx_volume)
 	pages.home.select(character)
-	get_tree().root.size_changed.connect(_fit)
+	# 要延後：訊號是引擎更新到一半時發的，當場改比例會被它接著寫回舊值，畫面就拉長或擠扁
+	get_tree().root.size_changed.connect(_fit, CONNECT_DEFERRED)
 	get_tree().quit_on_go_back = false
 	_fit()
 
