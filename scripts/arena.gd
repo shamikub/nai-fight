@@ -474,6 +474,53 @@ func _pose(i: int, drawn: bool) -> Dictionary:
 		o.rot = d * (0.3 if not kick else -0.5) * maxf(go, wind)
 	return o
 
+static var lively := true  # 原型：關掉就是原本的樣子，方便並排比較
+
+# 一張圖要停很久時，身體繼續動：以腳底為支點前後傾、壓扁拉長。只改畫面，不影響判定。
+# 回傳 [傾斜（正 = 往面對的方向）, 縮放]
+func _alive(i: int) -> Array:
+	var f: Dictionary = snap.f[i]
+	var lean := 0.0
+	var tall := 0.0  # 正 = 拉長，負 = 壓扁
+	if f.move != "":
+		var mv: Dictionary = Sim.character(snap.chars[i]).moves[f.move]
+		var ph := _phase(f, mv)
+		var heavy := 1.0 if f.move in ["ult", "sk1", "sk2", "kick2", "punch3"] else 0.7
+		var since: float = f.move_t - mv.startup  # 打出後過了幾 tick
+		if ph[0] == 0:  # 蓄力：慢慢往後壓低，越接近打出越緊
+			var u: float = 1.0 - pow(1.0 - ph[1], 2.0)
+			lean = -0.13 * heavy * u
+			tall = -0.07 * heavy * u
+			if mv.startup > 14:
+				lean += 0.012 * sin(f.move_t * 1.9) * u
+		else:  # 打出：瞬間往前撐到底，再彈回來
+			var fall := 1.0 - smoothstep(0.0, 1.0, clampf(since / float(mv.active + mv.recovery), 0.0, 1.0))
+			lean = 0.15 * heavy * fall * (0.75 + 0.25 * cos(since * 0.55) * exp(-since * 0.12))
+			tall = 0.07 * heavy * cos(since * 0.5) * exp(-since * 0.16)
+	else:
+		match f.act:
+			"walk":
+				var step := _clock * 13.0 * PI / 2.0
+				lean = 0.05 * signf(f.vx * f.face)
+				tall = 0.018 * sin(step)
+			"jump":
+				tall = clampf(absf(f.vy) / 2600.0, 0.0, 1.0) * 0.09 - 0.02
+			"hurt":
+				var u := exp(-f.t * 0.16)
+				lean = -0.2 * u
+				tall = -0.08 * u * cos(f.t * 0.7)
+			"block":
+				lean = -0.07 * exp(-f.t * 0.2)
+				tall = -0.05 * exp(-f.t * 0.2)
+			"broken":
+				lean = 0.09 * sin(_clock * 7.0)
+				tall = -0.02 + 0.02 * sin(_clock * 14.0)
+			"idle":
+				tall = 0.014 * sin(_clock * 5.0 * PI / 2.0 + i)
+				if _land[i] > 0.0:
+					tall = -0.12 * _land[i] / LAND_TIME
+	return [lean * f.face, Vector2(1.0 - tall * 0.8, 1.0 + tall)]
+
 func _draw_auras(c: CanvasItem) -> void:
 	if snap.is_empty():
 		return
@@ -498,6 +545,10 @@ func _draw_fighter(c: CanvasItem, i: int, edge := false) -> void:
 	var name := _frame(i, atlas)
 	var part: Array = atlas.frames[name]
 	var o := _pose(i, f.move != "" and name.begins_with(f.move + "_"))
+	if lively and not atlas.still:
+		var live := _alive(i)
+		o.rot += live[0]
+		o.scale *= live[1]
 	var d: float = f.face
 	var flip := Vector2(1.0 if f.act == "win" else d, 1.0)
 	var pivot: float = o.pivot
