@@ -206,6 +206,9 @@ Godot 網頁版一定要 HTTPS。憑證有三種，由 `play` 服務依序選用
 
 需要 Android SDK、JDK 17 以上和 Godot export templates：
 
+    export GODOT_ANDROID_KEYSTORE_DEBUG_PATH=/path/to/naijia-battle.keystore   # 簽章金鑰，不設就用編輯器自己的
+    export GODOT_ANDROID_KEYSTORE_DEBUG_USER=naijia
+    export GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD=...
     godot --headless --path . --export-debug Android build/naijia-battle.apk
 
 用模擬器測時加 `-gpu swangle`；舊的 SwiftShader 驅動會把標題字畫成空心，手機不會。

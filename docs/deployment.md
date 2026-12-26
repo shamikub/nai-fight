@@ -155,7 +155,9 @@ Docker 開的埠通常**不受主機上的 `ufw` 限制**，要擋來源請用�
 
 1. 在 `export_presets.cfg` 把 `version/code` 加 1、改 `version/name`，併進 `main`。
 2. 等 `main` 上的 `docker` workflow 通過，它會產生這個 commit 的伺服器映像。
-3. 用**同一個 commit** 打包 APK（指令見 README「打包 APK」）。簽章金鑰要和上一版相同，否則玩家不能直接覆蓋安裝。
+3. 用**同一個 commit** 打包 APK（指令見 README「打包 APK」）。簽章金鑰要和上一版相同，否則玩家不能直接覆蓋安裝，移除重裝後身分也會重來。
+   v1.5.0 起的憑證 SHA-256 開頭是 `4d1aac7a`（`apksigner verify --print-certs` 可查）；v1.4.0 以前的金鑰已遺失。
+   金鑰要放在不會被自動清理的地方，並在另一台機器留一份備份。
 4. 在這個 commit 建 release，附上 APK、SHA-256、協定版本（`scripts/net.gd` 的 `PROTOCOL`）和伺服器映像的連結。
 
 簽章檔、密碼和伺服器的真實位址不要放進 repo 或 release 說明，這個 repo 是公開的。
