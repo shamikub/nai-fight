@@ -7,3 +7,6 @@ build/
 .env
 
 __pycache__/
+
+# 打包時放進 App 的預設伺服器位址，見 README「打包 APK」
+/data/default_server.txt

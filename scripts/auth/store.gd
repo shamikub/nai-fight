@@ -1,7 +1,7 @@
 # 伺服器：玩家 ID -> 暱稱，存成 JSON。
 extends RefCounted
 
-const MAX_PLAYERS := 10000  # 任何人都能產生新金鑰，避免檔案無限長大
+const MAX_PLAYERS := 10000  # 帳號數也用這個上限，避免檔案無限長大
 
 var names := {}
 var _path := ""

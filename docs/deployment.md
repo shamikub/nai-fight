@@ -62,7 +62,7 @@ Docker 開的埠通常**不受主機上的 `ufw` 限制**，要擋來源請用�
 
 | 變數 | 作用 | 預設 |
 |---|---|---|
-| `NAIJIA_PASSWORD` | 新玩家註冊要輸入的密碼，細節見 README「註冊密碼」。v1.2.0 起才有 | 沒設，誰都能註冊 |
+| `NAIJIA_PASSWORD` | 註冊帳號要輸入的伺服器密碼，細節見 README「註冊密碼」。v1.2.0 起才有 | 沒設，誰都能註冊 |
 | `NAIJIA_DOMAIN` | 網頁版的網域，自動申請 HTTPS 憑證 | 沒設，用自簽憑證 |
 | `NAIJIA_PLAY_PORT` | 網頁版對外的埠 | 7443 |
 | `NAIJIA_MAX_MATCHES` | 同時最多幾場 | 30 |
@@ -120,7 +120,8 @@ Docker 開的埠通常**不受主機上的 `ufw` 限制**，要擋來源請用�
 
 ## 備份與還原
 
-玩家的 ID、暱稱（`players.json`）和戰績（`records.json`）都在 volume `players`。備份不用停機：
+帳號（`accounts.json`）、伺服器金鑰（`server.key`）、暱稱（`players.json`）和戰績（`records*.json`）都在 volume `players`。
+**`server.key` 遺失的話，所有人的密碼都會失效**，要和 `accounts.json` 一起備份、一起還原。備份檔請當作機密保管。備份不用停機：
 
     docker compose exec -T server tar czf - -C /data . > players-$(date +%F).tar.gz
 
@@ -134,7 +135,7 @@ Docker 開的埠通常**不受主機上的 `ufw` 限制**，要擋來源請用�
 
 > `docker compose down` 會保留資料；**`docker compose down -v` 會把玩家資料和戰績一起刪掉。**
 
-玩家的身分金鑰存在各自的手機或瀏覽器裡，伺服器備份不到。
+玩家用帳號密碼登入，換手機或瀏覽器都接得回來。v1.5.0 以前的玩家沒有帳號，要在**原本的裝置**註冊一次，暱稱和戰績才會接上。
 
 ## 常見問題
 

@@ -26,6 +26,7 @@ func _init() -> void:
 # 用真的 main.gd 按按鈕：從暫停選單離開再進來，上面那排按鈕和道具列要還在
 func _test_screen() -> void:
 	var main: Node = load("res://main.tscn").instantiate()
+	main.signed_in = true  # 不測登入
 	root.add_child(main)
 	await process_frame
 	var local: Node = main.local

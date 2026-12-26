@@ -14,7 +14,7 @@ const Controls := preload("res://scripts/ui/controls.gd")
 const Haptics := preload("res://scripts/haptics.gd")
 const Dojo := preload("res://scripts/ui/dojo.gd")
 const Lobby := preload("res://scripts/ui/lobby.gd")
-const Password := preload("res://scripts/ui/password.gd")
+const Login := preload("res://scripts/ui/login.gd")
 const Invite := preload("res://scripts/ui/invite.gd")
 const Hud := preload("res://scripts/ui/hud.gd")
 const Warmup := preload("res://scripts/ui/warmup.gd")
@@ -44,7 +44,7 @@ var arena: Node2D
 var hud: Control
 var pad: Control
 var emote: Control
-var pages := {}       # home、settings、controls、dojo、lobby、password
+var pages := {}       # login、register、home、settings、controls、dojo、lobby
 var popup: Control
 var result: Control   # 勝負演出
 var hold: Control     # 斷線暫停畫面
@@ -79,7 +79,7 @@ var _round := 0           # 第幾場：結算畫面的計時器用來確認自�
 var _want_lobby := false  # 按了「戰鬥」，連上後進大廳
 var _server := ""         # 已儲存的伺服器位址
 var _linked := ""         # 目前這條連線用的「位址＋暱稱」；空字串 = 沒有連線
-var _password_for_lobby := false  # 輸完密碼要不要直接進大廳
+var signed_in := false    # 這次開啟後登入成功過；沒有就只能停在登入頁
 var _refused := false     # 被伺服器拒絕：按「戰鬥」或改設定前不再自動連
 var _retry_at := 0
 var bot := false          # 只給自動化連線測試用，不是遊戲模式
@@ -130,7 +130,8 @@ func _ready() -> void:
 	net.emote_received.connect(_on_emote)
 	net.connection_lost.connect(_on_lost)
 	net.refused.connect(_on_refused)
-	net.password_needed.connect(_on_password_needed)
+	net.login_needed.connect(_on_login_needed)
+	net.gate.accepted.connect(_on_accepted)
 	net.lobby_changed.connect(_on_lobby)
 	net.notice.connect(pages.lobby.show_notice)
 	net.rematch_changed.connect(_on_rematch)
@@ -145,12 +146,12 @@ func _ready() -> void:
 	net.gate.players_announced.connect(func(names):
 		hud.names = names
 		arena.names = names)
-	_open("home")
+	if not bot:
+		_open_login()
 	if bot:
-		net.identity.set_nickname(_arg(args, "--name", "測試員"))
+		_sign_in_bot(args)
 		net.gate.players_announced.connect(func(n): print("test: names=%s" % ",".join(PackedStringArray(n))))
 		_server = _arg(args, "--test-client", "127.0.0.1")
-		net.identity.password = _arg(args, "--password", "")
 		character = _arg(args, "--char", "xiao")
 		_keep_apart()
 		_bot_invite = _arg(args, "--invite", "")
@@ -185,8 +186,10 @@ func _load_settings() -> void:
 	_server = str(cfg.get_value("net", "address", ""))
 	character = _known(cfg.get_value("net", "character", ""))
 	partner = _known(cfg.get_value("net", "partner", "xiao"))
-	if OS.has_feature("web"):  # 網頁版固定連回送出這個網頁的主機
-		_server = Net.page_server()
+	if OS.has_feature("web"):  # 網頁版預設連回送出這個網頁的主機
+		_server = ""  # 換過網址的話不要連到舊的
+	if _server.is_empty():
+		_server = Net.default_server()
 	_keep_apart()
 	avatar = _known(cfg.get_value("ui", "avatar", character))
 	var old := float(cfg.get_value("ui", "volume", 0.8))  # 舊版只有一個總音量：兩個都沿用
@@ -228,29 +231,17 @@ func _set_volume(bus: String, value: float) -> void:
 	Audio.set_volume(bus, value)
 
 func _open_settings(hint := "") -> void:
-	pages.settings.open(net.identity.nickname, avatar, _server, music_volume, sfx_volume, hint)
+	pages.settings.open(net.identity.nickname, avatar, net.identity.user, _server, music_volume, sfx_volume, hint)
 	_open("settings")
 
-func _save_settings(nickname: String, face: String, address: String) -> void:
+func _save_settings(nickname: String, face: String) -> void:
 	var page: Control = pages.settings
 	if not net.identity.set_nickname(nickname):
 		page.note("暱稱要 1～12 個字，只能用文字、數字、空格和 _ - .", false)
 		return
-	if address.is_empty():
-		page.note("請填伺服器位址", false)
-		return
 	avatar = face
-	if address != _server:  # 密碼是上一台伺服器的，不要送給別台
-		net.identity.password = ""
-		pages.password.clear()
-	_server = address
 	_refused = false
 	_store()
-	page.set_busy(true)
-	await get_tree().process_frame
-	await get_tree().process_frame  # 讓字先畫出來，第一次產生金鑰會卡一下
-	net.identity.key()
-	page.set_busy(false)
 	if net.online and _linked == _link_key():
 		net.set_avatar.rpc_id(1, avatar)
 	_retry_at = 0
@@ -283,7 +274,7 @@ func _build_ui() -> void:
 	local = LocalPlay.new(self)
 	add_child(local)
 	add_child(local.overlay)
-	pages = {"home": Home.new(), "settings": Settings.new(), "controls": Controls.new(), "dojo": Dojo.new(), "lobby": Lobby.new(), "password": Password.new(), "local_setup": local.page}
+	pages = {"home": Home.new(), "settings": Settings.new(), "controls": Controls.new(), "dojo": Dojo.new(), "lobby": Lobby.new(), "login": Login.new(), "register": Login.new(true), "local_setup": local.page}
 	for key in pages:
 		pages[key].visible = false
 		add_child(pages[key])
@@ -366,7 +357,12 @@ func _build_ui() -> void:
 	arena.struck.connect(func(target, kind):
 		if screen != "watch":
 			Haptics.play(vibration, kind, target == side))
-	pages.password.submitted.connect(_send_password)
+	for key in ["login", "register"]:
+		pages[key].submitted.connect(_sign_in.bind(key))
+		pages[key].cancelled.connect(_cancel_sign_in)
+	pages.login.switch_page.connect(_open_register)
+	pages.register.switch_page.connect(_open_login)
+	pages.settings.logout.connect(_logout)
 	var lobby: Control = pages.lobby
 	lobby.open_modes = Net.OPEN_MODES
 	lobby.character_picked.connect(_pick)
@@ -403,9 +399,15 @@ func _fit() -> void:
 
 # 返回鍵回到哪一頁
 func _parent(page: String) -> String:
-	return "settings" if page == "controls" else "home"
+	return {"controls": "settings", "register": "login"}.get(page, "home")
 
 func _open(page: String) -> void:
+	if not signed_in and not bot and not page in ["login", "register"]:
+		page = "login"
+		pages.login.open(_server, net.identity.user)
+	for key in ["login", "register"]:
+		if key != page:
+			pages[key].clear()
 	if screen == "lobby" and page != "lobby" and net.online:
 		net.find_match.rpc_id(1, false, "solo")  # 離開大廳就取消排隊，但保持上線
 	if page != "local":
@@ -467,7 +469,7 @@ func _notification(what: int) -> void:
 			_leave_replay()
 		elif screen == "local":
 			local.back()
-		elif screen == "home":
+		elif screen in ["home", "login"]:
 			get_tree().quit()
 		else:
 			_open(_parent(screen))
@@ -516,8 +518,8 @@ func _send_team() -> void:
 # 按「戰鬥」：已上線就直接進大廳，否則先連線
 func _battle() -> void:
 	arena.sfx.play("go")
-	if net.identity.nickname.is_empty() or _server.is_empty():
-		_open_settings("先取個暱稱，就能上線對戰" if OS.has_feature("web") else "先取暱稱、填伺服器位址，就能上線對戰")
+	if not signed_in and not bot:
+		_open("login")
 		return
 	_refused = false
 	if net.online and _linked == _link_key():
@@ -531,17 +533,11 @@ func _link_key() -> String:
 
 func _join() -> void:
 	_linked = _link_key()
-	var address := _server
-	var port := Net.DEFAULT_PORT
-	if not _server.contains("://"):  # ws:// 和 wss:// 是完整網址，不拆
-		var parts := _server.split(":")
-		address = parts[0]
-		if parts.size() == 2:
-			port = int(parts[1])
+	var to := Net.parse_server(_server)
 	pages.lobby.reset()
 	popup.show_invite({})
 	net.character = character
-	if net.join(address, port) != OK:
+	if to.is_empty() or net.join(to[0], to[1]) != OK:
 		net.leave()
 		if live == null:  # 重連中（例如剛好沒有網路）稍後再試就好
 			_on_refused("伺服器位址格式錯誤")
@@ -550,7 +546,7 @@ func _join() -> void:
 
 # 開著 App 就保持上線，別人才看得到、邀得到；改了位址或暱稱就用新的重連
 func _stay_online() -> void:
-	if bot or _refused or live != null or _server.is_empty() or net.identity.nickname.is_empty():
+	if bot or _refused or live != null or not signed_in:
 		return
 	if _linked != _link_key():
 		_join()
@@ -572,8 +568,8 @@ func _on_lobby(players: Array, me: Dictionary) -> void:
 		net.set_avatar.rpc_id(1, avatar)
 	if screen == "home" and _want_lobby:
 		_open("lobby")
-	elif screen == "password":
-		_open("lobby" if _password_for_lobby else "home")
+	elif screen in ["login", "register"]:
+		_open("home")
 	_refresh_home()
 	_apply_ring(me.get("ring", {}))
 	_apply_room(me.get("room", {}))
@@ -600,7 +596,7 @@ func _on_lost(text: String) -> void:
 			print("test: lost link")
 		return
 	_retry_at = Time.get_ticks_msec() + RETRY_MS
-	_offline(text + "，稍後自動重連")
+	_offline(text + ("，稍後自動重連" if signed_in else ""))
 
 func _on_refused(text: String) -> void:
 	_refused = true
@@ -609,31 +605,98 @@ func _on_refused(text: String) -> void:
 	popup.show_invite({})
 	_offline(text)
 
-# 新玩家要輸入密碼。先停止自動連線，按「加入」再連
-func _on_password_needed(why: String, wait: int) -> void:
-	if bot or local.session != null or screen in ["settings", "controls", "dojo", "local_setup"]:  # 正在忙別的就不跳頁，按「戰鬥」時再問
-		_on_refused("這台伺服器要輸入密碼，請按「戰鬥」")
+# ---- 登入 ----
+
+# 登入過的裝置自動登入，失敗就留在登入頁
+func _open_login() -> void:
+	_open("login")
+	pages.login.open(_server, net.identity.user)
+	if net.identity.user != "" and not _server.is_empty() and not _refused:
+		pages.login.set_busy()
+		_join()
+
+func _open_register() -> void:
+	var from: Control = pages.login
+	var where: String = from.address.text
+	_open("register")
+	pages.register.open(where)
+
+func _sign_in(address: String, user: String, password: String, server_password: String, page: String) -> void:
+	if Net.parse_server(address).is_empty():
+		pages[page].fail_text("伺服器位址格式錯誤")
 		return
+	_server = address
+	_refused = false
+	pages[page].set_busy()
+	await get_tree().process_frame
+	await get_tree().process_frame  # 讓字先畫出來，產生金鑰和算密碼會卡一下
+	if screen != page or not pages[page]._busy:  # 這時按了取消
+		return
+	net.identity.key()  # 先產生好，不要佔到連線驗證的時限
+	if page == "register":
+		net.identity.register(user, password, server_password)
+	elif not password.is_empty():
+		net.identity.login(user, password)
+	_join()
+
+func _cancel_sign_in() -> void:
+	net.leave()
+	net.identity.forget_attempt()
 	_refused = true
 	_linked = ""
-	net.identity.password = ""  # 不對的密碼不要留著，下次連線才不會自動再送、多算一次輸錯
-	popup.show_invite({})
-	if screen != "password":
-		_password_for_lobby = _want_lobby
-		_open("password")
-	pages.password.open(why, wait)
+	pages[screen].fail_text("")
 
-func _send_password(text: String) -> void:
-	net.identity.password = text
-	pages.password.set_busy()
-	_refused = false
-	_join()
+func _on_accepted(_user: String, _nickname: String) -> void:
+	signed_in = true
+	_linked = _link_key()  # 暱稱以伺服器的為準
+	_store()
+
+func _on_login_needed(why: String, wait: int) -> void:
+	net.identity.forget_attempt()  # 不對的密碼不要留著，下次連線才不會自動再送、多算一次輸錯
+	if bot:
+		_offline("沒有登入成功（%s）" % why)
+		return
+	signed_in = false
+	_refused = true
+	_linked = ""
+	popup.show_invite({})
+	if local.session != null:  # 單機打到一半不打斷，離開時會回到登入頁
+		return
+	if not screen in ["login", "register"]:
+		_open("login")
+		pages.login.open(_server, net.identity.user)
+	pages[screen].fail(why, wait)
+
+func _logout() -> void:
+	net.leave()
+	net.identity.logout()
+	signed_in = false
+	_linked = ""
+	_drop_ring()
+	popup.show_invite({})
+	pages.login.user.text = ""
+	_open_login()
+
+# 自動化測試：第一次用暱稱當帳號註冊；拋棄式身分用亂數帳號
+func _sign_in_bot(args: PackedStringArray) -> void:
+	var nickname := _arg(args, "--name", "測試員")
+	if net.identity.user.is_empty():
+		if OS.get_environment("NAIJIA_IDENTITY").is_empty():
+			net.identity = Identity.guest(nickname, _arg(args, "--password", ""))
+		else:
+			net.identity.register(nickname, "test-password", _arg(args, "--password", ""))
+	net.identity.set_nickname(nickname)
+	_open("home")
 
 # 設定、按鍵、招式示範和單機對戰離線也能用，不用趕人；其他頁面回首頁
 func _offline(text: String) -> void:
 	if bot:
 		printerr("test: " + text)
 		get_tree().quit(1)
+	if screen in ["login", "register"]:
+		net.identity.forget_attempt()
+		pages[screen].fail_text(text)
+		return
 	if local.session == null and not screen in ["settings", "controls", "dojo", "local_setup"]:  # 單機對戰（含它的重播）不受斷線影響
 		_open("home")
 	_refresh_home(text)

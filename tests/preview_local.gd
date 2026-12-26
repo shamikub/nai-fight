@@ -19,6 +19,7 @@ func _go() -> void:
 	var size := (args[1] if args.size() > 1 else "1280x720").split("x")
 	root.size = Vector2i(int(size[0]), int(size[1]))
 	main = load("res://main.tscn").instantiate()
+	main.signed_in = true  # 不測登入
 	root.add_child(main)
 	await wait(30)
 	await shot("01_home")

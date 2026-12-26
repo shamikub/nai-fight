@@ -55,7 +55,7 @@ join_c() {  # <log> [密碼]
 }
 start_server first-secret server3
 if join_c c3 wrong; then echo "FAIL 輸錯密碼卻進來了"; exit 1; fi
-grep -q '要輸入密碼' "$tmp/c3"
+grep -q '沒有登入成功（server）' "$tmp/c3"
 cmp "$NAIJIA_DATA" "$tmp/data1"
 echo "PASS 輸錯密碼：進不來，沒有註冊"
 client a 奶龍 a3 &

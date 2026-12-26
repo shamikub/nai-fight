@@ -60,8 +60,7 @@ func connect_client(nickname: String, character := "xiao", identity: RefCounted 
 	count += 1
 	c.net = node("c%d" % count)
 	if identity == null:
-		identity = Identity.open("")
-		identity.set_nickname(nickname)
+		identity = Identity.guest(nickname)
 	c.net.identity = identity
 	c.net.character = character
 	c.net.lobby_changed.connect(func(p, m):
@@ -238,8 +237,7 @@ func run() -> void:
 	print("  失聯偵測 %.1f 秒" % ((Time.get_ticks_msec() - from) / 1000.0))
 
 	# 同一把金鑰重連：舊的那筆移除，不會出現分身
-	var key := Identity.open("")
-	key.set_nickname("戊")
+	var key := Identity.guest("戊")
 	var e1 := await connect_client("戊", "xiao", key)
 	var e2 := await connect_client("戊", "xiao", key)
 	await settle()
@@ -368,8 +366,7 @@ func start_match(x: Client, y: Client) -> void:
 # 人數、場數上限：滿了就拒絕新的，已經開打的不受影響
 func test_limits(x: Client, y: Client) -> void:
 	var g := await connect_client("庚")
-	var key := Identity.open("")
-	key.set_nickname("辛")
+	var key := Identity.guest("辛")
 	var h := await connect_client("辛", "wa", key)
 	server.max_matches = 1
 	x.starts.clear()
@@ -399,8 +396,7 @@ func test_limits(x: Client, y: Client) -> void:
 
 	server.max_players = server.lobby.size()
 	var late := node("late")
-	late.identity = Identity.open("")
-	late.identity.set_nickname("晚到")
+	late.identity = Identity.guest("晚到")
 	var told := []
 	late.refused.connect(func(t): told.append(t))
 	late.join("127.0.0.1", port)
@@ -447,8 +443,7 @@ func test_transports(phone: Client, other: Client) -> void:
 	# WebSocket 連線上限（防灌爆，不看有沒有登入）
 	peer.max_peers = peer._ws_ids.size()
 	var extra := node("extra")
-	extra.identity = Identity.open("")
-	extra.identity.set_nickname("擠")
+	extra.identity = Identity.guest("擠")
 	var lost := []
 	extra.connection_lost.connect(func(t): lost.append(t))
 	extra.join("ws://127.0.0.1:%d" % (port + 1), 0)

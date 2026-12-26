@@ -134,7 +134,7 @@ func _draw_side(c: Control) -> void:
 	# 左上：個人資料
 	Kit.panel(c, Rect2(36, 30, 262, 92), Kit.CYAN)
 	Kit.avatar(c, avatar_code, Vector2(86, 76), 36, Kit.COLORS[avatar_code])
-	var shown := nickname if nickname != "" else "點我取暱稱"
+	var shown := nickname
 	var size_px := 25
 	while size_px > 15 and Kit.text_width(shown, size_px, 900) > 152:
 		size_px -= 1

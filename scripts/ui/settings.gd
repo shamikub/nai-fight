@@ -1,4 +1,4 @@
-# 設定：暱稱、頭貼、音量、伺服器位址、流暢度顯示。
+# 設定：暱稱、頭貼、音量、流暢度顯示、登出。
 extends "res://scripts/ui/screen.gd"
 
 const Sim := preload("res://scripts/sim.gd")
@@ -7,7 +7,8 @@ const Pad := preload("res://scripts/pad.gd")
 const PadSkin := preload("res://scripts/ui/pad_skin.gd")
 const WebInput := preload("res://scripts/ui/web_input.gd")
 
-signal saved(nickname: String, avatar: String, address: String)
+signal saved(nickname: String, avatar: String)
+signal logout
 signal volume_changed(bus: String, value: float)
 signal fps_toggled(on: bool)
 signal open_controls
@@ -15,14 +16,15 @@ signal open_controls
 var avatar_code := "wa"
 var show_fps := false
 var name_field := LineEdit.new()
-var address_field := LineEdit.new()
+var account := ""
+var server := ""
 var music := HSlider.new()
 var sfx := HSlider.new()
 var _panel: Control
 var _save: Button
 var _note := ""
 var _good := true
-var _web := OS.has_feature("web")  # 網頁版不用填伺服器位址，那一格改放鍵位說明
+var _web := OS.has_feature("web")  # 網頁版那一格放鍵位說明
 
 func _init() -> void:
 	super("設定", "bg_hangar")
@@ -37,10 +39,6 @@ func _ready() -> void:
 	name_field.max_length = 12
 	_place(name_field, Rect2(76, 232, 500, 64))
 	WebInput.attach(name_field, "暱稱")
-	address_field.placeholder_text = "IP 或網域，例如 203.0.113.5"
-	address_field.virtual_keyboard_type = LineEdit.KEYBOARD_TYPE_URL
-	_place(address_field, Rect2(704, 232, 500, 64))
-	address_field.visible = not _web
 	for row in [[music, Audio.MUSIC, 390], [sfx, Audio.SFX, 446]]:
 		var slider: HSlider = row[0]
 		var bus: String = row[1]
@@ -68,16 +66,18 @@ func _ready() -> void:
 	show_state.call()
 	_save = button("儲存", "solid", Rect2(470, 604, 340, 80), Kit.CYAN, "", 32)
 	_save.pressed.connect(_submit)
+	button("登出", "ghost", Rect2(36, 614, 200, 64), Kit.HOT, "", 25).pressed.connect(func(): logout.emit())
 
 func _place(c: Control, r: Rect2) -> void:
 	c.position = r.position
 	c.size = r.size
 	add_child(c)
 
-func open(nickname: String, avatar: String, address: String, music_volume: float, sfx_volume: float, hint := "") -> void:
+func open(nickname: String, avatar: String, user: String, address: String, music_volume: float, sfx_volume: float, hint := "") -> void:
 	name_field.text = nickname
 	avatar_code = avatar
-	address_field.text = address
+	account = user
+	server = address
 	music.set_value_no_signal(music_volume)
 	sfx.set_value_no_signal(sfx_volume)
 	note(hint, hint == "")
@@ -87,11 +87,7 @@ func note(text: String, good: bool) -> void:
 	_good = good
 
 func _submit() -> void:
-	saved.emit(name_field.text, avatar_code, address_field.text.strip_edges())
-
-func set_busy(on: bool) -> void:
-	_save.disabled = on
-	_save.label = "準備中…" if on else "儲存"
+	saved.emit(name_field.text, avatar_code)
 
 func _process(delta: float) -> void:
 	super(delta)
@@ -103,6 +99,7 @@ func _draw_panel() -> void:
 	Kit.panel(c, Rect2(36, 136, 588, 440), Kit.CYAN)
 	Kit.panel(c, Rect2(656, 136, 588, 440), Kit.CYAN)
 	Kit.heading(c, "暱稱", Vector2(76, 204))
+	Kit.text(c, "帳號：" + account, Vector2(276, 202), 19, Kit.DIM, 300, HORIZONTAL_ALIGNMENT_RIGHT, 700)
 	Kit.heading(c, "頭貼", Vector2(76, 362))
 	if _web:
 		Kit.heading(c, "鍵盤操作", Vector2(704, 204))
@@ -111,8 +108,9 @@ func _draw_panel() -> void:
 			PadSkin.keycap(c, Pad.KEY_HELP[k][0], at)
 			Kit.text(c, Pad.KEY_HELP[k][1], at + Vector2(24, 7), 20, Kit.TEXT, -1, HORIZONTAL_ALIGNMENT_LEFT, 700)
 	else:
-		Kit.heading(c, "伺服器位址", Vector2(704, 204))
-		Kit.text(c, "和朋友填同一個位址，才會在同一個大廳。", Vector2(704, 334), 18, Kit.DIM)
+		Kit.heading(c, "伺服器", Vector2(704, 204))
+		Kit.text(c, server, Vector2(704, 262), 25, Kit.TEXT, 500, HORIZONTAL_ALIGNMENT_LEFT, 700)
+		Kit.text(c, "要換伺服器請先登出。和朋友連同一台，才會在同一個大廳。", Vector2(704, 304), 18, Kit.DIM, 500)
 	Kit.heading(c, "音量", Vector2(704, 376))
 	for row in [[music, "音樂", 414], [sfx, "音效", 470]]:
 		var y: int = row[2]

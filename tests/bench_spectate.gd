@@ -26,8 +26,7 @@ func client(i: int, port: int) -> Node:
 	main.name = "Main"
 	holder.add_child(main)
 	main.add_child(net)
-	net.identity = Identity.open("")
-	net.identity.set_nickname("量測%d" % i)
+	net.identity = Identity.guest("量測%d" % i)
 	net.inputs_received.connect(_on_inputs.bind(i))
 	net.select_changed.connect(func(info):
 		if info.has("serial") and not info.locked[info.side]:

@@ -16,7 +16,8 @@ const SpectateFeed := preload("res://scripts/spectate_feed.gd")
 const Emote := preload("res://scripts/ui/emote.gd")
 const ServerStats := preload("res://scripts/server_stats.gd")
 const DEFAULT_PORT := 7777
-const PROTOCOL := 18
+const DEFAULT_SERVER := "res://data/default_server.txt"  # 不進 repo
+const PROTOCOL := 19
 const STAGES := 6
 # 斷線重連：對戰中斷線先暫停、保留座位給同一把金鑰，超時才判輸
 const SILENCE_PAUSE_MS := 2000  # 對戰中這麼久沒送輸入就暫停
@@ -75,8 +76,8 @@ signal ring_watch_started(info: Dictionary)
 signal ring_watch_fed(id: int, first: int, a: PackedByteArray, b: PackedByteArray, hold: Array)
 signal ring_watch_ended(id: int, winner: int, reason: String, state: Dictionary)
 signal refused(text: String)  # 伺服器不讓這支手機上線（版本、身分）；不要自動重連
-# 還沒註冊，伺服器要密碼（參數見 auth/gate.gd）。連線已關；設好 identity.password 再 join 一次
-signal password_needed(why: String, wait: int)
+# 沒有登入成功（參數見 auth/gate.gd）。連線已關；用 identity.login 或 register 設好帳密再 join 一次
+signal login_needed(why: String, wait: int)
 
 var waiting := {}         # 伺服器：等待快速配對的人，[模式, 有沒有道具] -> peer id
 var lobby := {}           # 伺服器：在大廳或對戰中的玩家，peer id -> {"char", "partner", "avatar"}
@@ -129,9 +130,9 @@ static func _limit(variable: String, standard: int) -> int:
 func _init() -> void:
 	gate.name = "Gate"    # 兩端的節點路徑要一致，RPC 才對得上
 	add_child(gate)
-	gate.password_needed.connect(func(why, wait):
+	gate.login_needed.connect(func(why, wait):
 		leave()
-		password_needed.emit(why, wait))
+		login_needed.emit(why, wait))
 
 # ws_port 是 0 就只收手機。WebSocket 沒有加密，對外要由 HTTPS 代理轉進來（play/）
 func start_server(port: int, ws_port := 0, ws_bind := "*") -> Error:
@@ -199,9 +200,36 @@ func join(address: String, port: int) -> Error:
 	multiplayer.server_disconnected.connect(_on_server_gone)
 	return OK
 
-# 網頁版：和網頁同一個主機、同一個埠的 /ws
-static func page_server() -> String:
-	return str(JavaScriptBridge.eval("(location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws'", true))
+# 登入頁預設的伺服器。網頁版是送出這個網頁的主機；App 是打包時放進去的（見 README「打包 APK」），沒有就空白
+static func default_server() -> String:
+	if OS.has_feature("web"):
+		return str(JavaScriptBridge.eval("location.host", true))
+	return FileAccess.get_file_as_string(DEFAULT_SERVER).strip_edges() if FileAccess.file_exists(DEFAULT_SERVER) else ""
+
+# 玩家填的伺服器位址 -> [位址, 埠]；看不懂就回傳空的。
+# 手機填「主機」或「主機:埠」走 UDP；網址（https://…）和網頁版走 WebSocket，路徑是 /ws
+static func parse_server(text: String, web := OS.has_feature("web")) -> Array:
+	var t := text.strip_edges()
+	var scheme := ""
+	if t.contains("://"):
+		scheme = t.get_slice("://", 0).to_lower()
+		t = t.substr(t.find("://") + 3)
+	elif web:
+		scheme = "https"
+		if t == str(JavaScriptBridge.eval("location.host", true)) and str(JavaScriptBridge.eval("location.protocol", true)) == "http:":
+			scheme = "http"
+	var host := t.get_slice("/", 0)
+	if host.is_empty() or host.contains(" ") or not scheme in ["", "http", "https", "ws", "wss"]:
+		return []
+	if scheme != "":
+		var path := t.substr(host.length()).trim_suffix("/")
+		return [("wss://" if scheme in ["https", "wss"] else "ws://") + host + ("/ws" if path.is_empty() else path), 0]
+	var parts := t.split(":")
+	if t.contains("/") or parts.size() > 2 or parts[0].is_empty():
+		return []
+	if parts.size() == 1:
+		return [parts[0], DEFAULT_PORT]
+	return [parts[0], int(parts[1])] if parts[1].is_valid_int() and int(parts[1]) in range(1, 65536) else []
 
 func leave() -> void:
 	for pair in [[multiplayer.connected_to_server, _on_connected], [multiplayer.connection_failed, _on_failed],
