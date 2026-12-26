@@ -893,7 +893,7 @@ function frame(now) {
   drawGlows(snap, view);
   drawParts();
   c.globalCompositeOperation = "source-over";
-  drawItemTop(snap, view.clock);
+  drawItemTop(snap);
   if (melee(snap)) drawNames(snap);
   c.setTransform(1, 0, 0, 1, 0, 0);
   drawHud(snap);

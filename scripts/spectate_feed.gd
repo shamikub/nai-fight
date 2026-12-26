@@ -9,7 +9,7 @@ const RESOLVE_EVERY_MS := 10000
 const INTS := ["hp", "face", "t", "meter", "wins", "guard", "combo", "cd", "shot_t", "shot_dir",
 	"slot", "bench_hp", "swap_cd", "down", "shot_phase", "shot_mask", "aim", "slow", "frozen", "shield",
 	"vx", "vy", "stun",  # 這三個用來選動作圖和格擋聲
-	"pick", "buff_t",
+	"buff_t",
 	"foe", "by", "out", "gone", "safe"]  # 大亂鬥：對著誰、被誰打中、倒下、離開、起身保護
 const PIXELS := ["x", "y", "shot_x", "shot_y"]  # 換成像素，和 sim.snapshot() 一樣
 const CODES := ["act", "shot", "shot_by", "buff", "shot_buff", "move"]  # 角色、招式、動作代號，只有英數和底線，不用跳脫

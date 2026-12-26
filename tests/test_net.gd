@@ -126,12 +126,14 @@ func simulate(net: Dictionary, seed_value: int, make: Callable, corrupt_at := -1
 		clients[i].settle()
 	# 對照組：不經過網路，直接把雙方的輸入照 frame 餵進一份全新的模擬
 	var reference = make.call()
+	var dropped := false  # 整場有沒有掉過道具
 	for f in FRAMES:
 		var all: Array[int] = []
 		for i in seats:
 			all.append(clients[i].local[f] if i != cpu else (server.inputs[i][f] if f < server.inputs[i].size() else 0))
 		reference.step(all)
-	return {"clients": people.map(func(i): return clients[i]), "server": server, "reference": reference, "done": done}
+		dropped = dropped or reference is Sim and reference.item.phase > 0
+	return {"clients": people.map(func(i): return clients[i]), "server": server, "reference": reference, "done": done, "dropped": dropped}
 
 func _corrupt(sim) -> void:
 	var d: Dictionary = sim.save_state()
@@ -246,7 +248,7 @@ func _init() -> void:
 		var title := "三人大亂鬥 %s，道具%s" % [c[0], "開" if c[1] else "關"]
 		report(title, r)
 		check(consistent(r) and resyncs(r) == 0, title + "：每支手機和伺服器一致")
-		grabbed += int(r.reference.item.n > 0)
+		grabbed += int(r.dropped)
 	check(grabbed == 3, "開道具的三場都真的掉過道具")
 
 	var m := Match.new(HashSim.new())

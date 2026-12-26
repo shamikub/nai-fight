@@ -250,10 +250,8 @@ func _test_items() -> void:
 	for both in [true, false]:
 		s = stand([600, 1000 if not both else 710, 300], ["xiao", "wa", "dan"], 7)
 		s.item.merge({"phase": 2, "kind": "power", "x": 650 * SUB, "t": 600}, true)
-		run(s, STILL, Sim.ITEM_PICK - 1)
-		check(s.fighters[0].pick == (0 if both else Sim.ITEM_PICK - 1), "圈內兩個人，誰都不累積" if both else "圈內一個人照常累積")
 		s.step(STILL)
-		check((s.fighters[0].buff == "power") != both, "兩個人搶就沒人拿到" if both else "站滿時間就撿到")
+		check(s.fighters.map(func(f): return f.buff) == ["power", "", ""], "圈內兩個人：給比較近的那個" if both else "圈內一個人：馬上拿到")
 	s = stand([100, 400, 1100])
 	run(s, STILL, Sim.ITEM_FIRST + 10)
 	check(s.item.phase == 0 and s.item.n == 0, "道具關掉就不會出現")

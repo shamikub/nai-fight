@@ -33,7 +33,6 @@ func _go() -> void:
 	await _scene("pick", ["wa", "shu"], [600, 900], func(s):
 		_item(s, "invincible", 2, 400)
 		s.item.x = 660 * Sim.SUB, 20)
-	await _scene("contest", ["ba", "dou"], [570, 700], func(s): _item(s, "power", 2, 400), 12)
 	await _scene("held", ["xiao", "gema"], [400, 860], func(s):
 		_hold(s, 0, "power")
 		_hold(s, 1, "invincible"), 60)

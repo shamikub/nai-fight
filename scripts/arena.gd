@@ -93,7 +93,7 @@ func _ready() -> void:
 	add_child(_marker)
 	_item_top = Layer.new(func(c):
 		if not snap.is_empty():
-			ItemFx.over(c, snap, _clock))
+			ItemFx.over(c, snap))
 	add_child(_item_top)
 	for n in [_tongue, _over, _fx, _marker, _item_top]:
 		n.z_index = 2
