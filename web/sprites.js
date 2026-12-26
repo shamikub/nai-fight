@@ -140,7 +140,7 @@ function frameOf(snap, i, atlas, look) {
 // 圖以外的位移：落下、勝利跳、受擊抖動。沒有動作圖時才用整張圖傾斜代替（arena.gd 的 _pose()）
 function poseOf(snap, i, atlas, look, drawn) {
   const f = snap.f[i], d = f.face, clock = look.clock;
-  const o = { x: 0, y: 0, sx: 1, sy: 1, rot: 0, pivot: 0 };
+  const o = { x: 0, y: 0, sx: 1, sy: 1, rot: 0, pivot: 0, lean: 0 };
   if (f.act === "hurt") o.x = Math.sin(f.t * 2.6) * 7 * clamp(1 - f.t / 18, 0, 1);
   else if (f.act === "knockdown") {
     if (snap.winner !== -2) o.y = -f.y * clamp(look.endT * 4, 0, 1);
@@ -155,7 +155,7 @@ function poseOf(snap, i, atlas, look, drawn) {
       o.rot = -d * 1.45 * k; o.pivot = 60 * k; o.y -= 30 * k;
     } else if (f.act === "guard" || f.act === "block") { o.sx = 1.06; o.sy = 0.93; }
     else if (f.act === "hurt" || f.act === "broken") o.rot = -d * 0.18;
-  }
+  } else liveOf(snap, i, look, o);
   const mv = f.move === "" || drawn ? null : moveOf(snap.chars[i], f.move);
   if (!mv) return o;
   const ph = phase(f, mv);
@@ -179,6 +179,52 @@ function poseOf(snap, i, atlas, look, drawn) {
     o.sx = o.sy = 1 + 0.22 * Math.max(wind, go);
   } else if (airborne(mv)) o.rot = d * (kick ? -0.5 : 0.3) * Math.max(go, wind);
   return o;
+}
+
+// 一張圖停很久時身體繼續動：腳不動，上半身前後傾、壓扁拉長（arena.gd 的 _live()）
+function liveOf(snap, i, look, o) {
+  const f = snap.f[i], clock = look.clock, mv = f.move === "" ? null : moveOf(snap.chars[i], f.move);
+  let lean = 0, tall = 0;
+  if (mv) {
+    const power = ["ult", "sk1", "sk2", "kick2", "punch3"].includes(f.move) ? 1 : 0.75;
+    if (f.move_t < mv.startup) {
+      const left = 1 - f.move_t / mv.startup, u = 1 - left * left;
+      lean = -0.24 * power * u;
+      tall = -0.13 * power * u;
+      if (mv.startup > 14) lean += 0.02 * Math.sin(f.move_t * 1.9) * u;
+    } else {
+      const since = f.move_t - mv.startup, back = 1 - smoothstep(0, 1, since / (mv.active + mv.recovery));
+      lean = 0.27 * power * back * (0.75 + 0.25 * Math.cos(since * 0.55) * Math.exp(-since * 0.1));
+      tall = 0.13 * power * Math.cos(since * 0.5) * Math.exp(-since * 0.14);
+      if (mv.active > 14) lean += 0.05 * Math.sin(since * 0.45) * back;
+    }
+  } else if (f.act === "walk") {
+    lean = 0.08 * Math.sign(f.vx * f.face);
+    tall = 0.03 * Math.sin((clock * 13 * Math.PI) / 2);
+  } else if (f.act === "jump") tall = 0.13 * clamp((Math.abs(f.vy) - 700) / 1000, 0, 1);
+  else if (f.act === "hurt") {
+    lean = -0.34 * Math.exp(-f.t * 0.13);
+    tall = -0.12 * Math.exp(-f.t * 0.13) * Math.cos(f.t * 0.6);
+  } else if (f.act === "block") {
+    lean = -0.14 * Math.exp(-f.t * 0.2);
+    tall = -0.09 * Math.exp(-f.t * 0.2);
+  } else if (f.act === "broken") {
+    lean = 0.16 * Math.sin(clock * 6);
+    tall = 0.03 * Math.sin(clock * 12);
+  } else if (f.act === "win") tall = 0.05 * Math.sin(hop(look, i) * TAU);
+  else if (f.act === "idle") {
+    lean = 0.015 * Math.sin(clock * 2.5 + i);
+    tall = look.land[i] > 0 ? (-0.18 * look.land[i]) / LAND_TIME : 0.025 * Math.sin(clock * 5 + i);
+  }
+  o.lean = lean;
+  o.sx = 1 - tall * 0.8;
+  o.sy = 1 + tall;
+}
+
+// 嘴巴相對腳底的位置（正 x = 面對的方向），跟著身體動
+function mouthOf(snap, i, look) {
+  const atlas = atlasOf(snap.chars[i]), o = poseOf(snap, i, atlas, look, true), at = atlas.part(frameOf(snap, i, atlas, look)).mouth;
+  return [at[0] * o.sx - o.lean * at[1] * o.sy, at[1] * o.sy];
 }
 
 // ---- 畫角色 ----
@@ -262,6 +308,7 @@ function drawFighter(snap, i, look, hurt) {
     c.save();
     c.translate(foot[0] + dx, foot[1]);
     c.rotate(o.rot);
+    c.transform(1, 0, -o.lean * d, 1, 0, 0);
     c.scale(o.sx * flip, o.sy);
     c.globalAlpha = clamp(a, 0, 1);
     paint();

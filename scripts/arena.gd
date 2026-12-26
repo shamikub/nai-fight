@@ -414,14 +414,69 @@ func _frame(i: int, atlas: RefCounted) -> String:
 		return "crouch_0"
 	return atlas.loop("idle", _clock * 5.0 + i * 2)
 
+# 一張圖要停很久時身體繼續動：腳踩著不動，上半身前後傾（lean，正 = 往面對的方向）、壓扁拉長。
+# 只改畫面，不影響判定。web/sprites.js 的 liveOf() 要一起改，tests/test_web_view.js 會逐格比對。
+func _live(i: int, o: Dictionary) -> void:
+	var f: Dictionary = snap.f[i]
+	var lean := 0.0
+	var tall := 0.0  # 正 = 拉長，負 = 壓扁
+	if f.move != "":
+		var mv: Dictionary = Sim.character(snap.chars[i]).moves[f.move]
+		var power := 1.0 if f.move in ["ult", "sk1", "sk2", "kick2", "punch3"] else 0.75
+		if f.move_t < mv.startup:  # 蓄力：往後壓低，越接近打出越緊；蓄很久的會發抖
+			var left: float = 1.0 - f.move_t / float(mv.startup)
+			var u := 1.0 - left * left
+			lean = -0.24 * power * u
+			tall = -0.13 * power * u
+			if mv.startup > 14:
+				lean += 0.02 * sin(f.move_t * 1.9) * u
+		else:  # 打出：一下子往前撐到底，晃一下再收回來
+			var since: float = f.move_t - mv.startup
+			var back := 1.0 - smoothstep(0.0, 1.0, minf(since / float(mv.active + mv.recovery), 1.0))
+			lean = 0.27 * power * back * (0.75 + 0.25 * cos(since * 0.55) * exp(-since * 0.1))
+			tall = 0.13 * power * cos(since * 0.5) * exp(-since * 0.14)
+			if mv.active > 14:  # 打很久的招：身體跟著使力
+				lean += 0.05 * sin(since * 0.45) * back
+	else:
+		match f.act:
+			"walk":
+				lean = 0.08 * signf(f.vx * f.face)
+				tall = 0.03 * sin(_clock * 13.0 * PI / 2.0)
+			"jump":
+				tall = 0.13 * clampf((absf(f.vy) - 700.0) / 1000.0, 0.0, 1.0)
+			"hurt":
+				lean = -0.34 * exp(-f.t * 0.13)
+				tall = -0.12 * exp(-f.t * 0.13) * cos(f.t * 0.6)
+			"block":
+				lean = -0.14 * exp(-f.t * 0.2)
+				tall = -0.09 * exp(-f.t * 0.2)
+			"broken":
+				lean = 0.16 * sin(_clock * 6.0)
+				tall = 0.03 * sin(_clock * 12.0)
+			"win":
+				tall = 0.05 * sin(_hop(i) * TAU)
+			"idle":
+				lean = 0.015 * sin(_clock * 2.5 + i)
+				tall = -0.18 * _land[i] / LAND_TIME if _land[i] > 0.0 else 0.025 * sin(_clock * 5.0 + i)
+	o.lean = lean
+	o.scale = Vector2(1.0 - tall * 0.8, 1.0 + tall)
+
+# 嘴巴相對腳底的位置（正 x = 面對的方向），跟著身體動，舌頭和光束才不會脫開
+func _mouth(i: int, atlas: RefCounted) -> Vector2:
+	var o := _pose(i, true)
+	var at: Vector2 = atlas.frames[_frame(i, atlas)][2] * o.scale
+	return Vector2(at.x - o.lean * at.y, at.y)
+
 func _hop(i: int) -> float:
 	return fposmod(_clock * 1.7 + i * 0.3, 1.0)
+
+static var lively := true  # 只有 tests/preview_lively.gd 會關掉，用來比較
 
 # 圖以外的位移：落下、勝利跳、受擊抖動。招式還沒有自己的圖時，才用整張圖傾斜代替。
 func _pose(i: int, drawn: bool) -> Dictionary:
 	var f: Dictionary = snap.f[i]
 	var d: float = f.face
-	var o := {"off": Vector2.ZERO, "scale": Vector2.ONE, "rot": 0.0, "pivot": 0.0}
+	var o := {"off": Vector2.ZERO, "scale": Vector2.ONE, "rot": 0.0, "pivot": 0.0, "lean": 0.0}
 	match f.act:
 		"hurt":
 			o.off.x = sin(f.t * 2.6) * 7.0 * clampf(1.0 - f.t / 18.0, 0.0, 1.0)
@@ -446,6 +501,8 @@ func _pose(i: int, drawn: bool) -> Dictionary:
 				o.scale = Vector2(1.06, 0.93)
 			"hurt", "broken":
 				o.rot = -d * 0.18
+	elif lively:
+		_live(i, o)
 	if f.move == "" or drawn:
 		return o
 	var mv: Dictionary = Sim.character(snap.chars[i]).moves[f.move]
@@ -515,22 +572,24 @@ func _draw_fighter(c: CanvasItem, i: int, edge := false) -> void:
 		tint *= Color(0.55, 0.7, 1.5)
 	if f.act == "enter":  # 自動進場中打不到：閃爍提示
 		tint.a = 0.55 + 0.45 * float(int(_clock * 14.0) % 2)
-	if f.move != "":
-		tint.a *= MoveFx.alpha(code, f.move, _phase(f, Sim.character(code).moves[f.move]))
-	if not edge and f.move in ["sk1", "ult", "sk2"]:  # 殘影
-		for k in [2, 1]:
-			c.draw_set_transform(origin + Vector2(-d * 30 * k, 0), o.rot, o.scale * flip)
-			c.draw_texture_rect_region(atlas.texture, rect, part[0], Color(COLORS[code], 0.1 * tint.a / k))
-	if f.get("safe", 0) > 0 and f.act != "knockdown":  # 起身保護中打不到：閃爍提示
-		tint.a *= 0.6 + 0.4 * float(int(_clock * 14.0) % 2)
-	if edge:
-		ItemFx.edge(c, f, atlas.texture, part[0], rect, origin, o.rot, o.scale * flip, tint.a)
-		return
 	if f.act == "out":  # 倒下的人縮小、變暗，站在畫面邊看；鏡頭拉近時也留在畫面裡
 		origin = _bench(f)
 		o.scale = Vector2.ONE * 0.6 / _zoom
 		tint = Color(0.5, 0.55, 0.7, 0.85)
-	c.draw_set_transform(origin, o.rot, o.scale * flip)
+	var size: Vector2 = o.scale * flip
+	var body := Transform2D(o.rot, origin) * Transform2D(Vector2(size.x, 0), Vector2(-o.lean * d * size.y, size.y), Vector2.ZERO)
+	if f.move != "":
+		tint.a *= MoveFx.alpha(code, f.move, _phase(f, Sim.character(code).moves[f.move]))
+	if not edge and f.move in ["sk1", "ult", "sk2"]:  # 殘影
+		for k in [2, 1]:
+			c.draw_set_transform_matrix(body.translated(Vector2(-d * 30 * k, 0)))
+			c.draw_texture_rect_region(atlas.texture, rect, part[0], Color(COLORS[code], 0.1 * tint.a / k))
+	if f.get("safe", 0) > 0 and f.act != "knockdown":  # 起身保護中打不到：閃爍提示
+		tint.a *= 0.6 + 0.4 * float(int(_clock * 14.0) % 2)
+	if edge:
+		ItemFx.edge(c, f, atlas.texture, part[0], rect, body, tint.a)
+		return
+	c.draw_set_transform_matrix(body)
 	c.draw_texture_rect_region(atlas.texture, rect, part[0], tint)
 	c.draw_set_transform(Vector2.ZERO)
 
@@ -546,8 +605,7 @@ func _draw_tongues(c: CanvasItem) -> void:
 		var f: Dictionary = snap.f[i]
 		if snap.chars[i] == "wa" and f.move in ["sk1", "ult"]:
 			var atlas := SpriteAtlas.of("wa")
-			var mouth: Vector2 = atlas.frames[_frame(i, atlas)][2]
-			_draw_tongue(c, f, Vector2(f.x, FLOOR + f.y) + mouth * Vector2(f.face, 1.0))
+			_draw_tongue(c, f, Vector2(f.x, FLOOR + f.y) + _mouth(i, atlas) * Vector2(f.face, 1.0))
 		elif f.move != "" and MoveFx.has(snap.chars[i]):
 			MoveFx.solid(c, _shot_info(i))
 		if f.shot_t > 0 and MoveFx.has(f.shot_by):
@@ -587,7 +645,7 @@ func _draw_ult_art(c: CanvasItem, i: int) -> void:
 func _shot_info(i: int) -> RefCounted:
 	var f: Dictionary = snap.f[i]
 	var atlas := SpriteAtlas.of(snap.chars[i])
-	return MoveFx.shot(self, i, _phase(f, Sim.character(snap.chars[i]).moves[f.move]), atlas.frames[_frame(i, atlas)][2])
+	return MoveFx.shot(self, i, _phase(f, Sim.character(snap.chars[i]).moves[f.move]), _mouth(i, atlas))
 
 # 飛行道具的判定框（畫面座標）；拋物線的落地後換成爆開的範圍
 func _shot_place(f: Dictionary) -> Rect2:

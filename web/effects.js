@@ -169,7 +169,7 @@ function bodyAlpha(code, move, ph) {
 function shotInfo(snap, i, look) {
   const f = snap.f[i], o = snap.f[snap.f.length > 2 ? f.foe : 1 - i], code = snap.chars[i], mv = moveOf(code, f.move), b = reachBox(mv.hitbox, f.buff);
   const [part, u] = phase(f, mv), d = f.face, foot = [f.x, FLOOR + f.y], aim = f.aim / 100;
-  const atlas = atlasOf(code), mouth = atlas.part(frameOf(snap, i, atlas, look)).mouth;
+  const mouth = mouthOf(snap, i, look);
   const x = mv.at_foe ? aim : f.x + d * (mv.sweep || 0) * Math.max(0, f.move_t - mv.startup);
   const box = { x: x + (d > 0 ? b[0] : -b[0] - b[2]), y: foot[1] + b[1], w: b[2], h: b[3] };
   return {
@@ -458,7 +458,7 @@ function drawSolids(snap, look) {
   snap.f.forEach((f, i) => {
     const code = snap.chars[i], mv = f.move === "" ? null : moveOf(code, f.move);
     if (mv && code === "wa" && (f.move === "sk1" || f.move === "ult")) {
-      const atlas = atlasOf(code), mouth = atlas.part(frameOf(snap, i, atlas, look)).mouth;
+      const mouth = mouthOf(snap, i, look);
       tongue(f, mv, [f.x + mouth[0] * f.face, FLOOR + f.y + mouth[1]]);
     } else if (mv && own(SOLIDS, `${code} ${f.move}`)) SOLIDS[`${code} ${f.move}`](shotInfo(snap, i, look));
     const shot = f.shot_t > 0 && OWN_FX.includes(f.shot_by) ? moveOf(f.shot_by, f.shot) : null;
