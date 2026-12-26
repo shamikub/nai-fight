@@ -40,7 +40,7 @@ run("moves = testMoves; play = (key) => heard.push(key); atlasOf = (code) => atl
 // 畫圖指令每 8 格才真的跑一次（抓程式錯誤用），其他格略過，測試才不會太久
 run("var painters = { drawStage, drawUnder, drawFighter, drawSolids, drawGlows, drawParts, drawHud, drawItemUnder, drawItem, drawItemTop, drawAuras }, none = () => {};");
 const paint = (on) => run(`drawStage = ${on} ? painters.drawStage : none; ${["drawUnder", "drawFighter", "drawSolids", "drawGlows", "drawParts", "drawHud", "drawItemUnder", "drawItem", "drawItemTop", "drawAuras"].map((n) => `${n} = ${on} ? painters.${n} : none;`).join(" ")}`);
-run("var probe = () => view.snap.f.map((_, i) => { const a = atlasOf(view.snap.chars[i]), n = frameOf(view.snap, i, a, view), o = poseOf(view.snap, i, a, view, view.snap.f[i].move !== '' && n.startsWith(view.snap.f[i].move + '_')); return [n, o.x, o.y, own(a.frames, n)]; });");
+run("var probe = () => view.snap.f.map((_, i) => { const a = atlasOf(view.snap.chars[i]), n = frameOf(view.snap, i, a, view), o = poseOf(view.snap, i, a, view, view.snap.f[i].move !== '' && n.startsWith(view.snap.f[i].move + '_')); return [n, own(a.frames, n), [o.x, o.y, o.lean, o.sx, o.sy, ...mouthOf(view.snap, i, view)]]; });");
 const stream = () => sources[sources.length - 1];
 const send = (msg, kind = "state") => stream().on[kind]({ data: JSON.stringify(msg) });
 const heard = () => { const out = [...new Set(page.heard)].sort(); page.heard.length = 0; return out; };
@@ -69,8 +69,9 @@ for (const rows of games) {
     got.forEach((g, i) => {
       frames++;
       (seen[row.msg.s.chars[i]] = seen[row.msg.s.chars[i]] || new Set()).add(g[0]);
-      if (g[0] !== row.frames[i] || !g[3]) wrong.圖.push([row.game, t, row.msg.s.f[i].act, g[0], row.frames[i]]);
-      if (Math.hypot(g[1] - row.poses[i][0], g[2] - row.poses[i][1]) > 0.1) wrong.位移.push([row.game, t, row.msg.s.f[i].act, g.slice(1, 3), row.poses[i]]);
+      if (g[0] !== row.frames[i] || !g[1]) wrong.圖.push([row.game, t, row.msg.s.f[i].act, g[0], row.frames[i]]);
+      // 位移和嘴巴是像素，傾斜和縮放是比例
+      if (g[2].some((v, k) => !(Math.abs(v - row.poses[i][k]) <= (k > 1 && k < 5 ? 0.001 : 0.1)))) wrong.位移.push([row.game, t, row.msg.s.f[i].act, g[2], row.poses[i]]);
     });
     if (t > 0) {
       sounds += voices.length;
@@ -80,7 +81,7 @@ for (const rows of games) {
   });
 }
 check(wrong.圖.length === 0, `選的圖和手機一致：${frames} 格，不同 ${wrong.圖.length} ${JSON.stringify(wrong.圖.slice(0, 4))}`);
-check(wrong.位移.length === 0, `位移和手機一致：不同 ${wrong.位移.length} ${JSON.stringify(wrong.位移.slice(0, 3))}`);
+check(wrong.位移.length === 0, `位移和身體動態和手機一致：不同 ${wrong.位移.length} ${JSON.stringify(wrong.位移.slice(0, 3))}`);
 check(wrong.聲音.length === 0 && sounds > 500, `聲音和手機一致：${sounds} 個、${keys.size} 種，不同 ${wrong.聲音.length} ${JSON.stringify(wrong.聲音.slice(0, 4))}`);
 for (const code of Object.keys(moves)) {
   const missing = ["punch", "kick", "shot", "sk1", "sk2", "ult"].filter((id) => ![...(seen[code] || [])].some((n) => n.startsWith(`${id}_a`)));

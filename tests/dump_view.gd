@@ -63,7 +63,8 @@ func _play(out: FileAccess, arena: Node2D, rng: RandomNumberGenerator, sim: RefC
 			var name: String = arena._frame(i, atlas)
 			var o: Dictionary = arena._pose(i, arena.snap.f[i].move != "" and name.begins_with(arena.snap.f[i].move + "_"))
 			frames.append(name)
-			poses.append([o.off.x, o.off.y])
+			var mouth: Vector2 = arena._mouth(i, atlas)
+			poses.append([o.off.x, o.off.y, o.lean, o.scale.x, o.scale.y, mouth.x, mouth.y])
 		_heard.sort()
 		out.store_line('{"game":%d,"msg":%s,"frames":%s,"poses":%s,"sounds":%s}' % [g, Feed.message(g + 1, ["甲", "乙", "丙（電腦）"].slice(0, count), g % 3, sim, sim.winner),
 			JSON.stringify(frames), JSON.stringify(poses), JSON.stringify(_heard)])

@@ -52,12 +52,12 @@ void fragment() { COLOR = vec4(fill.rgb, fill.a * texture(TEXTURE, UV).a); }"""
 	return m
 
 # 輪廓光：同一格角色圖往八個方向各偏一點，畫在角色本身下面，只露出邊
-static func edge(c: CanvasItem, f: Dictionary, atlas: Texture2D, src: Rect2, rect: Rect2, at: Vector2, rot: float, size: Vector2, alpha: float) -> void:
+static func edge(c: CanvasItem, f: Dictionary, atlas: Texture2D, src: Rect2, rect: Rect2, body: Transform2D, alpha: float) -> void:
 	var a := aura_alpha(f) * alpha
 	if a == 0.0:
 		return
 	for k in 8:
-		c.draw_set_transform(at + Vector2.from_angle(k * TAU / 8.0) * EDGE_WIDTH, rot, size)
+		c.draw_set_transform_matrix(body.translated(Vector2.from_angle(k * TAU / 8.0) * EDGE_WIDTH))
 		c.draw_texture_rect_region(atlas, rect, src, Color(EDGE[f.buff], a))
 
 # 發光的部分（加色混合），畫在角色後面
