@@ -21,7 +21,10 @@
 	handle /ws {
 		# 告訴遊戲伺服器真正的來源 IP（限制猜密碼用）；整段查詢字串換掉，瀏覽器自己帶的不算數
 		rewrite * /ws?ip={remote_host}
-		reverse_proxy {$NAIJIA_WS}
+		reverse_proxy {$NAIJIA_WS} {
+			# 用不到 cookie；同網域其他網站的 cookie 太大時，遊戲伺服器會拒絕連線（標頭上限 4 KB）
+			header_up -Cookie
+		}
 	}
 	handle {
 		root * /srv

@@ -142,6 +142,7 @@ Docker 開的埠通常**不受主機上的 `ufw` 限制**，要擋來源請用�
 |---|---|
 | 手機連不上，網頁正常 | 雲端防火牆的 **UDP** 7777（常誤開成 TCP） |
 | 手機或網頁顯示「版本不符」 | APK 和伺服器不是同一個 release；網頁版重新整理一次 |
+| 某些人的網頁版一直連不上，log 出現 `WebSocket response headers are too big` | 對方瀏覽器在同網域的 cookie 太大。自己寫反向代理時，轉送 `/ws` 要拿掉 `Cookie` 標頭（`play/Caddyfile` 已經會拿掉） |
 | log 出現 `rpc node checksum failed` | 有舊版 App 連進來，請對方更新 |
 | 更新後玩家資料不見 | 專案名變了。用 `docker volume ls` 找原本的 `<專案名>_players`，把 `COMPOSE_PROJECT_NAME` 改回去 |
 | log 說「無法讀寫玩家資料」 | 還原後少了 `chown` 那一步，或 JSON 檔壞了；從備份還原 |
