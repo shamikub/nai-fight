@@ -33,15 +33,18 @@ const need = (ok, what) => { console.log((ok ? 'PASS ' : 'FAIL ') + what); if (!
   try {
     await load();
     need(await page.evaluate(() => isSecureContext), 'secure context');
-    await click(150, 590);                      // 設定
-    await click(320, 264);                      // 暱稱欄
-    await page.keyboard.type('web01', { delay: 60 });
-    await shot('settings');
-    await click(640, 644);                      // 儲存（產生金鑰）
-    await sleep(4000);
+    await shot('login');
+    await click(426, 560);                      // 註冊新帳號
+    const fill = async (x, y, text) => { await click(x, y); await page.keyboard.type(text, { delay: 60 }); };
+    if (process.env.NAIJIA_PASSWORD) await fill(750, 266, process.env.NAIJIA_PASSWORD);
+    await fill(750, 372, 'web01');
+    await fill(680, 452, 'secret1');
+    await shot('register');
+    await click(804, 612);                      // 註冊（產生金鑰、算密碼）
+    await sleep(6000);
     await shot('home');
 
-    bot = spawn(process.env.GODOT || 'godot', ['--headless', '--path', root, '--', '--test-client', native, '--name', '手機', '--accept', '--home']);
+    bot = spawn(process.env.GODOT || 'godot', ['--headless', '--path', root, '--', '--test-client', native, '--name', '手機', '--accept', '--home', '--password', process.env.NAIJIA_PASSWORD || '']);
     let log = '';
     bot.stdout.on('data', d => log += d);
     bot.stderr.on('data', d => log += d);
@@ -87,7 +90,7 @@ const need = (ok, what) => { console.log((ok ? 'PASS ' : 'FAIL ') + what); if (!
     need(!/SCRIPT ERROR|^ERROR/m.test(log), '手機端沒有錯誤');
     await sleep(5000);
     await shot('after');
-    await load();                               // 重新整理：暱稱和身分還在，自動上線
+    await load();                               // 重新整理：自動登入，直接到首頁
     await sleep(3000);
     await shot('reload');
     need(errors.length === 0, '瀏覽器沒有錯誤 ' + errors.slice(0, 5).join(' | '));

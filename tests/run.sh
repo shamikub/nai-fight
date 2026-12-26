@@ -14,9 +14,9 @@ export NAIJIA_SPECTATE=localhost:$((PORT + 2))  # 用主機名稱，和 docker c
 "$G" --headless --path . --script tests/test_rejoin.gd
 "$G" --headless --path . --script tests/test_pick.gd
 "$G" --headless --path . --script tests/test_replay.gd
-"$G" --headless --path . --script tests/test_password.gd
+"$G" --headless --path . --script tests/test_accounts.gd
 ui_home=$(mktemp -d)  # 這個測試會改設定，不要動到自己的
-XDG_DATA_HOME=$ui_home "$G" --headless --path . --script tests/test_password_ui.gd
+XDG_DATA_HOME=$ui_home "$G" --headless --path . --script tests/test_login_ui.gd
 rm -r "$ui_home"
 "$G" --headless --path . --script tests/test_pad.gd
 "$G" --headless --path . --script tests/test_net.gd

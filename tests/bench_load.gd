@@ -50,7 +50,8 @@ func add(i: int, args: PackedStringArray) -> Player:
 	var dir := args[5].path_join("keys/%d" % i)
 	DirAccess.make_dir_recursive_absolute(dir)
 	p.net.identity = Identity.open(dir)
-	p.net.identity.set_nickname("量測%d" % i)
+	if p.net.identity.user.is_empty():
+		p.net.identity.register("量測%d" % i, "test-password", "")
 	p.net.identity.key()
 	p.net.character = Sim.CHARS[i % Sim.CHARS.size()]  # 八隻角色輪流
 	p.host = i % 2 == 0

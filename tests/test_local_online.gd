@@ -26,8 +26,7 @@ func _go() -> void:
 	root.add_child(main)
 	await process_frame
 	# 不寫進這台電腦的設定：直接換掉身分和位址
-	main.net.identity = load("res://scripts/auth/identity.gd").open("")
-	main.net.identity.set_nickname("練習生")
+	main.net.identity = load("res://scripts/auth/identity.gd").guest("練習生")
 	main.bot = true   # 只為了讓設定不落地
 	main._server = ""
 	main.local.open("training")
@@ -56,7 +55,7 @@ func _go() -> void:
 	main._on_lost("和伺服器的連線中斷")
 	check(main.screen == "local" and main.local.session != null, "斷線不會踢出單機對戰")
 	main.bot = false
-	main._on_password_needed("這台伺服器要輸入密碼", 0)
+	main._on_login_needed("這台伺服器要輸入密碼", 0)
 	main.bot = true
 	check(main.screen == "local" and main.local.session != null, "伺服器要密碼時不會踢出單機對戰")
 	main.screen = "replay"  # 電腦對戰的精彩重播

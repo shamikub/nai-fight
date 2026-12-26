@@ -1,5 +1,4 @@
-# 身分驗證：正確簽章通過；錯誤簽章、重放、不合格暱稱被拒；重新開啟後資料還在。
-# 在同一個行程開一台伺服器和多個客戶端，實際走 UDP。
+# 暱稱規則、裝置金鑰的簽章、手機端存檔。帳號登入的流程在 test_accounts.gd。
 extends SceneTree
 
 const Gate := preload("res://scripts/auth/gate.gd")
@@ -8,9 +7,6 @@ const Nickname := preload("res://scripts/auth/nickname.gd")
 const Store := preload("res://scripts/auth/store.gd")
 
 var failures := 0
-var port := 20000 + randi() % 20000
-var server := SceneMultiplayer.new()
-var gate := Gate.new()
 
 func check(ok: bool, name: String) -> void:
 	print(("PASS " if ok else "FAIL ") + name)
@@ -18,94 +14,44 @@ func check(ok: bool, name: String) -> void:
 		failures += 1
 
 func _initialize() -> void:
-	run.call_deferred()
-
-# 用 answer(挑戰) 的結果回覆伺服器；回傳是否通過驗證
-func attempt(answer: Callable) -> bool:
-	var client := SceneMultiplayer.new()
-	var result := {}
-	client.auth_callback = func(id: int, data: PackedByteArray):
-		if data[0] == "C".unicode_at(0):
-			client.send_auth(id, answer.call(data.slice(1)))
-			client.complete_auth(id)
-		else:
-			result.rejected = data.slice(0, 2).get_string_from_ascii() == "NO"
-	var peer := ENetMultiplayerPeer.new()
-	peer.create_client("127.0.0.1", port)
-	client.multiplayer_peer = peer
-	var deadline := Time.get_ticks_msec() + 5000
-	client.connected_to_server.connect(func(): result.connected = true)
-	while Time.get_ticks_msec() < deadline:
-		client.poll()
-		server.poll()
-		if not result.is_empty():
-			break
-		await process_frame
-	check(not result.is_empty(), "伺服器有回應")
-	var passed: bool = result.has("connected") and not server.get_peers().is_empty()
-	peer.close()
-	for i in 10:
-		server.poll()
-		await process_frame
-	return passed
-
-func run() -> void:
 	var dir := "user://test_identity"
 	DirAccess.make_dir_recursive_absolute(dir)
-	for f in ["identity.key", "profile.cfg", "players.json"]:
+	for f in DirAccess.get_files_at(dir):
 		DirAccess.remove_absolute(dir.path_join(f))
-	OS.set_environment("NAIJIA_DATA", dir.path_join("players.json"))
 
 	for good in ["奶蛙", "Frog_01", "a b.c-d", "  前後空白  "]:
 		check(Nickname.clean(good) == good.strip_edges(), "接受暱稱「%s」" % good)
 	for bad in ["", "   ", "...", "一二三四五六七八九十甲乙丙", "a\nb", "a\u200bb", "\u202eabc", "\u3164", "<b>", "🐸"]:
 		check(Nickname.clean(bad) == "", "拒絕暱稱 %s" % bad.c_escape())
 
-	root.add_child(gate)
-	var enet := ENetMultiplayerPeer.new()
-	check(enet.create_server(port) == OK and gate.attach_server(server), "伺服器啟動")
-	server.multiplayer_peer = enet
-
+	var crypto := Crypto.new()
+	var server_key := crypto.generate_rsa(2048)
+	var challenge := crypto.generate_random_bytes(32)
 	var me := Identity.open(dir)
-	me.set_nickname("奶蛙")
-	var captured := {}
-	check(await attempt(func(c):
-		captured.reply = me.respond(c)
-		return captured.reply), "正確簽章通過")
-	check(gate.store.names.values() == ["奶蛙"], "記下暱稱")
-	var my_id: String = gate.store.names.keys()[0]
+	me.login("奶蛙", "secret1")
+	var reply: Dictionary = JSON.parse_string(me.respond(challenge, server_key).get_string_from_utf8())
+	var pack := func(r: Dictionary): return JSON.stringify(r).to_utf8_buffer()
+	check(Gate.verify(challenge, pack.call(reply)).get("device") == Identity.player_id(me.key()), "正確簽章通過")
+	check(Gate.verify(crypto.generate_random_bytes(32), pack.call(reply)).is_empty(), "換一個挑戰就不通過")
+	for field in ["user", "name", "secret", "proof", "op"]:
+		var changed := reply.duplicate()
+		changed[field] = "login" if reply[field] == "register" else ("register" if field == "op" else "改")
+		check(Gate.verify(challenge, pack.call(changed)).is_empty(), "簽完再改 %s 被拒" % field)
+	var stolen := reply.duplicate()
+	stolen.key = crypto.generate_rsa(2048).save_to_string(true)
+	check(Gate.verify(challenge, pack.call(stolen)).is_empty(), "換成別人的公鑰被拒")
 
-	check(not await attempt(func(_c): return captured.reply), "重放舊簽章被拒")
-
-	var other := Identity.open("")
-	other.set_nickname("路人")
-	check(not await attempt(func(c):  # 拿別人的公鑰、用自己的私鑰簽
-		var reply: Dictionary = JSON.parse_string(other.respond(c).get_string_from_utf8())
-		reply.key = me.key().save_to_string(true)
-		return JSON.stringify(reply).to_utf8_buffer()), "冒用公鑰被拒")
-	check(not await attempt(func(c):
-		var reply: Dictionary = JSON.parse_string(me.respond(c).get_string_from_utf8())
-		reply.name = "改過的"
-		return JSON.stringify(reply).to_utf8_buffer()), "簽完再改暱稱被拒")
-	check(not await attempt(func(c):
-		other.nickname = "a\u202eb"  # 繞過手機端檢查
-		return other.respond(c)), "簽章正確但暱稱不合格被拒")
-	for junk in ["x", "OK", "[]", "{}", "{\"key\":1,\"name\":2,\"sig\":3}"]:
-		check(not await attempt(func(_c): return junk.to_utf8_buffer()), "垃圾回覆被拒 " + junk)
-
-	# 手機重開：同一把金鑰、同一個 ID，改暱稱只更新名字
+	me.accepted("奶蛙", "大奶蛙")
+	var files := FileAccess.get_file_as_string(dir.path_join("profile.cfg")) + FileAccess.get_file_as_string(dir.path_join("identity.key"))
+	check(files.contains("奶蛙") and not files.contains("secret1"), "密碼不存進手機")
 	var reopened := Identity.open(dir)
-	check(reopened.nickname == "奶蛙", "手機重開後暱稱還在")
-	reopened.set_nickname("大奶蛙")
-	check(await attempt(func(c): return reopened.respond(c)), "手機重開後仍可驗證")
-	check(gate.store.names == {my_id: "大奶蛙"}, "同一個 ID，暱稱已更新")
+	check(reopened.user == "奶蛙" and reopened.nickname == "大奶蛙" and Identity.player_id(reopened.key()) == Identity.player_id(me.key()), "手機重開後還是登入的")
+	reopened.logout()
+	var after := Identity.open(dir)
+	check(after.user == "" and Identity.player_id(after.key()) != Identity.player_id(me.key()), "登出後換一把金鑰")
 
-	# 伺服器重開
-	var again := Store.new()
-	check(again.open(dir.path_join("players.json")) and again.names == {my_id: "大奶蛙"}, "重新讀檔後身分仍在")
+	var store := Store.new()
 	FileAccess.open(dir.path_join("players.json"), FileAccess.WRITE).store_string("broken")
-	check(not Store.new().open(dir.path_join("players.json")), "壞掉的資料檔不覆蓋")
-
-	enet.close()
+	check(not store.open(dir.path_join("players.json")), "壞掉的資料檔不覆蓋")
 	print("failures=%d" % failures)
 	quit(1 if failures else 0)

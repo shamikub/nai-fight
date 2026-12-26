@@ -30,6 +30,7 @@ func _ready_to_draw(cast: Array) -> bool:
 
 func _run() -> void:
 	main = load("res://main.tscn").instantiate()
+	main.signed_in = true  # 不測登入
 	root.add_child(main)
 	await _frames(30)
 	print("首頁 貼圖 %.1f MB" % _textures())

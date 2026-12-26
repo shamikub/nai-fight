@@ -134,6 +134,7 @@ func _scene(name: String, chars: Array, xs: Array, setup: Callable, ticks := 0, 
 
 func _pages() -> void:
 	var main: Node = load("res://main.tscn").instantiate()
+	main.signed_in = true  # 不測登入
 	root.add_child(main)
 	main._server = ""  # 不連線
 	await _frames(20)

@@ -1,5 +1,4 @@
 # 伺服器：限制猜密碼。同一來源連續輸錯 FREE 次後要等，之後每錯一次等待加倍。
-# 只有「輸對密碼」才會歸零；已註冊的人登入不算，不然可以邊猜邊用自己的帳號歸零。
 extends RefCounted
 
 const FREE := 5                  # 第幾次輸錯開始要等
@@ -8,8 +7,12 @@ const MAX_WAIT_MS := 900000
 const FORGET_MS := 3600000       # 等待結束後這麼久沒再輸錯就忘記
 const MAX_SOURCES := 4096        # 記憶體上限
 
+var free := FREE
 var first_wait_ms := FIRST_WAIT_MS  # 測試時可以縮短
 var _wrong := {}                 # 來源 -> {"count", "until"}
+
+func _init(tries := FREE) -> void:
+	free = tries
 
 # IPv6 一個用戶通常拿到整個 /64，所以只看前半段
 static func source(address: String) -> String:
@@ -44,8 +47,8 @@ func fail(from: String) -> int:
 	var entry: Dictionary = _wrong[from]
 	entry.count += 1
 	var wait := 0
-	if entry.count >= FREE:
-		wait = mini(first_wait_ms << mini(entry.count - FREE, 10), MAX_WAIT_MS)
+	if entry.count >= free:
+		wait = mini(first_wait_ms << mini(entry.count - free, 10), MAX_WAIT_MS)
 	entry.until = now + wait
 	return wait
 

@@ -59,8 +59,7 @@ func connect_client(nickname: String, character := "xiao", identity: RefCounted 
 	count += 1
 	c.net = node("c%d" % count)
 	if identity == null:
-		identity = Identity.open("")
-		identity.set_nickname(nickname)
+		identity = Identity.guest(nickname)
 	c.net.identity = identity
 	c.net.character = character
 	c.net.lobby_changed.connect(func(p, m):

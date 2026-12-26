@@ -197,9 +197,7 @@ func node(label: String) -> Node:
 	return net
 
 func key(nickname: String) -> RefCounted:
-	var identity: RefCounted = Identity.open("")
-	identity.set_nickname(nickname)
-	return identity
+	return Identity.guest(nickname)
 
 func connect_client(nickname: String, identity: RefCounted = null, websocket := false) -> Client:
 	var c := Client.new()
@@ -313,8 +311,8 @@ func run() -> void:
 func test_protocol() -> void:
 	var names: Array = Net.new().get_script().get_rpc_config().keys().map(func(n): return String(n))
 	names.sort()
-	check(Net.PROTOCOL == 18 and names.find("enter_lobby") == 4 and names.find("refuse") == 11,
-		"協定 18；舊版看得到「請更新」（enter_lobby=%d refuse=%d）" % [names.find("enter_lobby"), names.find("refuse")])
+	check(Net.PROTOCOL == 19 and names.find("enter_lobby") == 4 and names.find("refuse") == 11,
+		"協定 19；舊版看得到「請更新」（enter_lobby=%d refuse=%d）" % [names.find("enter_lobby"), names.find("refuse")])
 
 func test_three_seconds(a: Client, b: Client) -> void:
 	print("== 斷線 3 秒接回並打完")
@@ -427,9 +425,9 @@ class Forged extends RefCounted:
 	var victim: RefCounted
 	var thief: RefCounted
 	var nickname := "乙"
-	func respond(challenge: PackedByteArray) -> PackedByteArray:
-		var mine: Dictionary = JSON.parse_string(thief.respond(challenge).get_string_from_utf8())
-		mine.key = JSON.parse_string(victim.respond(challenge).get_string_from_utf8()).key
+	func respond(challenge: PackedByteArray, server_key: CryptoKey) -> PackedByteArray:
+		var mine: Dictionary = JSON.parse_string(thief.respond(challenge, server_key).get_string_from_utf8())
+		mine.key = JSON.parse_string(victim.respond(challenge, server_key).get_string_from_utf8()).key
 		return JSON.stringify(mine).to_utf8_buffer()
 
 # App 被系統關掉再打開：只剩金鑰，整場要能重建

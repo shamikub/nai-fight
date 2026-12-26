@@ -18,6 +18,7 @@ func _go() -> void:
 	var size := (args[1] if args.size() > 1 else "1280x720").split("x")
 	root.size = Vector2i(int(size[0]), int(size[1]))
 	var main: Node = load("res://main.tscn").instantiate()
+	main.signed_in = true  # 不測登入
 	root.add_child(main)
 	main._server = ""  # 不連線（本機可能存著別次測試的伺服器位址）
 	await _frames(5)
