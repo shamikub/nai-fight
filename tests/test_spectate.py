@@ -201,7 +201,7 @@ def unit():
             expr = expr.replace(ref, str(value(text, ref)))
         return eval(expr, {"__builtins__": {}})
 
-    for name in ["TICKS", "ROUND_TICKS", "DUO_TICKS", "SWAP_CD", "SWAP_TICKS", "MAX_HP", "METER_STOCK", "MAX_METER", "GUARD_MAX", "ITEM_PICK", "REACH_PERCENT", "REACH_MAX"]:
+    for name in ["TICKS", "ROUND_TICKS", "DUO_TICKS", "SWAP_CD", "SWAP_TICKS", "MAX_HP", "METER_STOCK", "MAX_METER", "GUARD_MAX", "REACH_PERCENT", "REACH_MAX"]:
         check(value(sim, name) == value(js, name), f"常數 {name} 和 sim.gd 一致")
     check(value(sim, "ITEM_R") == value(js, "ITEM_R") * 100, "道具圈的半徑和 sim.gd 一致")
     held = [eval(re.search(r"\bITEM_TICKS(?: :=| =) \{(.+?)\}", text).group(1).replace("TICKS", "60").join(["dict(", ")"]).replace('"', "").replace(":", "="))

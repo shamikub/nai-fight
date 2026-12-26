@@ -54,7 +54,7 @@ const BOUNCE_PUSH := 120 * SUB   # 撞牆後往回彈多遠
 const BOUNCE_VY := -600
 const VINE_VY := -1300           # 藤蔓挑空
 const DUCK_H := 60               # 滑鏟時的受擊框高度
-# 道具：每回合最多三個、三種各一次。落地前有光柱預告；站著不動才撿得到；一人同時只帶一個
+# 道具：每回合最多三個、三種各一次。落地前有光柱預告；踏進圈內馬上拿到；一人同時只帶一個
 const ITEMS := ["range", "power", "invincible"]
 const ITEM_FIRST := 15 * TICKS   # 開打後多久落下第一個
 const ITEM_GAP := 18 * TICKS     # 上一個被撿走或消失後多久落下一個
@@ -64,7 +64,6 @@ const ITEM_LAST := 10 * TICKS    # 剩這麼多時間就不再出現
 const ITEM_MIN_X := 300 * SUB
 const ITEM_MAX_X := 980 * SUB
 const ITEM_R := 80 * SUB         # 圈的半徑
-const ITEM_PICK := 30            # 站多久撿到
 const ITEM_TICKS := {"range": 10 * TICKS, "power": 8 * TICKS, "invincible": 78}
 const REACH_PERCENT := 50        # 範圍：打擊框往前加長幾成，最多 REACH_MAX 像素
 const REACH_MAX := 90
@@ -94,7 +93,7 @@ const FIGHTER_KEYS := ["x", "y", "vx", "vy", "push", "recoil", "hp", "face", "ac
 	"sk_cd", "slot", "bench_hp", "bench_guard", "bench_cd", "bench_sk_cd", "swap_cd", "down",
 	"shot_y", "shot_vy", "shot_phase", "shot_mask",
 	"slow", "frozen", "shield", "armor", "aim", "airjump", "bounce", "rep",
-	"pick", "buff", "buff_t", "bonus", "shot_buff"]
+	"buff", "buff_t", "bonus", "shot_buff"]
 const MELEE_KEYS := ["foe", "by", "led", "struck", "out", "gone", "fell", "safe", "lock", "loose"]  # 只影響大亂鬥，也只在大亂鬥算進 checksum
 const NEUTRAL := ["idle", "walk", "guard"]
 const GUARDABLE := ["idle", "walk", "guard", "block"]
@@ -147,7 +146,7 @@ func _fresh(i: int) -> Dictionary:
 		"slot": 0, "bench_hp": MAX_HP if duo() else 0, "bench_guard": GUARD_MAX, "bench_cd": 0, "bench_sk_cd": 0, "swap_cd": 0, "down": 0,
 		"shot_y": 0, "shot_vy": 0, "shot_phase": 0, "shot_mask": 0,
 		"slow": 0, "frozen": 0, "shield": 0, "armor": 0, "aim": 0, "airjump": 0, "bounce": 0, "rep": 0,
-		"pick": 0, "buff": "", "buff_t": 0, "bonus": 0, "shot_buff": "",
+		"buff": "", "buff_t": 0, "bonus": 0, "shot_buff": "",
 		# foe 面對、瞄準的座位；by 最後打中我的人；led 這串連段是誰開始的；struck 這一下已經打中誰（每個座位一個 bit）；
 		# out 這回合倒下多久（0 = 還活著）；gone 整場不會回來了；fell 倒下時還剩多少時間；safe 起身保護還剩幾 tick；lock 連續不能動多久、loose 之後能動多久
 		"foe": 1 - i if not melee() else (i + (1 if right else 2)) % 3, "by": -1, "led": -1, "struck": 0, "out": 0, "gone": 0, "fell": 0, "safe": 0, "lock": 0, "loose": 0}
@@ -391,7 +390,6 @@ func _fall(i: int) -> void:
 		_clear_shot(f)
 		_drop_buff(f)
 		_clear_buffer(f)
-		f.pick = 0
 		f.frozen = 0
 		f.fell = time_left
 		f.stun = ROUND_PAUSE * 2
@@ -425,7 +423,6 @@ func _eliminate(i: int) -> void:
 	f.hp = 0
 	f.fell = maxi(f.fell, time_left)
 	f.out = OUT_TICKS
-	f.pick = 0
 	f.frozen = 0
 	_clear_shot(f)
 	_drop_buff(f)
@@ -1249,8 +1246,6 @@ func _announce(kind: String, beam: int) -> void:
 	item.phase = 1
 	item.t = beam
 	item.x = clampi(_middle(), ITEM_MIN_X, ITEM_MAX_X)
-	for f in fighters:
-		f.pick = 0
 
 # 道具落在哪裡：相鄰兩個還活著的人之間最寬的空隙正中間（單挑就是兩人正中間）。一樣寬選靠場中央的
 func _middle() -> int:
@@ -1287,7 +1282,7 @@ func _items() -> void:
 		_announce(item_order(item.seed, round_no)[item.n], ITEM_BEAM)
 		item.n += 1
 		return
-	if item.phase == 2 and _picking():
+	if item.phase == 2 and _pick_up():
 		return
 	item.t -= 1
 	if item.t <= 0:
@@ -1300,23 +1295,28 @@ func _items() -> void:
 func in_item(f: Dictionary) -> bool:
 	return f.y == 0 and f.down == 0 and f.out == 0 and absi(f.x - item.x) <= ITEM_R
 
-# 站在圈內不動就累積；被打中或離開歸零；兩人以上在圈內誰都不累積。回傳有沒有人撿到
-func _picking() -> bool:
-	var inside := 0
+# 踏進圈內馬上拿到。同時有好幾個人在圈內就給最靠近圈心的；最近的兩個一樣近（差不到 1 像素）先不給，等有人再靠近
+func _pick_up() -> bool:
+	var taker := {}
+	var best := ITEM_R + 2 * SUB
+	var second := best
 	for f in fighters:
-		inside += int(in_item(f))
-	for f in fighters:
-		if not in_item(f) or f.act in ["hurt", "knockdown", "broken"]:
-			f.pick = 0
-		elif inside == 1 and f.act == "idle":
-			f.pick += 1
-			if f.pick >= ITEM_PICK:
-				f.buff = item.kind
-				f.buff_t = ITEM_TICKS[item.kind]
-				f.bonus = 0
-				_clear_item()
-				return true
-	return false
+		if not in_item(f) or f.act in ["hurt", "knockdown", "broken", "swap", "enter"]:
+			continue
+		var off := absi(f.x - item.x)
+		if off < best:
+			second = best
+			best = off
+			taker = f
+		else:
+			second = mini(second, off)
+	if taker.is_empty() or second - best <= SUB:
+		return false
+	taker.buff = item.kind
+	taker.buff_t = ITEM_TICKS[item.kind]
+	taker.bonus = 0
+	_clear_item()
+	return true
 
 func _clear_item() -> void:
 	item.kind = ""
@@ -1324,8 +1324,6 @@ func _clear_item() -> void:
 	item.x = 0
 	item.t = 0
 	item.wait = ITEM_GAP - ITEM_BEAM
-	for f in fighters:
-		f.pick = 0
 
 func _drop_buff(f: Dictionary) -> void:
 	f.buff = ""

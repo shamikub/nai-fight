@@ -3,7 +3,7 @@
 "use strict";
 
 // 這幾個常數要和 scripts/sim.gd 一致（tests/test_spectate.py 會檢查）
-const ITEM_R = 80, ITEM_PICK = 30, REACH_PERCENT = 50, REACH_MAX = 90;
+const ITEM_R = 80, REACH_PERCENT = 50, REACH_MAX = 90;
 const ITEM_TICKS = { range: 600, power: 480, invincible: 78 };
 const ITEM_NAMES = { range: "範圍", power: "攻擊", invincible: "無敵" };
 const ITEM_COLORS = { range: [64, 230, 255], power: [255, 107, 51], invincible: [255, 209, 77] };
@@ -112,28 +112,12 @@ function drawItem(snap, clock) {
   capsule(it.kind, it.x, y, 36);
 }
 
-// 最上層：預告的種類和倒數、搶奪、撿取進度圈
-function drawItemTop(snap, clock) {
+// 最上層：預告的種類和倒數
+function drawItemTop(snap) {
   const it = snap.item;
-  if (it.phase === 0) return;
-  const col = ITEM_COLORS[it.kind];
-  if (it.phase === 1) {
-    if (it.t <= FALL) return;  // 膠囊正在掉下來
-    capsule(it.kind, it.x, FLOOR - 296, 24);
-    text(`${ITEM_NAMES[it.kind]} ${Math.ceil(it.t / TICKS)}`, it.x, FLOOR - 242, 24, rgb(mixColor(col, WHITE, 0.5)), { align: "center", outline: 7 });
-    return;
-  }
-  if (snap.f.filter((f) => f.y === 0 && f.down === 0 && f.out === 0 && Math.abs(f.x - it.x) <= ITEM_R).length > 1) {  // 兩人以上在圈內：誰都撿不到
-    text("搶奪中！", it.x, FLOOR - 290 + Math.sin(clock * 14) * 3, 32, rgb(mixColor(HOT, WHITE, 0.4)), { align: "center", italic: true, outline: 8 });
-  }
-  for (const f of snap.f) {
-    if (f.pick <= 0) continue;
-    const y = FLOOR + f.y - 300;
-    circle(f.x, y, 34, "rgba(0,5,15,.75)");
-    arc(f.x, y, 34, 0, TAU, rgb(WHITE, 0.2), 8);
-    arc(f.x, y, 34, -Math.PI / 2, -Math.PI / 2 + (TAU * f.pick) / ITEM_PICK, rgb(col), 8);
-    itemSymbol(it.kind, f.x, y, 16, "#fff");
-  }
+  if (it.phase !== 1 || it.t <= FALL) return;  // 膠囊開始掉下來就不寫了
+  capsule(it.kind, it.x, FLOOR - 296, 24);
+  text(`${ITEM_NAMES[it.kind]} ${Math.ceil(it.t / TICKS)}`, it.x, FLOOR - 242, 24, rgb(mixColor(ITEM_COLORS[it.kind], WHITE, 0.5)), { align: "center", outline: 7 });
 }
 
 // 範圍道具的光刃：前端就是實際打得到的地方（加色混合）

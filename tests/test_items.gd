@@ -132,47 +132,58 @@ func _test_items() -> void:
 		check(s.item.x == place[2] * Sim.SUB, "落點是兩人正中間，不會掉在牆角（%d）" % place[2])
 	# 撿取
 	s = with_item("power")
-	run(s, 0, 0, Sim.ITEM_PICK - 1)
-	check(s.fighters[0].buff == "" and s.fighters[0].pick == Sim.ITEM_PICK - 1, "站不滿 0.5 秒撿不到")
 	s.step([0, 0])
-	check(s.fighters[0].buff == "power" and s.fighters[0].buff_t == Sim.ITEM_TICKS.power and s.item.phase == 0 and s.fighters[0].pick == 0, "站滿 0.5 秒撿到，道具消失")
+	check(s.fighters[0].buff == "power" and s.fighters[0].buff_t == Sim.ITEM_TICKS.power and s.item.phase == 0, "站在上面馬上拿到，道具消失")
 	check(s.item.wait == Sim.ITEM_GAP - Sim.ITEM_BEAM, "撿走後重新計時")
 	run(s, 0, 0, Sim.ITEM_TICKS.power - 1)
 	check(s.fighters[0].buff == "power", "效果持續整整 8 秒")
 	s.step([0, 0])
 	check(s.fighters[0].buff == "" and s.fighters[0].buff_t == 0, "時間到就沒了")
-	for keys in [[Sim.DOWN, "格擋"], [Sim.PUNCH, "出招"], [Sim.UP, "跳起"]]:
+	for keys in [[Sim.DOWN, "格擋"], [Sim.PUNCH, "出招"]]:
 		s = with_item("range")
-		run(s, keys[0], 0, 12)
-		check(s.fighters[0].pick == 0, "%s的時候不會累積" % keys[1])
+		run(s, keys[0], 0, 1)
+		check(s.fighters[0].buff == "range", "%s的時候也拿得到" % keys[1])
 	s = with_item("range")
 	s.fighters[0].x -= 300 * Sim.SUB
-	var touched := false
+	var far := true  # 還沒拿到之前都在圈外
 	for k in 160:
+		far = far and (s.fighters[0].buff != "" or not s.in_item(s.fighters[0]))
 		s.step([Sim.RIGHT, 0])
-		touched = touched or s.fighters[0].buff != ""
-	check(not touched, "走過去不停下來撿不到")
+		if s.fighters[0].buff != "":
+			break
+	check(far and s.fighters[0].buff == "range" and s.fighters[0].act == "walk", "走過去，一踏進圈就拿到")
 	s = with_item("range")
-	run(s, 0, 0, 20)
-	run(s, Sim.RIGHT, 0, 30)
-	check(s.fighters[0].pick == 0 and s.fighters[0].x - s.item.x > Sim.ITEM_R, "離開圈子就歸零")
-	s = with_item("range", 130)
-	run(s, 0, 0, 20)
-	var mv := s.move(1, "punch")
-	run(s, 0, Sim.PUNCH, mv.startup + 1)
-	check(s.fighters[0].act == "hurt" and s.fighters[0].pick == 0, "被打中就歸零")
+	s.item.phase = 1
+	s.item.t = 5
+	run(s, 0, 0, 5)
+	check(s.fighters[0].buff == "" and s.item.phase == 2, "落地前拿不到")
+	s.step([0, 0])
+	check(s.fighters[0].buff == "range", "先站好的人，落地就拿到")
+	s = with_item("range")
+	s.fighters[0].y = -100 * Sim.SUB
+	s.fighters[0].act = "jump"
+	s.step([0, 0])
+	check(s.fighters[0].buff == "" and s.item.phase == 2, "在空中拿不到")
+	for act in ["hurt", "knockdown", "broken", "swap", "enter"]:
+		s = with_item("range")
+		s.fighters[0].act = act
+		check(not s._pick_up() and s.item.phase == 2, "%s 的時候拿不到" % act)
+	for side in 2:
+		s = with_item("range", 120)
+		s.item.x = s.fighters[0].x + (50 if side == 0 else 70) * Sim.SUB
+		s.step([0, 0])
+		check(s.fighters[side].buff == "range" and s.fighters[1 - side].buff == "", "兩人都在圈內：給比較近的 %d 號" % side)
 	s = with_item("range", 120)
 	s.item.x = s.fighters[0].x + 60 * Sim.SUB
-	run(s, 0, 0, 120)
-	check(s.fighters[0].pick == 0 and s.fighters[1].pick == 0 and s.item.phase == 2, "兩人都在圈內時誰都不累積")
-	s.fighters[1].x += 200 * Sim.SUB
-	run(s, 0, 0, Sim.ITEM_PICK)
-	check(s.fighters[0].buff == "range", "把對方趕出去就撿得到")
+	run(s, 0, 0, 60)
+	check(s.fighters[0].buff == "" and s.fighters[1].buff == "" and s.item.phase == 2, "一樣近：先不給，不偏向哪一邊")
+	run(s, 0, Sim.RIGHT, 5)
+	check(s.fighters[0].buff == "range" and s.fighters[1].buff == "", "有一方離開就給另一方")
 	s = with_item("power")
 	s.fighters[0].buff = "range"
 	s.fighters[0].buff_t = 400
 	s.fighters[0].bonus = 9
-	run(s, 0, 0, Sim.ITEM_PICK)
+	s.step([0, 0])
 	check(s.fighters[0].buff == "power" and s.fighters[0].buff_t == Sim.ITEM_TICKS.power and s.fighters[0].bonus == 0, "撿新的會換掉舊的")
 	# 清掉
 	s = holding("power")
@@ -321,7 +332,8 @@ func _test_item_state() -> void:
 	var saved := a.save_state()
 	var sum := a.checksum()
 	a.step([0, 0])
-	check(saved.item.t == Sim.ITEM_STAY and saved.f[0].pick == 0, "存檔不會跟著道具狀態變")
+	check(a.item.phase == 0 and saved.item.phase == 2 and saved.item.t == Sim.ITEM_STAY and saved.f[0].buff == "", "存檔不會跟著道具狀態變")
+	a.load_state(saved)
 	for key in Sim.ITEM_KEYS:
 		var b := Sim.new()
 		b.load_state(saved)

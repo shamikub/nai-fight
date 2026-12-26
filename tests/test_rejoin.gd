@@ -313,8 +313,8 @@ func run() -> void:
 func test_protocol() -> void:
 	var names: Array = Net.new().get_script().get_rpc_config().keys().map(func(n): return String(n))
 	names.sort()
-	check(Net.PROTOCOL == 17 and names.find("enter_lobby") == 4 and names.find("refuse") == 11,
-		"協定 17；舊版看得到「請更新」（enter_lobby=%d refuse=%d）" % [names.find("enter_lobby"), names.find("refuse")])
+	check(Net.PROTOCOL == 18 and names.find("enter_lobby") == 4 and names.find("refuse") == 11,
+		"協定 18；舊版看得到「請更新」（enter_lobby=%d refuse=%d）" % [names.find("enter_lobby"), names.find("refuse")])
 
 func test_three_seconds(a: Client, b: Client) -> void:
 	print("== 斷線 3 秒接回並打完")

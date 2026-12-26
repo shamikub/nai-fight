@@ -102,33 +102,15 @@ static func pickup(c: CanvasItem, snap: Dictionary, clock: float) -> void:
 		y += sin(clock * 3.0) * 6.0
 	Art.capsule(c, it.kind, Vector2(it.x, y), 36.0)
 
-# 最上層：預告的種類和倒數、撿取進度圈
-static func over(c: CanvasItem, snap: Dictionary, clock: float) -> void:
+# 最上層：預告的種類和倒數
+static func over(c: CanvasItem, snap: Dictionary) -> void:
 	var it: Dictionary = snap.item
-	if it.phase == 0:
+	if it.phase != 1 or it.t <= FALL:  # 膠囊開始掉下來就不寫了
 		return
 	var col: Color = Art.COLORS[it.kind]
-	if it.phase == 1:
-		if it.t <= FALL:  # 膠囊正在掉下來
-			return
-		var at := Vector2(it.x, FLOOR - 296)
-		Art.capsule(c, it.kind, at, 24.0)
-		Kit.text(c, "%s %d" % [Art.NAMES[it.kind], ceili(float(it.t) / Sim.TICKS)], at + Vector2(-80, 54), 24, col.lerp(Color.WHITE, 0.5), 160, HORIZONTAL_ALIGNMENT_CENTER, 900, false, 7)
-		return
-	var inside := []
-	for f in snap.f:
-		if f.y == 0 and f.down == 0 and f.get("out", 0) == 0 and absf(f.x - it.x) <= Sim.ITEM_R / float(Sim.SUB):
-			inside.append(f)
-	if inside.size() > 1:  # 兩人以上在圈內：誰都撿不到
-		Kit.text(c, "搶奪中！", Vector2(it.x - 120, FLOOR - 290 + sin(clock * 14.0) * 3.0), 32, Kit.HOT.lerp(Color.WHITE, 0.4), 240, HORIZONTAL_ALIGNMENT_CENTER, 900, true, 8)
-	for f in snap.f:
-		if f.pick <= 0:
-			continue
-		var at := Vector2(f.x, FLOOR + f.y - 300)
-		c.draw_circle(at, 34, Color(0, 0.02, 0.06, 0.75))
-		c.draw_arc(at, 34, 0, TAU, 40, Color(1, 1, 1, 0.2), 8.0, true)
-		c.draw_arc(at, 34, -PI / 2, -PI / 2 + TAU * float(f.pick) / Sim.ITEM_PICK, 40, col, 8.0, true)
-		Art.symbol(c, it.kind, at, 16, Color.WHITE)
+	var at := Vector2(it.x, FLOOR - 296)
+	Art.capsule(c, it.kind, at, 24.0)
+	Kit.text(c, "%s %d" % [Art.NAMES[it.kind], ceili(float(it.t) / Sim.TICKS)], at + Vector2(-80, 54), 24, col.lerp(Color.WHITE, 0.5), 160, HORIZONTAL_ALIGNMENT_CENTER, 900, false, 7)
 
 # 範圍道具：從身體前緣到打擊框前端的一道光刃，前端就是實際打得到的地方（加色混合）
 static func blade(c: CanvasItem, box: Rect2, x: float, d: float, a: float) -> void:
