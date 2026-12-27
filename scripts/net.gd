@@ -17,7 +17,7 @@ const Emote := preload("res://scripts/ui/emote.gd")
 const ServerStats := preload("res://scripts/server_stats.gd")
 const DEFAULT_PORT := 7777
 const DEFAULT_SERVER := "res://data/default_server.txt"  # 不進 repo
-const PROTOCOL := 19
+const PROTOCOL := 20
 const STAGES := 6
 # 斷線重連：對戰中斷線先暫停、保留座位給同一把金鑰，超時才判輸
 const SILENCE_PAUSE_MS := 2000  # 對戰中這麼久沒送輸入就暫停
