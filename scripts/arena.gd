@@ -392,9 +392,9 @@ func _frame(i: int, atlas: RefCounted) -> String:
 		"guard", "block":
 			return f.act + "_0"
 		"broken":
-			return atlas.loop("broken", f.t / 7.0)
+			return atlas.at("broken", 0.0 if sin(_clock * 6.0) >= 0.0 else 1.0)  # 身體往哪邊晃就用哪張（_live）
 		"hurt":
-			return "hurt_0" if f.stun > 7 else "hurt_1"
+			return "hurt_0" if f.stun > 7 else ("hurt_1" if f.stun > 3 else "hurt_2")
 		"knockdown":
 			if snap.winner != -2:  # 最後一擊：倒地動作由畫面自己演完
 				return "knockdown_0" if _end_t < 0.1 else ("knockdown_1" if _end_t < 0.25 else "lie_0")

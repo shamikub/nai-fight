@@ -62,7 +62,7 @@ with tempfile.TemporaryDirectory() as tmp:
     old = spec.old_cells(os.path.join(ROOT, "assets/chars"), "wa")[0]
     RED, BLUE = (220, 30, 30), (30, 30, 220)
     r, same, new = run({"walk_1": png(RED), "walk_2": png(BLUE), "punch_active": png(RED), "punch_recovery": png(BLUE),
-                        "punch2_active": png(RED), "jump_flip": png(RED), "portrait": png(BLUE), "ult_active": png(RED),
+                        "punch2_active": png(RED), "jump_flip": png(RED), "portrait": png(BLUE), "ult_hit": png(RED),
                         "sk1_active": png(BLUE, (1152, 768), x=(500, 400, 1100, 719))}, tmp)
     check(r.returncode == 0 and not same, "合格的圖會換進去 " + r.stderr[-300:])
     check(new.keys() == old.keys(), "格名和格數不變")
@@ -74,6 +74,14 @@ with tempfile.TemporaryDirectory() as tmp:
     check(mouth["ult_a_0"] == mouth["ult_a_1"], "同一張圖的每一格嘴巴位置相同")
     kept = [n for n in old if n.startswith(("idle", "kick", "ult_s", "win", "punch_s"))]
     check(all(new[n].getchannel("A").getbbox() == old[n].getchannel("A").getbbox() for n in kept), "沒交的動作沿用舊圖，位置不變")
+
+    GREEN = (30, 200, 30)
+    r, same, new = run({"ult_active_b": png(GREEN), "ult_hit": png(BLUE), "hurt_2": png(RED), "hurt_1": png(GREEN), "hurt_1b": png(BLUE),
+                        "ult_startup": png(RED), "ult_startup_b": png(GREEN), "ult_hold": png(BLUE)}, tmp)
+    check(r.returncode == 0 and [near(color(new[f"ult_s_{k}"]), c) for k, c in enumerate((RED, GREEN, BLUE))] == [True] * 3 and "ult_s_3" not in new,
+          "招式的一段有三張：一張一格 " + r.stderr[-300:])
+    check([near(color(new[f"hurt_{k}"]), c) for k, c in enumerate((RED, GREEN, BLUE))] == [True] * 3, "受擊補了第三張")
+    check(set(spec.old_cells(os.path.join(tmp, "chars"), "wa")[1]) == set(new), "多出來的格也有嘴巴位置")
 
     for text, files in {
         "尺寸不對": {"idle_1": png(RED, (1024, 1024))},

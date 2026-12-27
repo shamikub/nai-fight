@@ -5,7 +5,7 @@ const Sim := preload("res://scripts/sim.gd")
 const Arena := preload("res://scripts/arena.gd")
 const SpriteAtlas := preload("res://scripts/sprite_atlas.gd")
 const COMMON := {"idle": 4, "walk": 8, "jump": 3, "fall": 1, "flip": 4, "crouch": 1, "turn": 2, "guard": 1, "block": 1,
-	"broken": 4, "hurt": 2, "knockdown": 2, "lie": 1, "rise": 1, "win": 3}
+	"broken": 4, "hurt": 3, "knockdown": 2, "lie": 1, "rise": 1, "win": 3}
 
 var bad := 0
 

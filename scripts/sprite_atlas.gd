@@ -7,7 +7,7 @@ const SCALE := 2.0 / 3.0  # 素材是遊戲內的 1.5 倍
 
 # 還沒有圖集時，單張圖要當成哪些動作（招式沒有自己的圖，畫面會改用傾斜代替）
 const STILL := {"idle": 4, "walk": 8, "jump": 3, "fall": 1, "flip": 4, "crouch": 1, "turn": 2, "guard": 1, "block": 1,
-	"broken": 4, "hurt": 2, "knockdown": 2, "lie": 1, "rise": 1, "win": 3}
+	"broken": 4, "hurt": 3, "knockdown": 2, "lie": 1, "rise": 1, "win": 3}
 
 static var _cache := {}
 
