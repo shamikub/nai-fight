@@ -738,7 +738,7 @@ func _pick(i: int) -> String:
 				return mv.id
 	return ""
 
-# 遠程和技能的冷卻分開算，放技能不會鎖住遠程。目前有技能冷卻的只有奶蛋的震地
+# 遠程和技能的冷卻分開算，放技能不會鎖住遠程。有技能冷卻的只有奶蛋的震地和奶霸的熊抱摔；同一隻有兩招都要冷卻時得再分開記
 static func cooldown_key(mv: Dictionary) -> String:
 	return "cd" if mv.button == SHOT else "sk_cd"
 
