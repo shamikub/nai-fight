@@ -6,7 +6,7 @@ const ATLAS_SCALE = 2 / 3;  // 素材是遊戲內的 1.5 倍
 const LAND_TIME = 0.1, TURN_TIME = 0.12;
 // 圖集還沒讀完（或沒有圖集）時，單張圖要當成哪些動作
 const STILL = { idle: 4, walk: 8, jump: 3, fall: 1, flip: 4, crouch: 1, turn: 2, guard: 1, block: 1,
-  broken: 4, hurt: 2, knockdown: 2, lie: 1, rise: 1, win: 3 };
+  broken: 4, hurt: 3, knockdown: 2, lie: 1, rise: 1, win: 3 };
 const STILL_PART = { src: [0, 0, 768, 768], box: [-256, -480, 512, 512], mouth: [0, -100] };
 const RETRY_MS = 4000, RETRIES = 5;
 
@@ -116,9 +116,9 @@ function frameOf(snap, i, atlas, look) {
     case "block":
       return `${f.act}_0`;
     case "broken":
-      return atlas.loop("broken", f.t / 7);
+      return atlas.at("broken", Math.sin(look.clock * 6) >= 0 ? 0 : 1);  // 身體往哪邊晃就用哪張（liveOf）
     case "hurt":
-      return f.stun > 7 ? "hurt_0" : "hurt_1";
+      return f.stun > 7 ? "hurt_0" : f.stun > 3 ? "hurt_1" : "hurt_2";
     case "knockdown":
       if (snap.winner !== -2) return look.endT < 0.1 ? "knockdown_0" : look.endT < 0.25 ? "knockdown_1" : "lie_0";
       if (f.y < 0 || f.t < 5) return "knockdown_0";

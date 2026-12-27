@@ -22,31 +22,37 @@ MOVES = ["punch", "punch2", "punch3", "kick", "kick2", "shot", "sk1", "sk2", "ul
 
 # 遊戲的動作 <- 規格的檔名（依播放順序）。只交一部分時，有的圖平均分給這個動作的每一格，不和舊圖交錯
 SOURCE = {
-    "idle": ["idle_1", "idle_2"], "walk": ["walk_1", "walk_2", "walk_3", "walk_4"],
-    "jump": ["jump_rise"], "fall": ["jump_fall"], "flip": ["jump_flip"], "turn": ["turn"], "crouch": ["crouch"],
-    "guard": ["guard"], "block": ["block"], "broken": ["broken"], "hurt": ["hurt_2", "hurt_1"],
-    "knockdown": ["airhit"], "lie": ["down"], "rise": ["getup"], "win": ["win_1", "win_2"],
+    "idle": ["idle_1", "idle_1b", "idle_2", "idle_2b"],
+    "walk": ["walk_1", "walk_1b", "walk_2", "walk_2b", "walk_3", "walk_3b", "walk_4", "walk_4b"],
+    "jump": ["jump_start", "jump_rise", "jump_top"], "fall": ["jump_fall"], "flip": ["jump_flip"], "turn": ["turn"], "crouch": ["crouch"],
+    "guard": ["guard"], "block": ["block"], "broken": ["broken", "broken_b"], "hurt": ["hurt_2", "hurt_1", "hurt_1b"],
+    "knockdown": ["airhit", "airhit_b"], "lie": ["down"], "rise": ["getup"], "win": ["win_1", "win_2"],
 }
 for m in MOVES:
     SOURCE |= {m + "_s": [m + "_startup"], m + "_a": [m + "_active"], m + "_r": [m + "_recovery"]}
-SOURCE["ult_s"].append("ult_hold")
-SOURCE["ult_a"].append("ult_hit")
+for m in ("sk1", "sk2"):
+    SOURCE[m + "_s"].append(m + "_startup_b")
+    SOURCE[m + "_r"].append(m + "_recovery_b")
+SOURCE["ult_s"] += ["ult_startup_b", "ult_hold"]
+SOURCE["ult_a"] += ["ult_active_b", "ult_hit"]
+SOURCE["ult_r"].append("ult_recovery_b")
 for part in "sar":
     SOURCE |= {"j_punch_" + part: ["air_punch"], "j_kick_" + part: ["air_kick"]}
 KNOWN = {n for v in SOURCE.values() for n in v} | {"enter", "portrait", "lose_1", "lose_2"}  # lose_* 只給勝負畫面（tools/result/from_spec.py）
 KNOWN -= {"punch2_recovery", "punch3_recovery", "kick2_recovery"}  # 規格沒有這三張，收招借用第一下的
-STANDING = {"idle_1", "idle_2", "guard", "crouch", "portrait"}
+STANDING = {"idle_1", "idle_1b", "idle_2", "idle_2b", "guard", "crouch", "portrait"}
 
 
 # 特效是遊戲畫的；這批圖裡畫死的東西在匯入時清掉。{角色: {檔名: 要清空的矩形}}
 ERASE = {"wa": {"sk1_startup": (432, 425, 560, 495), "sk1_active": (405, 420, 560, 505),
                 "ult_hit": (424, 430, 560, 515), "ult_recovery": (431, 395, 545, 452)}}
-# 舌頭纏在身上、清不乾淨的圖不用，同一動作的其他張會頂上
-SKIP = {"wa": {"ult_active"}}
+# 不用的圖，同一動作的其他張會頂上：奶蛙的舌頭纏在身上、清不乾淨；小奶蛙這張頭往下栽，前後兩張都朝前，播起來會抖一下
+SKIP = {"wa": {"ult_active"}, "xiao": {"sk1_startup_b"}}
 # 遊戲畫舌頭、吼聲和光束的起點（畫布座標）。其他格沿用原圖集的值（沒有地方用到）
 MOUTH = {
-    "wa": {"sk1_startup": (425, 455), "sk1_active": (402, 448), "sk1_recovery": (428, 424),
-           "ult_startup": (440, 421), "ult_hold": (472, 464), "ult_hit": (418, 452), "ult_recovery": (428, 436)},
+    "wa": {"sk1_startup": (425, 455), "sk1_startup_b": (474, 452), "sk1_active": (402, 448), "sk1_recovery": (428, 424), "sk1_recovery_b": (422, 415),
+           "ult_startup": (440, 421), "ult_startup_b": (455, 435), "ult_hold": (472, 464), "ult_active_b": (450, 446), "ult_hit": (418, 452),
+           "ult_recovery": (428, 436), "ult_recovery_b": (416, 414)},
     "ba": {"shot_startup": (455, 395), "shot_active": (414, 406), "shot_recovery": (427, 427)},
     # 光束從眼睛出：程式用「嘴巴往後上方」找眼睛，這裡是眼睛位置加回那段位移
     "gema": {"shot_startup": (499, 464), "shot_active": (430, 453), "shot_recovery": (442, 446)},
@@ -126,11 +132,20 @@ def convert(cells, mouth, new, at={}):
         have = [n for n in names if n in new]
         if not have and act in ("punch2_r", "punch3_r", "kick2_r") and act[:-2] + "_active" in new:
             have = [n for n in [act[:-3] + "_recovery"] if n in new]
-        for k in range(count.get(act, 0) if have else 0):
-            pick = k * len(have) // count[act]
+        if not have or act not in count:
+            continue
+        # 圖比格子多就加格子；招式的一段交了好幾張時，一張一格，每張停一樣久
+        old = count[act]
+        size = len(have) if len(have) > 1 and act[-2:] in ("_s", "_a", "_r") else max(old, len(have))
+        was = [mouth[f"{act}_{k}"] for k in range(old)]
+        for k in range(size, old):
+            del cells[f"{act}_{k}"], mouth[f"{act}_{k}"]
+        for k in range(size):
+            pick = k * len(have) // size
             im = new[have[pick]]
+            mouth[f"{act}_{k}"] = was[min(k, old - 1)]
             if act != "flip":
-                mouth[f"{act}_{k}"] = mouth[f"{act}_{-(-pick * count[act] // len(have))}"]
+                mouth[f"{act}_{k}"] = was[min(-(-pick * old // len(have)), old - 1)]
                 if have[pick] in at:
                     mouth[f"{act}_{k}"] = [at[have[pick]][0] - FOOT[0], at[have[pick]][1] - FOOT[1]]
             cells[f"{act}_{k}"] = spin(im, k) if act == "flip" else im
